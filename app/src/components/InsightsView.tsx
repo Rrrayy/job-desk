@@ -17,6 +17,7 @@ import {
   weeklyAppliedCount,
 } from '../lib/rules';
 import { cx } from '../lib/util';
+import { duplicateIdsOf } from '../lib/duplicateIds';
 import { EXPERIENCE_RESULT_LABEL, pendingReviewInterviews, questionsOf } from '../lib/interview';
 import { InsightsTabs } from './interview/InsightsTabs';
 import { InterviewStats } from './interview/InterviewStats';
@@ -51,6 +52,9 @@ function DataTab({ api }: { api: AppApi }) {
   const resumes = useMemo(() => buildResumeStats(db), [db]);
   const weeks = useMemo(() => buildWeeklyBuckets(db.applications, 8, now), [db.applications, now]);
   const weekly = weeklyAppliedCount(db.applications, now);
+  // Q6：重复 id 只检测、只显示。放 useMemo 里算 —— 渲染函数每次都会跑，
+  // 而「数重复」是 O(n)，不该跟着每次重渲染重算。0 条时界面上一句话都不出现。
+  const duplicateIds = useMemo(() => duplicateIdsOf(db), [db]);
   const topCount = funnel[0]?.count || 0;
   const maxWeek = Math.max(1, ...weeks.map((w) => w.count));
   const total = db.applications.length;
@@ -74,6 +78,7 @@ function DataTab({ api }: { api: AppApi }) {
     <>
       <span className={CLS.ad}>
         共 {total} 条投递 · 本周新增 {weekly} 家
+        {duplicateIds.length > 0 ? ` · ${duplicateIds.length} 条 id 重复` : ''}
       </span>
 
       {total < 5 ? (
