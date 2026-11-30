@@ -39,6 +39,32 @@
 **硬结论**：今天能拿到结构化职位的只有 **2 条**——美团公开 JSON、实习僧静态 HTML；京东接口路径已找到但参数未通；其余需浏览器渲染或逆向。
 所以方案不能设计成「把 20 个源都接上」，必须设计成「**加一个源 ≤ 30 行的插拔成本**」。
 
+### 华为校招接口（已摸通、当前空集，待重启）
+
+2026-11-30 实测：接口免登录、200 JSON，但 `totalRows=0` —— **现在没有数据，因此不建源**（建了就是永远空跑、天天被判 `FIELD_DECAY`）。
+
+```
+GET https://career.huawei.com/reccampportal/services/portal/portalpub/getJob/newHr/page/{pageSize}/{curPage}
+    ?jobTypes=2&jobType=0&language=zh_CN&orderBy=ISS_STARTDATE_DESC_AND_IS_HOT_JOB&reqTime=<毫秒>
+Referer: https://career.huawei.com/reccampportal/portal5/campus-recruitment.html?jobTypes=2
+→ 200 application/json;charset=UTF-8  155 B  0.354 s
+{"pageVO":{"totalRows":0,"curPage":1,"pageSize":20,"resultMode":0,"orderBy":null,"filterStr":null,"startIndex":1,"endIndex":20,"totalPages":0},"result":[]}
+```
+
+- **两处 URL 坑**：① contextPath 是 `/reccampportal` 不是页面目录——`/reccampportal/portal5/services/…` → 404、`/reccampportal/services/…` → 200（4 次请求里 1 次花在这）；② 分页只在 query 生效——路径段写 `/{10}/{1}` 响应仍回 `pageSize:20`，所以必须同时给 query 的 `curPage`/`pageSize`。
+- **必带 `Referer`**（上面那条）；`X-Requested-With: XMLHttpRequest` 当时带了，但**没单独验证是否必需**。
+- 枚举（**源码实证** = 从 `HwPortalReccamp.js` / 页面内联脚本读到；**推断** = 只有间接证据）：
+
+| 字段 | 值 | 含义 | 证据 |
+| --- | --- | --- | --- |
+| `jobType` | `0` / `1` | 校招 / 社招（社招另域 `/socRecruitment/services/portal3/portalnew/getJobList/page/…`） | 源码实证：`seachParam.jobType='0' //招聘类型 0：校招`；`findJobListSoc` 里 `jobType="1"` |
+| `jobType` | `2` | 实习 | **推断**：`if (formData.jobType=="2") formData.jobTypes=null`，未验证 |
+| `jobTypes` | `2` / `-3` / `7` | 本硕 / 中方博士 / 非中文环境默认（海外） | 源码实证：页面内联注释 + `getCurlanguage()=='zh_CN'?2:7` |
+
+- **字段名**：`result[]` 内 `jobId`、`jobName`、`jobArea`、`jobAddress`、`jobFamily`、`halfStart`；**详情/投递链接未验证**（投递串需要登录态 `edocId`，所以只能给招聘主页当入口）。
+- **限流结论**：累计 8 次请求全部 200/404，无 403/429、无 `Retry-After`、无 WAF 指纹（与拉勾/应届生的 `aliyun_waf_*` 不同）⇒ **宽松，不需要 `fragile`**。
+- **重启条件**：2027 年 8 月起（或任一天 `totalRows > 0`）按上方配方复验一次；若仍 0 条，先去 `jobTypes` 只留 `jobType=0`，再试 `jobType=1` 验证社招域是否通。
+
 ---
 
 ## 2. 形态选型
