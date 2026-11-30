@@ -34,7 +34,7 @@ export function InsightsView({ api }: { api: AppApi }) {
 
   return (
     <div className="page">
-      <div className={CLS.ao}>
+      <div className="board-head">
         <h2 className={CLS.am}>复盘</h2>
         <InsightsTabs tab={tab} onChange={api.setInsightsTab} pendingCount={pendingReview.length} />
       </div>
@@ -91,7 +91,7 @@ function DataTab({ api }: { api: AppApi }) {
       ) : null}
 
       <div className="insight-grid">
-        <section className="card">
+        <section className={CLS.ao}>
           <header className={CLS.t}>
             <h2 className={CLS.l}>漏斗</h2>
             <span className={CLS.u}>每一阶段 = 走到这一步及以后的公司数</span>
@@ -103,7 +103,7 @@ function DataTab({ api }: { api: AppApi }) {
               {funnel.map((stage, index) => {
                 const width = Math.max(6, (stage.count / topCount) * 100);
                 return (
-                  <div key={stage.key} className="funnel__row funnel__row--wide">
+                  <div key={stage.key} className={CLS.aL}>
                     <span className="funnel__label">{stage.label}</span>
                     <div className="funnel__track">
                       <div className="funnel__bar" style={{ width: `${width}%` }} />
@@ -120,14 +120,14 @@ function DataTab({ api }: { api: AppApi }) {
         </section>
 
         {rounds.length === 0 ? null : (
-          <section className="card">
+          <section className={CLS.ao}>
             <header className={CLS.t}>
               <h2 className={CLS.l}>逐轮通过率</h2>
             </header>
             {/* 样本不足 3 场不给百分比 */}
             <div className="funnel">
               {rounds.map((stat) => (
-                <div key={stat.round} className="funnel__row funnel__row--wide">
+                <div key={stat.round} className={CLS.aL}>
                   <span className="funnel__label">第 {stat.round} 轮</span>
                   {stat.hasEnough ? (
                     <>
@@ -151,7 +151,7 @@ function DataTab({ api }: { api: AppApi }) {
           </section>
         )}
 
-        <section className="card">
+        <section className={CLS.ao}>
           <header className={CLS.t}>
             <h2 className={CLS.l}>渠道回复率</h2>
             <span className={CLS.u}>走到「已沟通」及以后算有回复</span>
@@ -181,7 +181,7 @@ function DataTab({ api }: { api: AppApi }) {
           </p>
         </section>
 
-        <section className="card">
+        <section className={CLS.ao}>
           <header className={CLS.t}>
             <h2 className={CLS.l}>简历版本面试率</h2>
             <span className={CLS.u}>有任意面试记录即算进面</span>
@@ -214,7 +214,7 @@ function DataTab({ api }: { api: AppApi }) {
           )}
         </section>
 
-        <section className="card">
+        <section className={CLS.ao}>
           <header className={CLS.t}>
             <h2 className={CLS.l}>每周投递量</h2>
             <span className={CLS.u}>最近 8 周</span>
@@ -287,7 +287,7 @@ function InterviewTab({ api, pendingCount }: { api: AppApi; pendingCount: number
         </div>
       </div>
 
-      <section className="card">
+      <section className={CLS.ao}>
         <header className={CLS.t}>
           <h2 className={CLS.l}>面经统计</h2>
           <span className={CLS.u}>哪类题最容易挂 · 这家爱问什么</span>
@@ -295,7 +295,7 @@ function InterviewTab({ api, pendingCount }: { api: AppApi; pendingCount: number
         <InterviewStats db={db} />
       </section>
 
-      <section className="card">
+      <section className={CLS.ao}>
         <header className={CLS.t}>
           <h2 className={CLS.l}>题库与复习</h2>
           <span className={CLS.u}>不会的排前面，到期的标红</span>
@@ -303,7 +303,7 @@ function InterviewTab({ api, pendingCount }: { api: AppApi; pendingCount: number
         <QuestionBank api={api} onRecord={() => api.openQuickNote()} />
       </section>
 
-      <section className="card">
+      <section className={CLS.ao}>
         <header className={CLS.t}>
           <h2 className={CLS.l}>面经列表</h2>
           <span className={CLS.u}>点开补「我当时怎么答的」</span>

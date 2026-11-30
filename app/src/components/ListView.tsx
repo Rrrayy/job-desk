@@ -263,7 +263,7 @@ function ApplicationsTable({ api }: { api: AppApi }) {
 
   return (
     <div className="page">
-      <div className={CLS.ao}>
+      <div className="board-head">
         <h2 className={CLS.am}>列表</h2>
         <span className={CLS.ad}>
           共 {db.applications.length} 条，当前筛选出 {rows.length} 条

@@ -341,7 +341,7 @@ export function TodayView({ api }: { api: AppApi }) {
       ) : null}
 
       {/* 最近动态 */}
-      <section className="card">
+      <section className={CLS.ao}>
         <header className={CLS.t}>
           <h2 className={CLS.l}>最近动态</h2>
           <span className={CLS.u}>跨公司最近 {recent.length} 条</span>

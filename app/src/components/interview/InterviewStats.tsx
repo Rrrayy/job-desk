@@ -34,15 +34,15 @@ export function InterviewStats({ db }: { db: DB }) {
   return (
     <div className="exp__stats">
       <div className="exp__stat-cards">
-        <div className={CLS.aL}>
+        <div className="exp__stat-card">
           <span className={CLS.aG}>{totalExperiences}</span>
           <span className={CLS.aE}>场面试</span>
         </div>
-        <div className={CLS.aL}>
+        <div className="exp__stat-card">
           <span className={CLS.aG}>{totalQuestions}</span>
           <span className={CLS.aE}>道题</span>
         </div>
-        <div className={CLS.aL}>
+        <div className="exp__stat-card">
           <span className={CLS.aG}>{db.questions.filter((q) => q.mastery === 0).length}</span>
           <span className={CLS.aE}>还不会</span>
         </div>
