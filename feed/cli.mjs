@@ -20,7 +20,7 @@
  * 那样一个源抛错会把另一个源已经拿到的成果一起丢掉。
  */
 
-import { ensureDir, joinPath, nowIso, readJson, resolveOut, todayLocal, writeJsonAtomic, writeTextAtomic } from './io.mjs';
+import { ensureDir, isMainModule, joinPath, nowIso, readJson, resolveOut, todayLocal, writeJsonAtomic, writeTextAtomic } from './io.mjs';
 import { appendCsv, toCsvRow } from './emit.mjs';
 import { FeedError } from './net.mjs';
 import { applyFilters, guardBatch, jobKey, toRecord } from './normalize.mjs';
@@ -33,8 +33,37 @@ const CLI_VERSION = '1';
 /** 心跳兜底阈值（小时）：ARCH §6「now - heartbeat.ranAt > 36 h 就认为中间漏了几轮」。 */
 const HEARTBEAT_STALE_HOURS = 36;
 
-/** FILTER_SUSPECT 阈值（`filtered > 15` ⇒ 白名单可能过窄或搜索词变了）。 */
-const FILTER_SUSPECT_THRESHOLD = 15;
+/** FILTER_SUSPECT 的样本下限：少于这么多条实习岗进来，`kept=0` 不足以说明问题。 */
+const FILTER_SUSPECT_MIN_CANDIDATES = 5;
+
+/* ------------------------------ 告警判定（纯函数） ------------------------------ */
+
+/**
+ * 从一轮的 `lastResult` 判定该报哪些告警。
+ *
+ * **为什么不再用 `filtered > 15` 这种绝对阈值**：`filtered` 大是**设计选择**
+ * （默认取「不烦」那一支，白名单本来就故意狠），不是异常。把设计选择做成告警，
+ * 结果是每轮都响 —— 第一次看会紧张，第三次就不看了，真出事那次也不会看。
+ * 判据改成「**有实习岗进来，但一条都没留下**」：那才说明白名单或搜索词写错了。
+ *
+ * 抽成纯函数是为了能用 `cli.test.mjs` 直接喂今天的真实数字（`jobType2=22, kept=4`），
+ * 不必为了测一个布尔值去跑整个 CLI（那会真发请求）。
+ *
+ * @param {{ jobType2?: number, kept?: number, filtered?: number }} [lastResult]
+ * @returns {{ filterSuspect: boolean, text: string|null }} `text` 是给人看的一句话，只在命中时非空
+ */
+export function judgeAlerts(lastResult) {
+  const result = lastResult ?? {};
+  const jobType2 = Number(result.jobType2 ?? 0);
+  const kept = Number(result.kept ?? 0);
+  const filterSuspect = jobType2 >= FILTER_SUSPECT_MIN_CANDIDATES && kept === 0;
+  return {
+    filterSuspect,
+    text: filterSuspect
+      ? `有 ${jobType2} 条实习岗进来、kept=0 —— 白名单或搜索词可能写错了，也可能是这批真的都不对`
+      : null,
+  };
+}
 
 /** 用法错误（退出码 2，什么都不写）。 */
 class UsageError extends Error {}
@@ -301,7 +330,8 @@ function counterMismatches(result) {
  * `now - heartbeat.ranAt > 36 h` 说明中间漏了几轮，而机器不会自己报警）。
  *
  * @param {{ now: Date, outLabel: string, today: string, health: object, heartbeat: object|null,
- *   totalNew: number, filterSuspects: string[], staleHours: number|null, mismatches: string[] }} ctx
+ *   totalNew: number, filterSuspects: Array<{ label: string, text: string }>,
+ *   staleHours: number|null, mismatches: string[] }} ctx
  * @returns {string}
  */
 function buildStatus(ctx) {
@@ -328,9 +358,9 @@ function buildStatus(ctx) {
     lines.push(`- ⚠ 上次成功是 ${staleHours.toFixed(1)} 小时前，中间可能漏了几轮（心跳 ${heartbeat ? '文件存在' : '缺失'}）`);
   }
   if (filterSuspects.length > 0) {
-    lines.push(
-      `- FILTER_SUSPECT：${filterSuspects.join('、')} 的 filtered > ${FILTER_SUSPECT_THRESHOLD}，白名单可能过窄或搜索词变了`,
-    );
+    for (const suspect of filterSuspects) {
+      lines.push(`- FILTER_SUSPECT：${suspect.label} ${suspect.text}`);
+    }
   }
   for (const problem of mismatches) lines.push(`- COUNTER_MISMATCH：${problem}`);
 
@@ -453,7 +483,11 @@ async function main(argv) {
       for (const problem of counterMismatches(result)) {
         mismatches.push(`${source.id}: ${problem}`);
       }
-      if (result.filtered > FILTER_SUSPECT_THRESHOLD) filterSuspects.push(source.id);
+      const alerts = judgeAlerts(result);
+      if (alerts.filterSuspect) {
+        filterSuspects.push({ label: source.label ?? source.id, text: alerts.text });
+        console.log(`⚠ FILTER_SUSPECT [${source.id}] ${alerts.text}`);
+      }
 
       if (options.dryRun) {
         plannedRows.push(...newRecords.slice(0, 3));
@@ -550,5 +584,10 @@ async function main(argv) {
   return 0;
 }
 
-const exitCode = await main(process.argv.slice(2));
-process.exit(exitCode);
+// 只在 `node feed/cli.mjs` 直接执行时跑主流程。
+// 被 `cli.test.mjs` import（为了复用一个纯函数 `judgeAlerts`）时**绝不能**跑 —— 那会真发请求、
+// 真写盘，最后还被 `process.exit` 把测试进程一起带走。
+if (isMainModule(import.meta.url)) {
+  const exitCode = await main(process.argv.slice(2));
+  process.exit(exitCode);
+}

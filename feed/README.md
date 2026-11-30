@@ -88,8 +88,8 @@ CSV 表头固定为 `公司,岗位,城市,薪资,链接,来源,投递日期`，7
 | `TIMEOUT` / `NETWORK` | 网络或证书问题 | 先看上面的 `NODE_OPTIONS=--use-system-ca`；只对这两类重试 1 次 |
 | `SELECTOR_DECAY cards=0` | 整页没抓到（字段名/结构变了） | 整批丢弃，不产出半截数据。去看接口响应，改 `parseList` |
 | `FIELD_DECAY completeness=0.xx` | 必填字段（公司/岗位/链接）完整率 < 0.8 | 同样整批丢弃。先确认不是解析写错了字段名 |
-| `JOBTYPE_DRIFT` | 某批出现 `jobType ≠ 2` 的行 | 监控信号：搜「后端」时正常现象（17/20 是社招）；搜「实习」时出现就该查接口语义 |
-| `FILTER_SUSPECT`（`filtered > 15`） | 白名单可能过窄，或搜索词变了 | 看 `kept`/`filtered` 两个数；要「不漏」就把 `filters.titleAllow` 设成 `null` |
+| `JOBTYPE_DRIFT` | **声明了 `expectIntern: true`** 的关键词批次里出现 `jobType ≠ 2`（实测 `后端实习` 20/20 都是 2） | 这才是真信号：接口语义或搜索行为变了。`expectIntern: false` 的批次（如 `后端`，17/20 是社招）设计上就混，静默过滤，`--verbose` 才打统计 |
+| `FILTER_SUSPECT`（`kept=0` 且 `jobType2 ≥ 5`） | 有实习岗进来，但一条都没留下 | 白名单或搜索词可能写错了，也可能这批真的都不对。**`filtered` 大不算问题**（白名单本来就故意狠）；`kept ≥ 1` 一律不报 |
 | `COUNTER_MISMATCH` | `cards ≠ jobType2+filteredSocial` 或 `jobType2 ≠ kept+filtered+dropped` | 计数漏了一行，属于 bug，不是数据问题 |
 
 **`missingSalary` 恒等于 `cards` 是预期**：美团接口没有薪资字段，`toRecord` 在过滤前逐行累加，所以分母是卡片数。哪天它小于 `cards`，才说明美团开始返回薪资了。

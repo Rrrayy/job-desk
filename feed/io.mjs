@@ -25,7 +25,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inflateSync } from 'node:zlib';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -218,6 +218,29 @@ export function removeDir(dir) {
     rmSync(dir, { recursive: true, force: true });
   } catch {
     // 删不掉就算了：临时目录在 feed-out/ 下，已被 .gitignore 忽略
+  }
+}
+
+/**
+ * 本模块是否被**直接执行**（`node feed/cli.mjs`）而不是被 `import`。
+ *
+ * 为什么需要它：`cli.mjs` 要把 `judgeAlerts` 这类纯判定导出给 `cli.test.mjs` 用，
+ * 但它的末尾是 `await main()` + `process.exit()` —— 被 import 时那两行会把测试进程
+ * 直接带走（甚至真发一次请求）。所以主流程必须挂在这个判定后面。
+ *
+ * 为什么判定逻辑放在 io 而不是 cli：用 `pathToFileURL` / `resolve` 做URL 比较
+ * 需要 `node:url` / `node:path`，而 cli.mjs 不许 import `node:`（R2）。
+ *
+ * @param {string} moduleUrl 调用方的 `import.meta.url`
+ * @param {string|null} [argv1] 默认 `process.argv[1]`
+ * @returns {boolean}
+ */
+export function isMainModule(moduleUrl, argv1 = process.argv[1]) {
+  if (!argv1) return false;
+  try {
+    return moduleUrl === pathToFileURL(resolve(argv1)).href;
+  } catch {
+    return false;
   }
 }
 

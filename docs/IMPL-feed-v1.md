@@ -446,7 +446,11 @@ export const readOnlyEndpoints = [
 
 // 搜索词（每条 = 1 个请求）；字段名必须是复数 keywords，body 形状 {page:{pageNo,pageSize}, keywords}
 // ⚠ 不要把 jobType 塞进请求体：{... , jobType:["2"]} 会返回空 list（实测，附录 A-1b）
-export const keywords = ['后端实习', '后端'];
+// expectIntern 声明「这批是否理应全是实习」：只对它为 true 的批次做 JOBTYPE_DRIFT 断言
+export const keywords = [
+  { q: '后端实习', expectIntern: true },
+  { q: '后端', expectIntern: false },
+];
 ```
 
 `sources/shixiseng.mjs`：
@@ -648,7 +652,8 @@ export const filters = {
 - `jobType` 不在 `jobTypeAllow` 里 ⇒ 丢该行，`filteredSocial += 1`，日志打 `filteredSocial=N`，**不写进 CSV**。
 - **`jobType2` 是「通过 ① 的行数」**（名字沿用美团字段值，不是「过滤掉 2」）：`jobType2 = cards - filteredSocial`。它是 ① 与 ②③ 之间的中间量，必须打出来，否则 `kept` 变小的时候分不清是「口径不对」还是「不想投」。
 - **这不是可选项**：搜 `"后端"` 的实测样本里 10 条只有 1 条 `jobType=2`，其余 9 条是社招。只靠标题正则（下一条）能滤掉 5 条，剩下 4 条是不含 deny 词的中级社招岗 —— 对一个 2028 届学生是纯噪声，而且**从标题上看不出来**（例：`AI后端开发工程师` 无 deny 词，但 `jobType=3`）。
-- **监控作用**：搜索词用 `实习` 时，实测每批 10/10 都是 `jobType=2`。若某批出现 `jobType ≠ 2` 的行，先打一行 `JOBTYPE_DRIFT`（说明接口语义或搜索行为变了），**再**按 `jobTypeAllow` 滤掉。断言用于发现变化，过滤用于保住正确性，两件事都要。
+- **监控作用**：只对**声明了 `expectIntern: true`** 的关键词批次断言（那种批次实测 20/20 都是 `jobType=2`）。若该批出现 `jobType ≠ 2` 的行，先打一行 `JOBTYPE_DRIFT`（说明接口语义或搜索行为变了），**再**按 `jobTypeAllow` 滤掉。断言用于发现变化，过滤用于保住正确性，两件事都要。
+  `expectIntern: false` 的批次（如 `后端`，实测 17/20 就是社招）**设计上就该混**，只静默过滤，`--verbose` 时打一行 `social=N/M` 统计 —— 对每个关键词都断言 `jobType` 等于「每轮都喊狼来了」，喊到第三次就没人看了。
 - **实习僧没有这个字段**（实习僧整站只有实习），声明 `jobTypeAllow: null` ⇒ 跳过这一步，不是「过滤 0 条」。
 
 #### ② 标题 deny 词（两个源都声明）
@@ -658,7 +663,11 @@ export const filters = {
 
 ```js
 // 每个源自己声明，normalize 只管执行；与 ① 的 jobTypeAllow 是同一个对象的两项
-export const keywords = ['后端实习', '后端'];   // 每条 = 1 个请求
+// expectIntern 是「声明的期望」：true = 这批理应全是实习（实测 20/20），false = 设计上就混社招
+export const keywords = [
+  { q: '后端实习', expectIntern: true },   // 每条 = 1 个请求
+  { q: '后端',     expectIntern: false },
+];
 export const filters = {
   jobTypeAllow: [2],                          // 实习僧写 null
   titleDeny: /(资深|高级|专家|总监|架构师|负责人|经理|主管|VP)/,
@@ -670,7 +679,7 @@ export const filters = {
 `titleAllow` 的三条纪律（缺一条就会变成「静默漏抓」）：
 
 1. **它可以设成 `null`**（实习僧就设 `null`），但设了就必须打两个数：`kept=` / `filtered=`；
-2. **`filtered > 15` ⇒ `STATUS.md` 写一行 `FILTER_SUSPECT`**：这是「白名单过窄」或「搜索词变了」的唯一早期信号；
+2. **`kept === 0` 且 `jobType2 ≥ 5` ⇒ `STATUS.md` 写一行 `FILTER_SUSPECT`**（`judgeAlerts()` 判定）：判据是「**有实习岗进来，但一条都没留下**」，不是「丢得多」。`filtered` 大是**设计选择**（默认这支白名单本来就故意狠），把它做成告警等于每轮都响、真出事那次反而没人看；`kept ≥ 1` 一律不报，`jobType2 < 5` 是样本下限；
 3. 它只做「包含」判断，**不改写岗位名**（§4.1 的「不许改写」照旧）。
 
 > `applyFilters(rows, filters)` 的签名不变，但**内部顺序固定为**：① `jobTypeAllow`（为 `null` 则跳过）→ ② `titleDeny` → ③ `titleAllow`（为 `null` 则跳过）。
@@ -712,12 +721,12 @@ AI 产品创意传播/增长实习生 / 【实习】数仓开发 / 实习-商业
 
 所以 `titleAllow` 的取舍是**明确的二选一，别含糊**：
 
-- **要「不漏」** ⇒ 不设 `titleAllow`，`keywords:["实习"]`，接受每轮 ~18 条无关行（用户自己删）。
-- **要「不烦」** ⇒ 设 `titleAllow`（默认取这一支），`keywords:["后端实习","后端"]`，每轮 ~3-5 条高相关行。
-  代价是白名单写窄会误杀，所以必须带一条护栏：**`filtered > 15` 时在 `STATUS.md` 写 `FILTER_SUSPECT`**
-  （提示「白名单可能过窄或搜索词变了，去看一眼」），并把 `kept`/`filtered` 两个数打进日志。
+- **要「不漏」** ⇒ 不设 `titleAllow`，`keywords:[{q:'实习', expectIntern:true}]`，接受每轮 ~18 条无关行（用户自己删）。
+- **要「不烦」** ⇒ 设 `titleAllow`（默认取这一支），`keywords:[{q:'后端实习',expectIntern:true},{q:'后端',expectIntern:false}]`，每轮 ~3-5 条高相关行。
+  代价是白名单写窄会误杀，所以必须带一条护栏：**`kept === 0` 且 `jobType2 ≥ 5` 时在 `STATUS.md` 写 `FILTER_SUSPECT`**
+  （「有实习岗进来但一条没留下」——白名单或搜索词可能写错了），并把 `kept`/`filtered` 两个数打进日志。
 
-`keywords` 是**数组**（每条 = 1 个请求）：默认 `['后端实习','后端']`（2 请求/轮），
+`keywords` 是**数组**（每条 = 1 个请求，每项 `{ q, expectIntern }`）：默认两条（2 请求/轮），
 想省请求就留一条，想要覆盖就加词 —— 这条口子留成配置，不要写成常量。
 
 ---
@@ -1016,6 +1025,7 @@ describe('feed CSV ↔ csvImport 契约', () => {
 | `feed/net.test.mjs` | node --test | **7** | `allowFetch` 白名单（**不发真请求**）：① 允许美团 POST getJobList；② 拒绝 `http://evil`；③ 拒绝 `file:`；④ 拒绝未声明的 GET 前缀；⑤ 拒绝「POST 到只声明了 GET 前缀的 URL」；⑥ 拒绝 `method:'POST'` 但 `readOnlyEndpoints` 为空（构造假 source）；⑦ 请求头里带 `Authorization` 时抛 `NOT_ALLOWED` |
 | `feed/sources/shixiseng.test.mjs` | node --test | **6** | 用**签入的 fixture**（`feed/sources/__fixtures__/shixiseng-page.html`，从本轮实测页面截 2 张卡片，**不是全页 591 KB**）：① 解析出 2 张卡；② 岗位名 = `后端开发`；③ 薪资 = `100-180/天`；④ 城市 = `广州`；⑤ 链接 = `https://www.shixiseng.com/intern/inn_zui4rxqyfui4`；⑥ 表外码位 → `\uFFFD` + `missing=1` |
 | `feed/sources/meituan.test.mjs` | node --test | **5** | 用 fixture（`__fixtures__/meituan-list.json`，2 条）：① 解析 2 条；② `detailUrl('4697320043') === 'https://zhaopin.meituan.com/web/position/detail?jobUnionId=4697320043'`；③ 多城市取第一个；④ `refreshTime`(ms) → ISO 正确；⑤ `salary` 为空且 `missingSalary` 计数 |
+| `feed/cli.test.mjs` | node --test | **5** | 告警判据（纯函数，不跑 CLI）：① 真实数 `jobType2=22 kept=4 filtered=18` ⇒ `filterSuspect===false`（防回归关键条）；② `jobType2=22 kept=0` ⇒ `true`；③ `jobType2=2 kept=0` ⇒ `false`（样本下限）；④ `kept=1` ⇒ `false`；⑤ `judgeJobTypeDrift`：`expectIntern:true` 批次混入 1 条 `jobType=3` ⇒ `drift===true`，`expectIntern:false` 批次 17/20 社招 ⇒ `drift===false`（反向再断言同一批数据标成 true 时必须报） |
 | `app/scripts/feed-contract.test.mjs` | vitest | **4** | 见 §8.2 |
 | `app/scripts/check-feed-boundary.test.mjs` | vitest | **9** | R1–R6 各 1 条（喂字符串，断言 `rule` 与 `line`）+ R5 **反例** 1 条（注释里写 `cookie` 不许报红）+ R7 正例/反例各 1 条 |
 

@@ -58,10 +58,19 @@ export const readOnlyEndpoints = [
 
 /**
  * 搜索词（**数组**：每条 = 1 个请求）。默认取「不烦」那一支（规格 §4.3 末的二选一）：
- * `['后端实习','后端']` 每轮 ~3-5 条高相关行，代价是要靠 `filtered > 15` 的 FILTER_SUSPECT 护栏看着。
- * 想「不漏」就改成 `['实习']` 并去掉 `titleAllow`，接受每轮 ~18 条无关行。
+ * `['后端实习','后端']` 每轮 ~3-5 条高相关行，代价是要靠 `FILTER_SUSPECT` 护栏看着。
+ * 想「不漏」就改成 `[{ q: '实习', expectIntern: true }]` 并去掉 `titleAllow`，接受每轮 ~18 条无关行。
+ *
+ * `expectIntern` 是**声明的期望**，不是给人看的注释：
+ * - `true`  ⇒ 这批"理应全是实习"（实测 `后端实习` 20/20 都是 `jobType=2`）。出现 `jobType≠2`
+ *              就说明接口语义或搜索行为变了 ⇒ 打 `JOBTYPE_DRIFT`（真信号）。
+ * - `false` ⇒ 这批**设计上就混社招**（实测 `后端` 17/20 是社招）。静默过滤，不报警 ——
+ *              把它当 drift 报警，等于每轮都喊「狼来了」，喊到第三次就没人看了。
  */
-export const keywords = ['后端实习', '后端'];
+export const keywords = [
+  { q: '后端实习', expectIntern: true },
+  { q: '后端', expectIntern: false },
+];
 
 /**
  * 过滤声明。执行顺序由 `normalize.applyFilters` 定死：`jobTypeAllow` → `titleDeny` → `titleAllow`。
@@ -160,6 +169,22 @@ export function parseList(json) {
 }
 
 /**
+ * `jobType` 漂移判定（纯函数，`cli.test.mjs` 直接喂数组，不发请求）。
+ *
+ * 只有「声明了 `expectIntern: true` 的批次」才需要断言 —— 那种批次理应 20/20 都是 `jobType=2`，
+ * 出现别的值说明接口语义变了。`expectIntern: false` 的批次本来就混社招，报 drift 是噪声。
+ *
+ * @param {Array<object>} list 接口返回的原始列表
+ * @param {boolean} expectIntern 该关键词是否"理应全是实习"
+ * @returns {{ drift: boolean, total: number, social: number }}
+ */
+export function judgeJobTypeDrift(list, expectIntern) {
+  const rows = Array.isArray(list) ? list : [];
+  const social = rows.filter((item) => Number(item?.jobType) !== 2).length;
+  return { drift: expectIntern === true && social > 0, total: rows.length, social };
+}
+
+/**
  * 抓一轮（每个关键词 1 个请求，按 `jobUnionId` 去重后合并）。
  *
  * @param {{ verbose?: boolean }} [ctx]
@@ -171,6 +196,7 @@ export async function fetchJobs(ctx = {}) {
   const merged = new Map();
 
   for (const keyword of keywords) {
+    const query = keyword.q;
     const result = await requestJson(endpoint.url, {
       method: endpoint.method,
       sourceId: id,
@@ -185,23 +211,25 @@ export async function fetchJobs(ctx = {}) {
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
       },
       // ⚠ 复数 keywords + 嵌套 page；不塞 jobType（塞了就返回空 list）
-      body: { page: { pageNo: 1, pageSize: PAGE_SIZE }, keywords: keyword },
+      body: { page: { pageNo: 1, pageSize: PAGE_SIZE }, keywords: query },
     });
 
     const list = result.json?.data?.list;
     if (!Array.isArray(list)) {
       throw new Error(
-        `美团响应缺少 data.list（keywords=${keyword}, status=${result.status}）：${JSON.stringify(result.json).slice(0, 200)}`,
+        `美团响应缺少 data.list（keywords=${query}, status=${result.status}）：${JSON.stringify(result.json).slice(0, 200)}`,
       );
     }
 
-    // 监控作用：搜「实习」类词时实测 10/10 都是 jobType=2。出现别的值先打一行，
-    // 说明接口语义或搜索行为变了 —— 断言用于发现变化，过滤用于保住正确性，两件事都要。
-    const driftCount = list.filter((item) => Number(item?.jobType) !== 2).length;
-    if (driftCount > 0) {
+    // 监控作用（只对「理应全是实习」的批次）：那是真的接口语义变化，值得人看一眼。
+    const jobTypes = judgeJobTypeDrift(list, keyword.expectIntern);
+    if (jobTypes.drift) {
       console.warn(
-        `[meituan] JOBTYPE_DRIFT keywords=${keyword} jobType≠2 有 ${driftCount}/${list.length} 条（接口语义可能变了，仍按 jobTypeAllow 滤掉）`,
+        `[meituan] JOBTYPE_DRIFT keywords=${query} 期望全是实习，实到 jobType≠2 有 ${jobTypes.social}/${jobTypes.total} 条（接口语义或搜索行为可能变了，仍按 jobTypeAllow 滤掉）`,
       );
+    } else if (verbose && jobTypes.social > 0) {
+      // 设计上就混社招的批次：只在 --verbose 时给个统计，不进 stderr、不进 STATUS
+      console.log(`[meituan] social=${jobTypes.social}/${jobTypes.total} keywords=${query}（预期内，静默过滤）`);
     }
 
     for (const item of list) {
@@ -212,7 +240,7 @@ export async function fetchJobs(ctx = {}) {
 
     if (verbose) {
       console.log(
-        `[meituan] ${endpoint.method} ${endpoint.url} keywords=${keyword} → ${result.status} list=${list.length} ${result.elapsedMs}ms`,
+        `[meituan] ${endpoint.method} ${endpoint.url} keywords=${query} → ${result.status} list=${list.length} ${result.elapsedMs}ms`,
       );
     }
   }
