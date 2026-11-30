@@ -26,7 +26,9 @@ import {
   SILENCE_STATUSES,
   silenceStateOf,
   type ActionItem,
+  type StatusUndo,
 } from './rules';
+import { performUndo, type MutateFn } from '../store/performUndo';
 
 /** 固定「现在」：2026-10-20 10:00 本地。所有断言都相对这个时刻，避免测试随时间漂移 */
 const NOW = new Date(2026, 9, 20, 10, 0, 0);
@@ -1165,7 +1167,10 @@ describe('v1.0.0 · 批量放弃的撤销闭环（SIL-4 / R-09）', () => {
   }
 
   it('★ 5 条一次放弃 → 一次撤销 → 5 条全部回滚，逐字段 diff 为空', () => {
-    const { db, ids } = seedFive();
+    // `db` 要可换：撤销走的是「clone → recipe → 换库」，与 App.mutate 同构
+    const seeded = seedFive();
+    let db = seeded.db;
+    const ids = seeded.ids;
     const before = contractRows(db);
 
     // App.batchDrop 的真实做法：一个 mutate 里循环 applyStatusChange，只入栈一个 multiStatus
@@ -1180,8 +1185,14 @@ describe('v1.0.0 · 批量放弃的撤销闭环（SIL-4 / R-09）', () => {
     expect(db.applications.map((app) => app.status)).toEqual(['dropped', 'dropped', 'dropped', 'dropped', 'dropped']);
     expect(db.notes).toHaveLength(5);
 
-    // 撤销 = performUndo 的 multiStatus 分支：逐个 revertStatusChange
-    for (const entry of entries) if (entry) revertStatusChange(db, entry);
+    // 撤销走 performUndo 真调用（multiStatus 分支）：一次 ⌘Z 回滚 N 条，只写一次库
+    const mutate: MutateFn = (recipe) => {
+      const draft = structuredClone(db);
+      recipe(draft);
+      db = draft;
+    };
+    const statusUndos = entries.filter((entry): entry is StatusUndo => entry !== null);
+    performUndo({ label: '批量放弃', undo: { kind: 'multiStatus', entries: statusUndos } }, mutate);
 
     expect(contractRows(db)).toEqual(before);
     // 5 条自动 system note 一并回滚：一条都不许剩（否则时间线上留着 5 条假记录）

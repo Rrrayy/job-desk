@@ -36,8 +36,6 @@ import type {
   InterviewExperience,
   Mastery,
   NoteType,
-  OfferDecision,
-  OfferDetail,
   OfferScoreKey,
   PlatformId,
   Question,
@@ -67,7 +65,6 @@ import {
   STATUS_LABEL,
   applyStatusChange,
   lastActivityAtOf,
-  revertStatusChange,
   statusChangeText,
   type StatusUndo,
 } from './lib/rules';
@@ -113,10 +110,9 @@ import {
   trashedVersionsOf,
   adoptVersionAsDraft,
   versionQuotaHint,
-  type ResumeSlice,
   type SaveVersionResult,
 } from './resume/versions';
-import { bindResumeVersion as bindResumeVersionDraft, revertBind, snapshotBind, type BindUndo } from './resume/bind';
+import { bindResumeVersion as bindResumeVersionDraft, snapshotBind } from './resume/bind';
 import { cloneDB, companyFullName, companyLabel, downloadBlob, downloadText, pad2, safeHref, textBytes, uid } from './lib/util';
 import {
   PORTABLE_FILES,
@@ -141,13 +137,11 @@ import {
   deriveInitialNextReviewAt,
   buildQuestionRows,
   nextReviewAtFor,
-  revertQuestionBatch,
-  revertQuestionEdit,
   type QuestionBatchUndo,
   type QuestionEditUndo,
 } from './lib/interview';
 import { markdownFileName, renderManyMarkdown } from './lib/interviewMarkdown';
-import { applySuggestions, rejectSuggestions, revertAi } from './ai/suggestions';
+import { applySuggestions, rejectSuggestions } from './ai/suggestions';
 import { checkAiReady } from './ai/settings';
 import { chatCompletions, probeConnection, ERROR_HINT, GatewayError } from './ai/gateway';
 import { buildRequestLogEntry, capRequestLog, fieldsFingerprint } from './ai/requestLog';
@@ -208,8 +202,8 @@ import {
 } from './lib/fileLink/handle';
 import { encryptText, decryptText, isEncryptedEnvelope } from './lib/crypto';
 import { buildDBFromCSV, previewCSV, type MappingPreview } from './lib/csvImport';
-import { apply as applyMerge, plan as planMerge, revertSync } from './lib/sync/engine';
-import type { MergePlan, PlannedRow, SyncUndo } from './lib/sync/types';
+import { apply as applyMerge, plan as planMerge } from './lib/sync/engine';
+import type { MergePlan, PlannedRow } from './lib/sync/types';
 // 导入合并计划与同步合并计划是两个东西（一个是 DB 级、一个是字段级），故意分名
 import { mergeImport, type MergePlan as ImportPlan } from './lib/merge';
 import { TopBar, type SearchHit } from './components/TopBar';
@@ -233,6 +227,8 @@ import { QuickNote } from './components/interview/QuickNote';
 import { ExperienceEditor } from './components/interview/ExperienceEditor';
 import { ResumeView } from './components/resume/ResumeView';
 import { AiScenarioPanel } from './components/ai/AiScenarioPanel';
+import { performUndo } from './store/performUndo';
+import { pushUndoEntry, type Undo, type UndoEntry } from './store/undo';
 import { CLS } from './lib/classTokens';
 
 /**
@@ -243,53 +239,7 @@ import { CLS } from './lib/classTokens';
  */
 const VIEW_KEYS: ViewKey[] = ['today', 'board', 'list', 'calendar', 'insights', 'resume'];
 
-/** 一次可撤销的操作。v0.2 起不再只有状态变更，v0.4.1 起加入「删除投递」 */
-type Undo =
-  | { kind: 'status'; status: StatusUndo }
-  /** v0.5：软删除后只需按 id 把标记清掉 —— 面试/备注本来就没被动过 */
-  | { kind: 'delete'; appId: string }
-  /** v0.5：导入合并。整库快照回滚是这里唯一允许的「整库级」撤销 ——
-   *  因为导入本身就是一次全库级操作，按条撤销没有意义 */
-  | { kind: 'import'; previous: DB }
-  | { kind: 'sync'; sync: SyncUndo }
-  /** v0.8：接受 AI 建议（目标写入 + 状态翻转一体回退，见 ai/suggestions.revertAi） */
-  | { kind: 'ai'; ai: AiUndo }
-  /** v0.9 / T-QB：题库行内编辑（只回退被改字段，不碰复习调度） */
-  | { kind: 'question'; question: QuestionEditUndo }
-  /** v0.9 / T-QB：快记一次落库（面经壳 + 一批题，⌘Z 整批回退） */
-  | { kind: 'batch'; batch: QuestionBatchUndo }
-  /**
-   * v0.9 / T05：简历与版本的结构操作。
-   * 只回滚三块（resumes / resumeVersions / defaultResumeVersionId）——
-   * 删一个版本不该把「刚记的一场面试」一起撤掉。
-   */
-  | { kind: 'resume'; resume: ResumeSlice }
-  /**
-   * v0.9.1 / R-RES-9：绑定 / 改绑 / 归类旧数据。
-   * 只回退一条投递的**四个绑定字段**（versionId / version / bindLog / updatedAt）——
-   * 撤销一次绑定不该把「绑定之后用户又改了状态」一起退回去。
-   */
-  | { kind: 'bind'; bind: BindUndo }
-  /**
-   * v1.0 / D-10：批量放弃是「N 条状态变更」，但**只能有一个撤销点** ——
-   * 循环 changeStatus 会得到 N 个撤销点，一次 ⌘Z 只回滚 1 条，那不叫撤销。
-   */
-  | { kind: 'multiStatus'; entries: StatusUndo[] }
-  /** v1.0：Offer 详情改写。只回退那一条投递的 `offer` 字段，不碰状态与时间线 */
-  | { kind: 'offer'; appId: string; previous: OfferDetail | null }
-  /** v1.0：决策改写（全局单例，previous = null 表示撤销后「还没记」） */
-  | { kind: 'decision'; previous: OfferDecision | null };
-
-/** 撤销栈里的一格：撤销动作 + 给用户看的名字 +（可选）重做动作 */
-interface UndoEntry {
-  label: string;
-  undo: Undo;
-  /** 同步合并无法重放（当时确认过的合并计划已经消费掉了），留空即「不可重做」 */
-  redo?: () => void;
-}
-
-/** 撤销栈深度：10 步足够覆盖「手滑连点」，全部是字段级快照，不占内存 */
-const UNDO_LIMIT = 10;
+/** 一次可撤销的操作形状、栈格与深度都住在 store/undo.ts（与 performUndo 的 switch 必须同处） */
 
 /** 题干上限从 lib/interview.ts 引（题库行内编辑的截断提示要报同一个数字，不能两处各写一个） */
 
@@ -441,48 +391,9 @@ export default function App() {
 
   /** 入栈。新操作会让「重做」失效 —— 标准撤销语义：重做只对刚撤销的那条链有效 */
   const pushUndo = useCallback((entry: UndoEntry): void => {
-    const stack = undoStackRef.current;
-    stack.push(entry);
-    if (stack.length > UNDO_LIMIT) stack.splice(0, stack.length - UNDO_LIMIT);
+    pushUndoEntry(undoStackRef.current, entry);
     if (!replayingRef.current) redoStackRef.current = [];
   }, []);
-
-  /** 按影响面撤销（状态变更 / 删除 / 一次同步），绝不整库回滚 */
-  const performUndo = useCallback(
-    (entry: UndoEntry): void => {
-      const undo = entry.undo;
-      mutate((draft) => {
-        if (undo.kind === 'status') revertStatusChange(draft, undo.status);
-        else if (undo.kind === 'delete') {
-          draft.applications = draft.applications.map((app) =>
-            app.id === undo.appId ? { ...app, deletedAt: null } : app,
-          );
-        } else if (undo.kind === 'import') {
-          // 整库恢复：导入这一次操作本来就是全库级的，按条撤销没有意义。
-          // 先清空再赋值，保持 draft 的对象身份不变（mutate 依赖它被 recipe 改）
-          Object.assign(draft, structuredClone(undo.previous));
-        } else if (undo.kind === 'ai') revertAi(draft, undo.ai);
-        else if (undo.kind === 'question') revertQuestionEdit(draft, undo.question);
-        else if (undo.kind === 'batch') revertQuestionBatch(draft, undo.batch);
-        else if (undo.kind === 'resume') applyResumeSlice(draft, undo.resume);
-        else if (undo.kind === 'bind') revertBind(draft, undo.bind);
-        else if (undo.kind === 'multiStatus') {
-          // 逐条回滚：revertStatusChange 已经覆盖 status / 两个时间戳 / 挂的轮次 / 自动 note 五字段
-          for (const entry of undo.entries) revertStatusChange(draft, entry);
-        } else if (undo.kind === 'offer') {
-          const target = draft.applications.find((app) => app.id === undo.appId);
-          if (target) {
-            if (undo.previous) target.offer = structuredClone(undo.previous);
-            else delete target.offer;
-          }
-        } else if (undo.kind === 'decision') {
-          if (undo.previous) draft.offerDecision = structuredClone(undo.previous);
-          else delete draft.offerDecision;
-        } else revertSync(draft, undo.sync);
-      });
-    },
-    [mutate],
-  );
 
   const undoLast = useCallback((): void => {
     const stack = undoStackRef.current;
@@ -491,12 +402,12 @@ export default function App() {
       showToast('没有可撤销的步骤了');
       return;
     }
-    performUndo(entry);
+    performUndo(entry, mutate);
     redoStackRef.current.push(entry);
     showToast(
       `已撤销：${entry.label}${stack.length > 0 ? `（再按一次可继续撤，还剩 ${stack.length} 步）` : ''}`,
     );
-  }, [performUndo, showToast]);
+  }, [mutate, showToast]);
 
   const redoLast = useCallback((): void => {
     const stack = redoStackRef.current;
