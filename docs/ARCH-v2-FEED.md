@@ -200,6 +200,7 @@ extension/（现状）→ 剪贴板 → app（用户正开着的登录态页面�
 `投递日期` 是全契约唯一容易静默出错的处：`csvImport.ts:454-463` 的去重键含日期，而 `:351` 在日期缺失时**回退到今天**——
 日期写错 = 每天插一条新行，而**测试全绿、用户看不出，只看到库里越长越多**。
 `seen.json` 存 `jobKey → firstSeenDate`，重跑只更新 `lastSeenAt`。
+**变化比对只在 `feed/` 里做，app 侧不新增任何存储键、不缓存基线。** CSV 只输出「本次新出现」的行，app 导入后 `added=N` 即「新增 N 条」。理由：`seen.json` 已是唯一真相，app 侧再存一份基线会产生两份真相；而 app 侧新增一个键要同批改 `validateV2` 白名单与 normalizer，漏一个即静默清空且往返测试全绿（见 PRD §6·Q4 的同一教训）。
 **硬要求（必须有一条测试钉住，用现有纯函数注入时间，不读 `Date.now()`）**：`previewCSV(text, todayIso)` + `buildDBFromCSV(base, preview, nowIso)` 都接受注入时间（`csvImport.ts:301/436`）；造一份固定源数据，`todayIso` 分别注入 D 与 D+1，断言：① `feed` 侧 `seen.json` 的 `firstSeenDate` 不变；② 第二次 `buildDBFromCSV` 返回 `added=0`、`skippedExisting=行数`；③ 库里 `applications.length` 与第一次相同。
 副作用要跟用户讲清楚：这一列此刻是「发现日」不是「我已投递日」；对 `wishlist` 条目它就是沉默基准。`jdText`/`jdCapturedAt` 档 1 不写。
 
@@ -230,7 +231,8 @@ extension/（现状）→ 剪贴板 → app（用户正开着的登录态页面�
 
 | 失败模式 | 怎么被发现的（不接受「注意一下」） |
 | --- | --- |
-| **选择器/字段腐烂** | 每源声明 `expect: { minRows: 5 }`。行数 = 0 或 < `minRows`，或字段完整率 < 80%（缺 `name`/`链接`）→ 本次结果**整批丢弃**（不写半截），退出码非 0，日志 `SELECTOR_DECAY`；连续 2 轮 → `STATUS.md` 标 `degraded` |
+| **选择器/字段腐烂** | 每源声明 `expect: { minRows: 5 }`。行数 = 0 或 < `minRows`，或字段完整率 < 80%（缺 `name`/`链接`）→ 本次结果**整批丢弃**（不写半截），退出码非 0，日志 `SELECTOR_DECAY`；连续 2 轮 → `STATUS.md` 标 `degraded`（`STATUS.md` 给人看，同一事实另写 `health.json` 给机器读，见下） |
+| **源死了但工作台看不出来** | 健康度的**机器可读快照**随每次产出一起写：`feed-out/health.json`，每源 `{lastOkAt, consecutiveFailures, status}`；app 导入时读它并展示（如「实习僧连续 3 次失败，可能改版了」）。**app 不自行累计失败次数**——它不发请求，能数到的只有「导入了几次」，而导入了 0 行也算导入成功，累计不出真实失败值；app 只是这份快照的显示器。快照缺失时显示「健康度未知」，**绝不显示「健康」** |
 | **链接失效** | 档 1 只做形态校验（`new URL()` 可解析、host 在源白名单），不探活。档 3 对近 7 天导入行发**单次 HEAD**（每天 ≤ 20，1 并发），404/410 才写 `dead-links.csv`；`jdLinkDeadAt` **仍由用户点确认才置位**（`JdPanel.tsx:145` 已有该按钮） |
 | **被限流或封禁** | 429/403/503 或返回体命中 WAF 特征（`aliyun_waf_aa`、`error_code":40003`）→ 该源 `blocked`，**24 h 内不再请求**（直接停，不做指数退避）。日志 `RATE_LIMITED status=<code> url=<host> consecutiveRequests=<本次已连续请求数> elapsedMs=<距首次请求>`——**`consecutiveRequests` 与 `elapsedMs` 必须记**，否则「实习僧到底多少次/多久恢复」这个恢复窗口永远测不出来，而这正好是把它从 `fragile` 转正的唯一数据来源。实习僧命中 403 后一律按 24 h 不重试执行，不做「等 10 分钟再试一次」 |
 | **跨源重复** | 两个指纹：`exactKey = 源id:jobId`、`fuzzyKey = 归一同公司名\|归一岗位名\|城市`。同轮内 `fuzzyKey` 冲突 → 留 `priority` 高的源（官网 > 聚合站），另一条写 `duplicates.csv`。**不做跨天自动合并**（宁可多一条让用户删） |
