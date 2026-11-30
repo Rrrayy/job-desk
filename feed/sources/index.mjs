@@ -13,12 +13,14 @@
  */
 
 import * as meituan from './meituan.mjs';
+import * as shixiseng from './shixiseng.mjs';
 
 /**
  * 已启用的源。顺序 = CLI 默认执行顺序。
+ * 美团在前：它 intervalHours 更短（2 h），且是纯 JSON，出问题时先确认「骨头」没坏。
  * @type {Array<object>}
  */
-export const SOURCES = [meituan];
+export const SOURCES = [meituan, shixiseng];
 
 /**
  * 按 id 取源。

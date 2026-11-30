@@ -1,4 +1,4 @@
-# `feed/` —— 进程外抓取器（档 1，第一步：美团）
+# `feed/` —— 进程外抓取器（档 1：美团 + 实习僧）
 
 把「公开招聘页上的新岗位」抓成一份 CSV，你在 app 里点一次导入就有。
 
@@ -23,7 +23,11 @@ node feed/cli.mjs --source meituan --dry-run
 # 2) 真跑一次
 node feed/cli.mjs --source meituan
 
-# 3) 去 app 里导入 feed-out/jobs-<今天>.csv
+# 3) 实习僧（脆源：6 h 一次，403 后 24 h 不重试）
+node feed/cli.mjs --source shixiseng --dry-run
+node feed/cli.mjs --source shixiseng
+
+# 4) 去 app 里导入 feed-out/jobs-<今天>.csv
 ```
 
 **Windows 上本机 CA 不受信任时** Node 会报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`。这是本机证书配置问题，不是代码问题：
@@ -85,6 +89,8 @@ CSV 表头固定为 `公司,岗位,城市,薪资,链接,来源,投递日期`，7
 | --- | --- | --- |
 | `STATE_CORRUPT` | `seen.json` 读坏了，已改名 `seen.json.corrupt-<ts>` 保留证据 | 不用管，本轮已按空基线继续；最坏结果是重复输出一批行，app 去重会吃掉（`added=0`） |
 | `BLOCKED`（401/403/429/503 或命中 WAF 特征） | 被限流/封了 | 该源 24 h 内不再重试（自动）。**不要提高频率**、不要换 UA 硬撞 |
+| `BLOCKED` 403 · **实习僧专属** | 实测「同一 URL 约 6 次后 403」，而且不是转瞬即解 —— 它按 IP 记一段时间 | 该源 24 h 不重试（自动）。`intervalHours = 6`（4 次/天）就是按这条定的，**别调成 4 h**（4 h = 6 次/天，正好贴在悬崖上）。不要换 UA / 换出口硬撞，撞一次多封一天 |
+| `GLYPH_DECAY`（`glyphMisses / cards > 0.2`） | 实习僧的字形表跟不上了：页面换了那份 wOFF，PUA 码位重排 | 跑 `node feed/tools/refresh-glyphs.mjs --dry-run` 看 diff（新增/移除/变更）→ 人工确认 → 去掉 `--dry-run` 写盘 → 提交新 JSON。**绝不许把 0.2 阈值调高** —— 那等于把体温计砸了。表外码位是**逐行**降级（输出 `\uFFFD` 并计入 `glyphMisses`），单行不会整批丢 |
 | `TIMEOUT` / `NETWORK` | 网络或证书问题 | 先看上面的 `NODE_OPTIONS=--use-system-ca`；只对这两类重试 1 次 |
 | `SELECTOR_DECAY cards=0` | 整页没抓到（字段名/结构变了） | 整批丢弃，不产出半截数据。去看接口响应，改 `parseList` |
 | `FIELD_DECAY completeness=0.xx` | 必填字段（公司/岗位/链接）完整率 < 0.8 | 同样整批丢弃。先确认不是解析写错了字段名 |
@@ -93,6 +99,18 @@ CSV 表头固定为 `公司,岗位,城市,薪资,链接,来源,投递日期`，7
 | `COUNTER_MISMATCH` | `cards ≠ jobType2+filteredSocial` 或 `jobType2 ≠ kept+filtered+dropped` | 计数漏了一行，属于 bug，不是数据问题 |
 
 **`missingSalary` 恒等于 `cards` 是预期**：美团接口没有薪资字段，`toRecord` 在过滤前逐行累加，所以分母是卡片数。哪天它小于 `cards`，才说明美团开始返回薪资了。
+
+### 字形表怎么重生成（手工，不进 verify）
+
+```bash
+node feed/tools/refresh-glyphs.mjs --font='<页面里 @font-face 的 url>' --dry-run   # 只看 diff，不写盘
+node feed/tools/refresh-glyphs.mjs --font='<同上>'                                 # 确认后写盘
+node feed/tools/refresh-glyphs.mjs                                                # 不知道 url 时走列表页（多 1 次请求）
+```
+
+- 加 `--font=` 是常态：查列表页拿字体 URL 会**多消耗一次列表页请求**，而实习僧的预算是这个源最硬的上限。
+- 工具**失败必定 `exit 1` 且不覆盖现有 JSON**（现有 98 条是资产）；条数不在 `[90, 400]`、无名比例 > 5%、值不是单字符、`post` 表不是 2.0，一律拒绝写盘。
+- 字体内容稳定：两个不同 `rand` 拉到的都是同一个 10,396 B 文件，98 条映射零差异。所以「今天解析出 97 条」不是字体在变，是解析或页面变了。
 
 ---
 
@@ -121,12 +139,18 @@ schtasks /create /tn "job-desk-feed" /tr "node \"<repo>\feed\cli.mjs\" --once" /
 
 ## 本轮范围
 
-**已实现**：`io` / `net` / `state` / `normalize` / `emit` / `cli` + `sources/meituan.mjs` + 两道门禁。
+**已实现**：`io` / `net` / `state` / `normalize` / `emit` / `cli` + `sources/meituan.mjs`（JSON 接口）
++ `sources/shixiseng.mjs`（HTML + PUA 字形解码）+ `sources/shixiseng-glyphs.json`（98 条）+ `tools/refresh-glyphs.mjs` + 两道门禁。
 
-**未实现（第二步）**：`sources/shixiseng.mjs`、`shixiseng-glyphs.json`、`tools/refresh-glyphs.mjs`。
-理由不是排期，是**排错顺序**：美团是纯 JSON（无 HTML 解析、无字体、无限流悬崖），它是这套骨架的对照组 ——
+**为什么先做美团**：美团是纯 JSON（无 HTML 解析、无字体、无限流悬崖），它是这套骨架的对照组 ——
 骨头（并发/间隔/白名单、seen 幂等、CSV 追加、退出码）错在它身上会立刻暴露；先做实习僧的话，
 「今天 0 行」有三种可疑原因（限流 → 解析 → 字形），排错成本翻三倍。
+
+### 实习僧的三条守卫（缺一条这个源就该被移除）
+
+1. **字形查不到就 `\uFFFD`，绝不留原码位冒充原文**。留原码位的话界面上一串豆腐块，而 `glyphMisses` 是 0，护栏不会响 —— 那是「静默错误」，比整批丢弃坏得多。
+2. **绝不拼 URL**。页面没给绝对链接就空着，由 `normalize` 判 `MISSING_URL` 丢该行。`/intern/inn_xxx` 拼得出来，但拼出来的链接点进去未必是同一条职位。
+3. **字段只 `trim()`**，不改写：不做全角半角归一、不补公司后缀、不猜城市。抓取器的工作是搬运，不是编辑。
 
 实习僧那个源的**退出条件**（写死，不是「以后再看」）：连续 2 周 `GLYPH_DECAY` > 3 次，或字形表重生成连续 2 次失败 ⇒
 直接从 `SOURCES` 移除并在本文记一行日期与原因，**不继续修**。宁要 3 个能长跑的源，不要 4 个里有一个天天坏的源。
@@ -137,8 +161,8 @@ schtasks /create /tn "job-desk-feed" /tr "node \"<repo>\feed\cli.mjs\" --once" /
 
 ```bash
 cd app
-npm run test:feed            # feed/ 的 40 条纯函数测试（node --test）
-npm run check:feed-boundary  # R1–R6 静态扫描 + R7 动态 import
+npm run test:feed            # feed/ 的 59 条纯函数测试（node --test）
+npm run check:feed-boundary  # R1–R6 静态扫描 + R7 动态 import（19 个文件）
 npm run check:feed-contract  # 表头 ↔ csvImport 别名表（4 条）
 npm test                     # 上面两条 vitest 门禁也在里面（scripts/**/*.test.mjs）
 ```

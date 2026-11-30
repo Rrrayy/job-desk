@@ -44,9 +44,14 @@ describe('net · allowFetch 白名单', () => {
     assert.match(error.reason, /protocol/);
   });
 
-  it('④ 拒绝未声明的 GET 前缀（美团没有 GET 端点）', () => {
+  it('④ 拒绝未声明的前缀（同一个域名、路径没声明也算越界 —— 白名单是路径级的）', () => {
     expectNotAllowed(() => allowFetch(MEITUAN_URL, 'GET', 'meituan'));
-    expectNotAllowed(() => allowFetch('https://www.shixiseng.com/interns?keyword=x', 'GET', 'meituan'));
+    // ★ 这里原来断言的是 `https://www.shixiseng.com/interns?keyword=x` 不被放行 ——
+    //   第二步把实习僧加成正式源之后，那条前缀**本来就该被放行**（见 ⑧）。
+    //   于是把这条的语义改成「同域名但路径没声明的照样拒」：仍然守住「白名单是路径级的」，
+    //   而不是把断言删掉（删掉等于这块再没人看着）。
+    expectNotAllowed(() => allowFetch('https://www.shixiseng.com/api/intern/list', 'GET', 'shixiseng'));
+    expectNotAllowed(() => allowFetch('https://www.shixiseng.com/intern/inn_zui4rxqyfui4', 'GET', 'shixiseng'));
   });
 
   it('⑤ 拒绝「POST 到只声明了 GET 前缀的 URL」（方法不对也算越界）', () => {
@@ -114,5 +119,16 @@ describe('net · allowFetch 白名单', () => {
       }),
       (error) => error.code === 'NOT_ALLOWED',
     );
+  });
+
+  it('⑧ 实习僧的列表页 GET 通过白名单（endpoints 的声明就是它的通行证）', () => {
+    // 反方向的一条：证明「这个 URL 能发」靠的是源的声明，而不是 net.mjs 里写死域名。
+    // 谁要是把白名单放宽成「*.shixiseng.com 全放」或硬编码 host，这条和 ④ 会一起红。
+    const url = 'https://www.shixiseng.com/interns?keyword=%E5%90%8E%E7%AB%AF&city=%E5%85%A8%E5%9B%BD';
+    const allowed = allowFetch(url, 'GET', 'shixiseng');
+    assert.equal(allowed.method, 'GET');
+    assert.equal(allowed.endpoint.kind, 'get');
+    assert.equal(allowed.endpoint.sourceId, 'shixiseng');
+    assert.ok(allowed.endpoint.reason.length >= 10);
   });
 });

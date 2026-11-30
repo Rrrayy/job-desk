@@ -305,6 +305,22 @@ export async function requestText(url, opts = {}) {
 }
 
 /**
+ * 二进制响应（字体文件这类）。
+ *
+ * 为什么必须单独一个函数：`response.text()` 会按 UTF-8 解码，wOFF 是二进制，
+ * 解一次就不可逆地烂掉（非法字节变 U+FFFD）。`refresh-glyphs.mjs` 要读 `post` 表，
+ * 拿到的必须是原始字节。
+ *
+ * @param {string} url
+ * @param {{ method?: string, body?: unknown, headers?: Record<string, string>, sourceId: string,
+ *   timeoutMs?: number, retries?: number }} opts
+ * @returns {Promise<{ status: number, buffer: ArrayBuffer, elapsedMs: number }>}
+ */
+export async function requestBuffer(url, opts = {}) {
+  return request(url, opts, 'buffer');
+}
+
+/**
  * 两个 request* 的共同实现。
  *
  * 执行顺序写死：**先校验头、再校验白名单、再排队**。
@@ -360,7 +376,7 @@ async function request(url, opts, kind) {
           signal: AbortSignal.timeout(timeoutMs),
           redirect: 'follow',
         });
-        const text = await response.text();
+        const rawBody = kind === 'buffer' ? await response.arrayBuffer() : await response.text();
         const elapsedMs = Date.now() - startedAt;
 
         if (!response.ok) {
@@ -377,6 +393,11 @@ async function request(url, opts, kind) {
             detail: `status=${response.status}`,
           });
         }
+
+        if (kind === 'buffer') {
+          return { status: response.status, buffer: rawBody, elapsedMs };
+        }
+        const text = rawBody;
 
         if (WAF_MARKERS.some((marker) => marker.test(text))) {
           throw new FeedError({
