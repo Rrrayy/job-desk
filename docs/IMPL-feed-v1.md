@@ -580,6 +580,12 @@ for each 源:
 | `postedAt` | string\|null | 否 | null | `refreshTime`(epoch ms → ISO) / null |
 | `fetchedAt` | ISO | 是 | 由 `net` 返回的 `elapsedMs`+开始时刻算 | 抓取时刻 |
 
+**`missingCity` / `missingSalary` 的分母是 `cards`，不是 `kept`**：它们在 `toRecord` 里逐行累加，
+而 `toRecord` 跑在 §4.3 过滤**之前**。所以美团的 `missingSalary` **恒等于 `cards`**（该源根本没有薪资字段，见上表）——
+这是**预期行为，不是解析坏了**。反过来若哪天它小于 `cards`，说明美团开始返回薪资了，那时才该加字段映射。
+同理 `missingCity` 也不该被当成「入库质量」指标：入库质量看 `kept` 行有多少缺城市，要算就在 `emit` 侧另算。
+（示例 `lastResult` 里的 `cards=20 … missingSalary=20` 就是这么来的，不是笔误。）
+
 **美团的 `公司` 为什么写常量**：「岗位在公司官网上」这件事本身就是事实，不是猜测；`Company.name` 落 `美团`，`channel` 落 `官网`。
 副作用要写进 `feed/README.md`：**CSV 里所有美团行会归到同一个「公司」下**，用户在公司档案里看到「美团 20 条投递」。这是可接受的（本来就是同一家），但要说明。
 
