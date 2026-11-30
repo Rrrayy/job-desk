@@ -18,6 +18,7 @@ import {
 } from '../lib/rules';
 import { cx } from '../lib/util';
 import { duplicateIdsOf } from '../lib/duplicateIds';
+import { roundStats } from '../lib/roundStats';
 import { EXPERIENCE_RESULT_LABEL, pendingReviewInterviews, questionsOf } from '../lib/interview';
 import { InsightsTabs } from './interview/InsightsTabs';
 import { InterviewStats } from './interview/InterviewStats';
@@ -55,6 +56,8 @@ function DataTab({ api }: { api: AppApi }) {
   // Q6：重复 id 只检测、只显示。放 useMemo 里算 —— 渲染函数每次都会跑，
   // 而「数重复」是 O(n)，不该跟着每次重渲染重算。0 条时界面上一句话都不出现。
   const duplicateIds = useMemo(() => duplicateIdsOf(db), [db]);
+  // U3：口径在 lib/roundStats.ts，这里只负责怎么说。
+  const rounds = useMemo(() => roundStats(db), [db]);
   const topCount = funnel[0]?.count || 0;
   const maxWeek = Math.max(1, ...weeks.map((w) => w.count));
   const total = db.applications.length;
@@ -115,6 +118,38 @@ function DataTab({ api }: { api: AppApi }) {
             </div>
           )}
         </section>
+
+        {rounds.length === 0 ? null : (
+          <section className="card">
+            <header className={CLS.t}>
+              <h2 className={CLS.l}>逐轮通过率</h2>
+            </header>
+            {/* 样本不足 3 场不给百分比 */}
+            <div className="funnel">
+              {rounds.map((stat) => (
+                <div key={stat.round} className="funnel__row funnel__row--wide">
+                  <span className="funnel__label">第 {stat.round} 轮</span>
+                  {stat.hasEnough ? (
+                    <>
+                      <div className="funnel__track">
+                        <div
+                          className="funnel__bar"
+                          style={{ width: `${Math.max(6, (stat.passed / stat.total) * 100)}%` }}
+                        />
+                      </div>
+                      <span className="funnel__count">
+                        {stat.passed}/{stat.total}
+                      </span>
+                      <span className="funnel__rate">{pct(stat.passed / stat.total)}</span>
+                    </>
+                  ) : (
+                    <span className={CLS.d}>已面 {stat.total} 场，样本太少</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         <section className="card">
           <header className={CLS.t}>
