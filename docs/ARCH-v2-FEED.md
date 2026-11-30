@@ -26,7 +26,7 @@
 | 实习僧 `shixiseng.com` | **有一条路·实测**：`GET /interns?keyword=后端&city=全国` → 200，591 KB，SSR 出 **44 个 `.intern-wrap`**，详情 `/intern/inn_<12位>`；**同一 URL 约 6 次请求后转 403**（带不带 Origin 都 403），恢复窗口未验证 | **是（静态 HTML）** | 否 | 无登录，低阈值限流 | 200 空文件（无 Disallow） | 未见禁止列表页 | **低**（须严格限速） |
 | 牛客 `nowcoder.com` | 未验证：`gw-c.nowcoder.com/api/sparta/job/list` → 404 | 否 | 是 | 无 | Disallow `/search` `/nccommon` | 未验证 | 中 |
 | 应届生 `yingjiesheng.com` | 未验证：首页 185 KB 静态，`/intern/` 404，真实列表路径没找到 | 部分 | 否 | 无 | 允许（禁 `/cache/` 等） | 未验证 | 中 |
-| 招聘 SaaS（Moka `app.mokahr.com` / 北森 `*.zhiye.com`） | 未验证：`/campus_apply/baidu/28236` → **404 空体**；`POST /api/outer/campus/jobs` → JSON `{"code":-1}`（API 主机在，路径/参数未摸清） | 未验证 | 未验证 | 无登录 | 未取 | 未验证 | 中（**一套模板可能覆盖几十家，杠杆最高**） |
+| 招聘 SaaS（Moka `api.mokahr.com` / 北森 `*.zhiye.com`） | **有·实测**（2026-11-30，配方见 §1.1）：Moka `GET /api-platform/v1/jobs/{orgId}?mode=campus`；北森 `POST /api/Jobad/GetJobAdPageList`。**初版两个路径都是错的**（`POST /api/outer/campus/jobs` → `{"code":-1}`、`/campus_apply/baidu/28236` → 404 空体），已被实测推翻 | 否（页面是 SPA 壳：北森页 16,295 B / 0 个岗位名） | **否**（接口可直调，无需浏览器） | 无登录（Moka 不带任何鉴权头即 200） | 未取 | 未验证 | **低**（**一个解析器 + 每公司 1~3 个参数**，边界见 §1.1） |
 | 拉勾 `lagou.com` | 否·实测：返回阿里云 WAF 挑战页（`aliyun_waf_aa`） | 否 | 是 | **WAF** | 返回 WAF 页 | 未验证 | 不可取 |
 | BOSS `zhipin.com` | 否·实测：`robots.txt` **Disallow `/*?query=*` `/*?city=*` `/job_detail/l*.html`** | 否 | 是 | 强风控 | 搜索参数显式禁 | 明确限制 | 不可取 |
 | 猎聘 `liepin.com` | 否·实测：`robots.txt` **Disallow `/*?*`** + `/api/com.liepin.campus*` | 否 | 是 | 强风控 | **带参数 URL 全禁** | 明确禁止 | 不可取 |
@@ -36,8 +36,10 @@
 | 清华就业网 `career.tsinghua.edu.cn` | 未验证：首页 200 / 38 KB；匿名系统 `xsglxt/f/jyxt/anony/xxfb` 212 KB 但职位行需 JS | 否 | 是 | 校内系统 | 404 | 未验证 | 高 |
 | 上交就业网 `job.sjtu.edu.cn` | 未验证：本机 `curl` 失败（`CONNECT tunnel failed, 502`） | 未验证 | 未验证 | 未验证 | 未验证 | 未验证 | 未验证 |
 
-**硬结论**：今天能拿到结构化职位的只有 **2 条**——美团公开 JSON、实习僧静态 HTML；京东接口路径已找到但参数未通；其余需浏览器渲染或逆向。
-所以方案不能设计成「把 20 个源都接上」，必须设计成「**加一个源 ≤ 30 行的插拔成本**」。
+**硬结论**：24 个站里只有 **2 个**能出结构化职位——美团公开 JSON、实习僧静态 HTML；京东接口路径已找到但参数未通；其余需浏览器渲染或逆向。
+**另有 2 个招聘 SaaS 平台（Moka / 北森）提供匿名 JSON 接口，一家平台覆盖多家公司，见 §1.1。**
+这里**不写「共 4 个源能用」**：Moka/北森 是**平台**不是公司，一家公司 = 一行配置（Moka 填 `orgId`；北森填子域 + `PortalId` + `DisplayFields`），能接多少家取决于你手上有多少个租户 ID。
+所以方案不能设计成「把 20 个源都接上」，必须设计成「**加一个源 ≤ 30 行的插拔成本**」，且「加一家公司 ≈ 加一行参数」。
 
 ### 华为校招接口（已摸通、当前空集，待重启）
 
@@ -64,6 +66,35 @@ Referer: https://career.huawei.com/reccampportal/portal5/campus-recruitment.html
 - **字段名**：`result[]` 内 `jobId`、`jobName`、`jobArea`、`jobAddress`、`jobFamily`、`halfStart`；**详情/投递链接未验证**（投递串需要登录态 `edocId`，所以只能给招聘主页当入口）。
 - **限流结论**：累计 8 次请求全部 200/404，无 403/429、无 `Retry-After`、无 WAF 指纹（与拉勾/应届生的 `aliyun_waf_*` 不同）⇒ **宽松，不需要 `fragile`**。
 - **重启条件**：2027 年 8 月起（或任一天 `totalRows > 0`）按上方配方复验一次；若仍 0 条，先去 `jobTypes` 只留 `jobType=0`，再试 `jobType=1` 验证社招域是否通。
+
+### 1.1 招聘 SaaS 平台（校招通道，已实测）
+
+2026-11-30 实测：Moka、北森都是**招聘 SaaS 平台**（一家平台托管 N 家公司的招聘官网），职位列表走**免登录 JSON 接口**。
+**它们是「平台」不是「公司」**——接一家公司 = 往配置里加一行参数，不是写一个新源。
+
+```
+# Moka：orgId 是租户别名（实测 transwarp / kehua）
+GET https://api.mokahr.com/api-platform/v1/jobs/{orgId}?mode=campus&limit=5&offset=0
+→ 200 application/json  13,237 B
+  Access-Control-Allow-Origin: *   RateLimit-Limit: 100   RateLimit-Reset: 60
+  {"jobs":[…],"total":34,"code":0,"msg":"success"}
+
+# 北森：{子域} 是租户，PortalId 从该租户页面 HTML 里抓（`grep -o 'PortalId":"[^"]*'`）
+POST https://{子域}.zhiye.com/api/Jobad/GetJobAdPageList
+  {"PageIndex":0,"PageSize":10,"Category":["2"],"PortalId":"3721f8ce-…"}
+→ 200 application/json  31,323 B
+  X-RateLimit-Limit-beisen.zhiye.com-second: 300 / 同 IP -second: 50 / -minute: 10000
+  {"Code":200,"Message":"operation success","Count":33,"Data":[…]}
+```
+
+- **通道只有「校招 + 社招」，没有实习**（主理人复验，2026-11-30）：`…?mode=intern` → `403 {"message":"招聘模式 应该是其中一个 social, campus","code":3}`；`mode=internship` → 同样 403；`mode=social&limit=50` → `total=32`，标题含「实习」**0 条**。
+  所以接这两个平台**不等于**可以不要实习僧——它们解决**校招的广度**，不解决**实习的广度**；实习仍是实习僧（跨公司）+ 美团（一家）。北森 `Category` 我只实测了 `"2"`（校招），实习通道**未验证**。
+- **每租户要变什么**：Moka **1 个**（`orgId`）；北森 **3 个**（子域、`PortalId`、`DisplayFields`）。
+- **字段名**：Moka `title`/`id`/`mjCode`/`hireMode`（`2`=校招）/`zhineng.name`（实测值「应届生招聘」）/`minSalary`/`maxSalary`（单位 K）/`department.name`/`openedAt`/`updatedAt`/`locations[]`/`description`（完整 JD）；北森 `JobAdName`/`JobAdId`/`JobId`/`Duty`/`Require`/`Status`/`ChangeDate`。**两家租户返回的键完全相同（77 个）⇒ 一份解析器通吃**。
+- **两个坑（都实测复现）**：① 北森**不传 `DisplayFields` 也能 200、`Count` 正常、行数不少，但 `LocNames`/`Degree`/`Station`/`DetailAddress`/`CashText` 全空**（`LocNames` 空 10/10，两家租户一样）——要地点/学历就必须照抄站点自己发的那份 `DisplayFields`；② 北森 `PostDate`/`EndTime` 恒为 `0001-01-01` ⇒ **发布日期拿不到**，发现日只能等于 `firstSeenAt`（与 §5.1 同一条约束）。
+- **限流**：两家都没碰到 403/429、无 `Retry-After`、无 WAF 指纹 ⇒ **不标 `fragile`**；余量算法见 §3。
+- **边界（不照这句读就会误判覆盖范围）**：**一个平台覆盖 N 家公司 ≠ 一个源自动发现全市场**。真正的成本变化是「摸接口 + 写解析器」→「填一个 `orgId`」，覆盖范围取决于**你手上有多少个租户 ID**；租户发现目前靠人肉（见「未验证清单」第 13 条）。
+- **陈旧岗**：两家校招池都不清理过期岗位（实测 Moka 尾页 4 条是 2024-08 的实习岗、`status` 仍 `open`；北森 10 行里 1 条是 2026 届）⇒ 过滤规则见 §6 第一条，**档 1.5 必须实现**。
 
 ---
 
@@ -170,10 +201,17 @@ extension/（现状）→ 剪贴板 → app（用户正开着的登录态页面�
 | --- | --- | --- | --- |
 | 美团（公开 JSON） | **≤2 小时**（一天 12 轮 × 1 请求 = 12 个请求） | `refreshTime` 变化后 **≤ 2 h 15 min** 进 `feed-out/*.csv` | 取该源某岗位 `refreshTime` 与 `seen.json` 的 `firstSeenAt` 相减，连续 7 天取 P50/P95 |
 | 实习僧（静态 HTML，标 **`fragile`**） | **≤6 小时**（一天 4 轮，每轮 1 请求）——**实验值** | 列表页出现新卡片后 **≤ 6 h 15 min** 进 CSV | 同上；源站无发布时间时以抓取时刻为基准 |
+| Moka 平台（`api.mokahr.com`，按 `orgId` 逐租户） | **≤30 分钟/租户**（48 轮/天 × 1 请求 = 48 请求/天/租户） | 该租户某岗位 `openedAt`/`updatedAt` 变化后 **≤ 30 min 45 s** 进 CSV | 取 `updatedAt` 与 `seen.json` 的 `firstSeenAt` 相减，连续 7 天取 P50/P95 |
+| 北森平台（`{子域}.zhiye.com`，按租户） | **≤30 分钟/租户**（同上，48 请求/天/租户） | 同上，发布时间基准用 `ChangeDate` | 同上 |
 | 用户自己开的页面（扩展） | **0（即时）** | 点扩展 → 粘进工作台 → 出现「想投」，≤ 2 min（人工动作） | 手动计时 3 次取最大值 |
 | 未接源的官网 | 不支持 | 不做承诺；UI 不展示「已覆盖」 | —— |
 
 **承诺按源分别给，不写统一的「≤N 小时」**：美团 2 h（JSON 接口、无登录、无 WAF），实习僧 6 h（**实验值**）。两个方向都是错：并成「≤6 小时」等于替美团少承诺，并成「≤2 小时」等于对实习僧撒谎。
+
+**Moka / 北森 为什么是 30 分钟——两家都算给你看**（数字都是响应头原文，不是估计）：
+- Moka：`RateLimit-Limit: 100` + `RateLimit-Reset: 60` ⇒ **100 次/分钟**。30 分钟/租户 = 1 次/30 min，**同一分钟最多 1 次（余量 100 倍）**；全天 48 次对上「100 × 1440 = 144,000 次/天」= 用掉 **0.03%**。
+- 北森：host `-second: 300`、同 IP `-second: 50`、同 IP `-minute: 10000` ⇒ **同一分钟 10,000 次**。30 分钟/租户 = 1 次/30 min，**余量 10,000 倍**；全天 48 次/租户。
+- 两家的真实约束都不在对方，在「一个人一天看几次工作台」；实测都没碰到 403/429、无 `Retry-After`、无 WAF 指纹，**所以都不标 `fragile`**。
 **实习僧为什么是 6 h 而不是更短的 4 h**：实测「同一 URL 约 6 次请求后 403」，而 4 h 间隔 = 6 次/天——**两个数相等**。不管对方的计数器按天重置还是滑动窗口，踩在临界值上就叫赌。原则：**承诺值必须低于观测到的临界值，不能贴着它**；6 h = 4 次/天，留 1.5 倍余量。而且 4 h 本来就是从「恢复窗口」这个**未验证**的数倒推的——用未验证的数当对外承诺，是数字型的假话。
 
 限流边界（单人自用）：**全局 1 并发、单源间隔 ≥ 5 s、单源单次分页 ≤ 20 请求、失败重试 ≤ 1 次；
@@ -195,7 +233,7 @@ extension/（现状）→ 剪贴板 → app（用户正开着的登录态页面�
 | --- | --- | --- |
 | 只抓不需要登录的公开列表页/公开 JSON | 不绕登录：不存 cookie、不代填账号、不复用你的浏览器会话 | 存了登录态就从「读公开信息」变成「以你的身份操作」，账号被处置时无法申诉 |
 | 遇 401/403/验证码立即停该源并标 `blocked` | 不绕验证码、不绕风控、不换 IP、不搞 UA 轮换池 | 触发风控会连带影响你本人正在用的账号，申请季被封是实数损失 |
-| 每源每天 ≤ 4 轮、全局 1 并发 | 不批量爬招聘平台（BOSS/猎聘/拉勾/51job 实测 WAF 或 robots 明确禁止，直接不接） | 批量抓取是「数据中介」行为，与 `CONTRIBUTING.md` 第 1 条边界冲突，风险自负 |
+| 每源严格按 §3 表的间隔跑（美团 12 次/天、实习僧 4 次/天、Moka/北森 48 次/天/租户）、全局 1 并发 | 不批量爬招聘平台（BOSS/猎聘/拉勾/51job 实测 WAF 或 robots 明确禁止，直接不接） | 批量抓取是「数据中介」行为，与 `CONTRIBUTING.md` 第 1 条边界冲突，风险自负 |
 | 抓前读 `robots.txt` 并写进源配置的 `robots` 字段，`Disallow` 命中即不接 | 不无视 robots：猎聘 `/*?*`、BOSS `/*?query=*` 这类显式禁止一律不请求 | 无视 robots 会让「个人学习用途」的抗辩失效 |
 | 抓来的 JD 只进你自己的 localStorage | 不把 JD 全文对外分发、不作公开产品数据、不建公共镜像库 | 分发他人版权内容+数据库权利，从「个人使用」跳到「侵权」 |
 | 如实说来源（默认 UA，不伪造指纹） | 不冒用身份：不伪装 `Baiduspider` 等蜘蛛、不伪造 Referer 骗内容 | 冒用蜘蛛是明确的恶意行为，封禁后申诉无门 |
@@ -255,8 +293,11 @@ extension/（现状）→ 剪贴板 → app（用户正开着的登录态页面�
 
 ## 6. 失败模式与检测
 
+**`new=N` 会虚高，原因不是新岗，是陈旧岗**——Moka / 北森 的校招池**不清理过期岗位**（实测：Moka `transwarp` 尾页 4 条是 2024-08 的实习岗、`status` 仍 `open`；北森 `beisen` 10 行里 1 条是 2026 届）。所以下表**第一条规则在档 1.5（接入 Moka/北森 那一轮）必须实现，不是可选项**：不实现，用户看到的「新增几十条」是假的。
+
 | 失败模式 | 怎么被发现的（不接受「注意一下」） |
 | --- | --- |
+| **陈旧岗混入（校招池不清理）** | 两步，**先届别后时间**：① 标题能读出届别 N（`20\d{2}届` 或 `【\d{2}届】`）⇒ `N < 当前年份` 即丢，计 `STALE_COHORT`（依据：今天 2026-11，2026 届校招已结束，北森那 10 行里就掺了 1 条）；② 标题读不出届别 ⇒ 用最近更新时间兜底：北森 `ChangeDate`、Moka `openedAt`/`updatedAt` 超过 **270 天**即丢，计 `STALE_AGE`（依据：Moka 尾页那 4 条是 2024-08 的，距今 2 年多）。两类计数逐轮打印；`STALE_*` 占抓取行数 > 50% 说明这个源本身在喂旧数据 → `STATUS.md` 标 `ANOMALY` |
 | **选择器/字段腐烂** | 每源声明 `expect: { minRows: 5 }`。行数 = 0 或 < `minRows`，或字段完整率 < 80%（缺 `name`/`链接`）→ 本次结果**整批丢弃**（不写半截），退出码非 0，日志 `SELECTOR_DECAY`；连续 2 轮 → `STATUS.md` 标 `degraded`（`STATUS.md` 给人看，同一事实另写 `health.json` 给机器读，见下） |
 | **源死了但工作台看不出来** | 健康度的**机器可读快照**随每次产出一起写：`feed-out/health.json`，每源 `{lastOkAt, consecutiveFailures, status}`；app 导入时读它并展示（如「实习僧连续 3 次失败，可能改版了」）。**app 不自行累计失败次数**——它不发请求，能数到的只有「导入了几次」，而导入了 0 行也算导入成功，累计不出真实失败值；app 只是这份快照的显示器。快照缺失时显示「健康度未知」，**绝不显示「健康」** |
 | **链接失效** | 档 1 只做形态校验（`new URL()` 可解析、host 在源白名单），不探活。档 3 对近 7 天导入行发**单次 HEAD**（每天 ≤ 20，1 并发），404/410 才写 `dead-links.csv`；`jdLinkDeadAt` **仍由用户点确认才置位**（`JdPanel.tsx:145` 已有该按钮） |
@@ -306,5 +347,7 @@ extension/（现状）→ 剪贴板 → app（用户正开着的登录态页面�
 9. **Windows 计划任务「未登录时不运行」**：§6 心跳兜底依赖这一点，未在目标机器实测。
 10. **是否需要 Playwright 兜底**：要接字节/腾讯/京东就得引入无头浏览器（+200 MB 起），与「一个学生自己能修」冲突，所以三档都没写它——这是我的判断。
 11. **实习僧 403 的恢复窗口**：只观察到「短时间连续约 6 次后 403」，未测 1 h/6 h/24 h 后是否恢复。§6 已要求日志记 `consecutiveRequests`/`elapsedMs`，就是为了把这个数测出来。
+12. **北森的实习通道与两家的 `robots.txt`**：`Category` 我只实测了 `"2"`（校招），`"1"`（社招）来自第三方记录；北森是否存在实习通道未验证。Moka / 北森 的 `robots.txt` 本轮**都没取**，源配置里的 `robots` 字段暂时只能留空（接源前必须补）。
+13. **租户发现通道（决定覆盖天花板）**：`orgId` / `{子域}` 目前全靠人肉从高校就业网公告里扒——本轮 4 个租户（`transwarp`/`kehua`/`beisen`/`yafex`）都是这么来的。「抓公告页 → grep 投递链接」这条自动发现路**没实测**，所以「能覆盖多少家公司」这个数我给不出来，也不许拿第三方口径（如 jobo.world 声称的 10.6 万条）当依据。
 
 > 已移出未验证：`Application` 行未知字段会被静默丢弃——QA 探针已实测（`validateV1.ts:204-240` 逐字段重建、无 `...item`），结论见 §5.2。
