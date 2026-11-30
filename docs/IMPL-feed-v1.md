@@ -25,8 +25,31 @@
 | # | ARCH 原文 | 实测事实 | 影响 |
 | --- | --- | --- | --- |
 | 1 | 实习僧列表页「SSR 出 **44 个** `.intern-wrap`」 | 真实卡片 **20 张**（`data-intern-id` 20 个）；「44」是 `intern-wrap` 这个**子串**在整页出现 44 次，其中 24 次在 CSS 里 | `expect.minRows` 若按 44 写，永远触发「整批丢弃」 |
-| 2 | 美团接口 body `{"pageNo":1,"pageSize":10,"keyword":"后端","cityList":[]}` | 这个 body 里的 `keyword` **被服务端静默忽略**：换 `"zzzzqqq"` 返回的 `totalCount` 仍是 3302、前三条完全相同。正确形状是 `{"page":{"pageNo":1,"pageSize":20},"keywords":"后端",…}`（从站点自己的请求里抓的），同一关键词 `totalCount=60` | 照 ARCH 的 body 写，拿到的不是「后端的岗」，是**全站最新 20 条**（含产品经理） |
+| 2 | 美团接口 body `{"pageNo":1,"pageSize":10,"keyword":"后端","cityList":[]}` | 这个 body 里 **`keyword`（单数）与顶层 `pageNo/pageSize` 三个字段都不被读取** ⇒ 返回全站最新 20 条（`totalCount=3302`）。正确形状是 `{"page":{"pageNo":1,"pageSize":20},"keywords":"后端",…}`（从站点自己的请求体里抓的），同一关键词 `totalCount=60`。**搜索本身是生效的**：`keywords:"zzzqqqxxx"` 返回 **0 条**（实测，见下面的附表） | 照 ARCH 的 body 写，拿到的不是「后端的岗」，是**全站最新 20 条**（含产品经理、社招） |
 | 3 | 实习僧「静态 HTML，正则切分即可」 | 岗位名/薪资/部分中文字是 **PUA 码位**（`&#xe2f6` = `端`），要靠页面里 `@font-face{font-family:myFont; src:url(/interns/iconfonts/file?rand=…)}` 那份 wOFF 的 `post` 表才能还原 | 不处理 = 库里岗位名变成 `后\uE2F6开发`（渲染成豆腐块「后□开发」），薪资变成 `\uEF77\uE007\uE007` 这种不可读码位 |
+
+> **一条自我更正**：本文第一版写「美团 `keyword` 被服务端静默忽略 ⇒ 搜索无效」，**这个结论是错的**。
+> 真正被忽略的是**单数** `keyword`（以及顶层 `pageNo/pageSize`）；复数 `keywords` 的生效应答有对照实验为证。
+> 完整对照与 `jobType` 枚举见下面的附表。这条更正把档 1 的重心从「只能靠实习僧」变成「美团单独就能出实习岗」。
+
+---
+
+**附表：美团的过滤到底生不生效——对照实验（复跑命令见附录 A-1 / A-1b）**
+
+同一个接口、同一个 `page` 形状，只换 `keywords` 的值。
+**注意两次采样的 `pageSize` 不同**（下表是 `pageSize=10` 的那次；`pageSize=20` 的复测见附录 A-1，行数翻倍、比例一致）：
+
+| `keywords` | 返回行数 | `jobType` 分布 | 首条标题 |
+| --- | --- | --- | --- |
+| `"zzzqqqxxx"`（无意义词） | **0** | — | — |
+| `"实习"` | 10 | `{2: 10}` | `前端技术组-日常实习-北京+上海` |
+| `"后端"` | 10 | `{1: 2, 2: 1, 3: 7}` | `AI后端开发工程师` |
+
+这一张表钉死三件事：
+
+1. **过滤是生效的**（无意义词返回 0 条）。曾有过「`"后端"` 20 条里一条实习/校招都没有」的观察，原因是用了**单数 `keyword`** —— 那个字段被忽略，返回的是全站最新 20 条，跟关键词无关。**字段名必须是复数 `keywords`**，body 形状 `{"page":{"pageNo":1,"pageSize":10},"keywords":"…"}`。
+2. **`jobType` 枚举：`2` = 实习，`1` / `3` = 社招**（`"实习"` 10/10 全是 `2`；`"后端"` 里 7/10 是 `3`）。这是**结构化字段**，比拿正则去猜标题可靠得多，所以 §4.3 把它放在标题过滤**之前**。
+3. 搜 `"后端"` 时 10 条里只有 **1 条**是实习，所以**不要用单条窄词当唯一搜索词**（等于拿搜索词做过滤，一换词结果集整个变）。`keywords` 声明成**数组**，默认 `['后端实习','后端']`（每条 1 个请求）；`jobType === 2` 保证「拿到的一定是实习」、`titleAllow` 保证「拿到的一定跟后端相关」。两套取舍（不漏 / 不烦）的实测口径见 §4.3 末。
 
 ---
 
@@ -191,6 +214,19 @@ export function decodeGlyphs(literal, table) {
 
 > **本次为了不踩限流**：列表页只拉了 **1 次**（第 2 次预算留着但没用），另加 2 次字形文件（不同 `rand`）+ 1 次详情页 = 同一 host 4 次，全部 200。
 
+**这个源的退出条件（写死，不是「以后再看」）**
+
+字形表是档 1 里**唯一依赖会腐坏的外部资产**的地方 —— 站点换字体、换 iconfont 版本，98 条映射就可能整体失效。
+修它要人眼比对 wOFF 的 `post` 表，不是自动能过的活，所以必须写死什么时候**放弃**，否则会变成每周一次的救火：
+
+- 连续 **2 周**内 `GLYPH_DECAY` 触发 **> 3 次**，或
+- `node feed/tools/refresh-glyphs.mjs` 连续 **2 次**跑不出可用新表（`post` 表读不到 / 解码后仍 `\uFFFD`），
+
+满足任一 ⇒ **直接从 `SOURCES` 移除该源**并在 `feed/README.md` 记一行移除日期与原因，**不继续修**。
+理由：美团 + 学校就业网已经能覆盖「不漏」的主体；一个需要每周手工维护字形表的源，维护成本会超过它带来的增量岗位。
+宁要 3 个能长跑的源，不要 4 个里有一个天天坏的源。
+
+
 ---
 
 ### 0.3 R3：`check:feed-contract` 选 A，但落点是 `app/scripts/feed-contract.test.mjs`
@@ -277,6 +313,22 @@ app/scripts/
 └── feed-contract.test.mjs             ← 新增门禁（表头 ↔ FIELD_ALIASES）
 ```
 
+### 1.1 实现顺序（硬要求：美团完整跑通，再动实习僧）
+
+| 阶段 | 范围 | 完成的判据 |
+| --- | --- | --- |
+| **第一步** | `io / net / state / normalize / emit / cli` + `sources/meituan.mjs` + 两个门禁 | `node feed/cli.mjs --source meituan --dry-run` 打出真实条数；真跑一次落 CSV，`app` 里导入成功 |
+| **第二步** | `sources/shixiseng.mjs` + 字形表 + `tools/refresh-glyphs.mjs` | 同上，且解码后无 `\uFFFD` |
+| **第三步** | `feed/README.md`、`health.json` 的 `degraded` 路径、`STATUS.md` | 手工把某源标 `blocked` 后日志与 STATUS 都对 |
+
+**为什么必须先美团跑通再动实习僧**：美团是纯 JSON（无 HTML 解析、无字体、无限流悬崖），它是这套骨架的**对照组** ——
+骨头（`net` 的并发/间隔/白名单、`state` 的 `seen` 幂等、`emit` 的追加写、`cli` 的退出码）全部错在它身上会立刻暴露。
+反过来先做实习僧，一个「CSV 少了两行」的 bug 有三种可能原因（限流 → 解析 → 字形），排错成本翻三倍。
+**第二步不许在第一步没落 CSV 之前开始**——这不是排期建议，是排错顺序要求。
+同理，**不要「两个源一起写完再联调」**：实习僧引入的失败模式（`GLYPH_DECAY` / `SELECTOR_DECAY` / 403 限流）
+与美团完全不重叠，一起联调时「今天 0 行」到底是谁的错会分不清；分开上，`STATUS.md` 里每个源那一行的状态才有意义。
+两个门禁与第一步同批交付（它们不依赖第二个源存在），先有它们，第二个解析器才不会把「网络只在 `net.mjs`」这条悄悄破掉。
+
 **每个文件的导出与被谁调用**
 
 | 文件 | 导出 | 被谁调用 |
@@ -285,11 +337,11 @@ app/scripts/
 | `net.mjs` | `FeedError`、`allowFetch(url, method)`、`requestJson(url, opts)`、`requestText(url, opts)` | `sources/*.mjs`、`tools/refresh-glyphs.mjs` |
 | `io.mjs` | `readJson(file, fallback)`、`writeJsonAtomic(file, value)`、`appendText(file, text)`、`ensureDir(dir)`、`exists(file)`、`readText(file)`、`todayLocal()`、`nowIso()`、`repoRoot()`、`resolveOut(dir)`、`inflate(buffer)` | `cli.mjs`、`state.mjs`、`emit.mjs`、`tools/refresh-glyphs.mjs` |
 | `state.mjs` | `loadSeen(file)`、`saveSeen(file, seen)`、`recordSeen(seen, jobs, today)`、`loadHealth(file)`、`saveHealth(file, health)`、`markSource(health, id, patch)` | `cli.mjs` |
-| `normalize.mjs` | `jobKey(sourceId, jobId)`、`guardBatch(parsed, expect)`、`applyTitleFilter(rows, filters)`、`toRecord(raw, source)` | `cli.mjs`、`sources/*.mjs` |
+| `normalize.mjs` | `jobKey(sourceId, jobId)`、`guardBatch(parsed, expect)`、`applyFilters(rows, filters)`、`toRecord(raw, source)` | `cli.mjs`、`sources/*.mjs` |
 | `emit.mjs` | `CSV_HEADERS`、`csvHeaderLine()`、`toCsvRow(record)`、`appendCsv(dir, dateIso, records)` | `cli.mjs`；`CSV_HEADERS` 还被 `app/scripts/feed-contract.test.mjs` import |
 | `sources/index.mjs` | `SOURCES`、`getSource(id)`、`allEndpoints()` | `cli.mjs`、`net.mjs`（白名单）、`check-feed-boundary.mjs` |
-| `sources/meituan.mjs` | `id/label/channel/intervalHours/expect/endpoints/readOnlyEndpoints`、`fetchJobs(ctx)`、`detailUrl(id)`、`parseList(json)` | `cli.mjs`、`sources/index.mjs` |
-| `sources/shixiseng.mjs` | 同上 + `parseList(html)`、`decodeGlyphs(literal, table)`、`listUrl(keyword)` | 同上 |
+| `sources/meituan.mjs` | `id/label/channel/intervalHours/expect/endpoints/readOnlyEndpoints`、**`keywords`（数组）**、**`filters`（jobTypeAllow/titleDeny/titleAllow）**、`fetchJobs(ctx)`、`detailUrl(id)`、`parseList(json)` | `cli.mjs`、`sources/index.mjs` |
+| `sources/shixiseng.mjs` | 同上 + `parseList(html)`、`decodeGlyphs(literal, table)`、`listUrl(keyword)`、`filters`（`jobTypeAllow: null`） | 同上 |
 
 **依赖方向（禁止反向）**：`cli → sources → {net, normalize}`；`cli → {state, emit, io}`；`state → io`；`emit → io`；`tools → {net, io}`。
 **`net.mjs` 不 import `io.mjs`**（它只需要 `fetch`/`AbortSignal`，`sleep` 自己写 3 行），这样「换传输层只改一个文件」才成立（ARCH §2.5）。
@@ -391,6 +443,10 @@ export const readOnlyEndpoints = [
     reason: '分页搜索接口；服务端无写入——同一 body 连发两次返回同一批数据（实测 totalCount 与首条 jobUnionId 相同）',
   },
 ];
+
+// 搜索词（每条 = 1 个请求）；字段名必须是复数 keywords，body 形状 {page:{pageNo,pageSize}, keywords}
+// ⚠ 不要把 jobType 塞进请求体：{... , jobType:["2"]} 会返回空 list（实测，附录 A-1b）
+export const keywords = ['后端实习', '后端'];
 ```
 
 `sources/shixiseng.mjs`：
@@ -567,28 +623,96 @@ export function guardBatch(parsed, expect) {
 
 `minCompleteness` 一律 **0.8**（ARCH §6 定的），实现里当常量导出 `MIN_COMPLETENESS = 0.8`，别散落在代码里。
 
-### 4.3 标题过滤（美团的必需步骤，实习僧可选）
+### 4.3 两步过滤：① `jobType === 2`（结构化）② 标题 deny 词（启发式）
+
+**必须先跑 ①，再跑 ②**，且两步都在 `guardBatch` **之后**（§4.2 已说明：护栏算的是未过滤的原始行）。
+
+#### ① `jobType === 2`（美团，硬过滤）
+
+实测枚举：**`2` = 实习，`1` / `3` = 社招**（§0 附表，`"实习"` 10/10 是 `2`，`"后端"` 里 7/10 是 `3`）。
+
+```js
+// sources/meituan.mjs 声明
+export const filters = {
+  jobTypeAllow: [2],          // 只留实习；1/3 全是社招
+  titleDeny: /(资深|高级|专家|总监|架构师|负责人|经理|主管|VP)/,
+};
+```
+
+- `jobType` 不在 `jobTypeAllow` 里 ⇒ 丢该行，`filteredSocial += 1`，日志打 `filteredSocial=N`，**不写进 CSV**。
+- **`jobType2` 是「通过 ① 的行数」**（名字沿用美团字段值，不是「过滤掉 2」）：`jobType2 = cards - filteredSocial`。它是 ① 与 ②③ 之间的中间量，必须打出来，否则 `kept` 变小的时候分不清是「口径不对」还是「不想投」。
+- **这不是可选项**：搜 `"后端"` 的实测样本里 10 条只有 1 条 `jobType=2`，其余 9 条是社招。只靠标题正则（下一条）能滤掉 5 条，剩下 4 条是不含 deny 词的中级社招岗 —— 对一个 2028 届学生是纯噪声，而且**从标题上看不出来**（例：`AI后端开发工程师` 无 deny 词，但 `jobType=3`）。
+- **监控作用**：搜索词用 `实习` 时，实测每批 10/10 都是 `jobType=2`。若某批出现 `jobType ≠ 2` 的行，先打一行 `JOBTYPE_DRIFT`（说明接口语义或搜索行为变了），**再**按 `jobTypeAllow` 滤掉。断言用于发现变化，过滤用于保住正确性，两件事都要。
+- **实习僧没有这个字段**（实习僧整站只有实习），声明 `jobTypeAllow: null` ⇒ 跳过这一步，不是「过滤 0 条」。
+
+#### ② 标题 deny 词（两个源都声明）
 
 **为什么美团必需**：实测 `keywords=后端` 的 20 条里，除了后端岗还有 `AI产品解决方案`、`大数据开发实习生`、`前端开发实习生`，
 以及社招高级岗（`无人车资深后端研发工程师`、`点评技术—高级后端开发工程师`）。后者对一个 2028 届学生是纯噪声。
 
 ```js
-// 每个源自己声明，normalize 只管执行
+// 每个源自己声明，normalize 只管执行；与 ① 的 jobTypeAllow 是同一个对象的两项
+export const keywords = ['后端实习', '后端'];   // 每条 = 1 个请求
 export const filters = {
+  jobTypeAllow: [2],                          // 实习僧写 null
   titleDeny: /(资深|高级|专家|总监|架构师|负责人|经理|主管|VP)/,
-  // 允空：不设 titleAllow（免得「搜索词换了却忘了改白名单」时全被过滤成 0）
+  // 默认「设」白名单（取「不烦」那一支）；要「不漏」就把它设成 null，见本节末的实测对照
+  titleAllow: /(后端|服务端|Java|Go|Python|全栈|Agent|大模型|数据开发|数据科学|数仓|大数据|基础架构|中间件|运维研发|研发工程师)/,
 };
 ```
 
-- 命中 `titleDeny` 的行**丢弃并计数** `filtered += 1`，日志打印 `filtered=N`，**不写进 CSV**。
+`titleAllow` 的三条纪律（缺一条就会变成「静默漏抓」）：
+
+1. **它可以设成 `null`**（实习僧就设 `null`），但设了就必须打两个数：`kept=` / `filtered=`；
+2. **`filtered > 15` ⇒ `STATUS.md` 写一行 `FILTER_SUSPECT`**：这是「白名单过窄」或「搜索词变了」的唯一早期信号；
+3. 它只做「包含」判断，**不改写岗位名**（§4.1 的「不许改写」照旧）。
+
+> `applyFilters(rows, filters)` 的签名不变，但**内部顺序固定为**：① `jobTypeAllow`（为 `null` 则跳过）→ ② `titleDeny` → ③ `titleAllow`（为 `null` 则跳过）。
+> 两个计数器分开（`filteredSocial` / `filtered`），因为它们的含义完全不同：前者是「口径不对」，后者是「我们不想投」，日志里混成一个数就没法排错。
+> **`filtered` 的定义写死**：`filtered = denied + allowMiss`，即 ② ③ 两步一共丢掉的行数（② 命中 deny 词，③ 未命中 `titleAllow` 或 `titleAllow` 设了但该行是空标题）。
+> `--verbose` 时额外拆开打 `denied=N allowMiss=M`，默认那行只打合计 —— 因为「丢了多少」是天天要看的，「为什么丢」只在排错时要。
+
+- 命中 `titleDeny` 的行**丢弃并计数** `denied += 1`（同时进 `filtered`），日志打印 `filtered=N`，**不写进 CSV**。
+- **算术自洽**：`cards = jobType2 + filteredSocial`，`jobType2 = kept + filtered + dropped`。
+  这条不是装饰 —— 工程师照这个式子写断言，`kept=2` 而 `filtered=0` 这种「少了 1 行但没人计数」的 bug 会当场红。
 - 过滤发生在 `guardBatch` 之后 ⇒ 不影响 `minRows` 判定。
-- **实测这条正则的收益**：拿本轮抓到的真实标题跑一遍 —— 美团 **filtered=5/20**，命中的正好是
+- **实测这条正则的收益**：拿本轮抓到的真实标题跑一遍 —— 美团 **`denied`=5/20**（注意：这 5 条全部落在 `jobType≠2` 的行上，
+  所以两步过滤跑完后 `denied=0`；即 ① 已经把这些高级岗带走了，② 是**兜住 ① 漏掉的那一天**），命中的正好是
   `无人车资深后端研发工程师`(×2)、`高级后端开发工程师（AI Agent 方向）`、`接入网关-高级后端开发工程师`、
-  `点评技术—高级后端开发工程师（公信力方向）`（全是社招高级岗）；实习僧 **filtered=0/20**（`数字后端实习生`、`后端运维实习生` 都不含 deny 词）。
+  `点评技术—高级后端开发工程师（公信力方向）`（全是社招高级岗）；实习僧 **`denied`=0/20**（`数字后端实习生`、`后端运维实习生` 都不含 deny 词）。
 - 实习僧也声明同一条 `filters`（同一条正则，实测 0 命中）—— 声明它的理由不是「现在有用」，而是**两个源用同一套过滤语义**，
   以后加学校就业网时不用再想「这个源要不要滤」。
 - 顺带记录一个实测现象：美团这 20 条里 `无人车资深后端研发工程师` 出现 **2 次**（`jobUnionId` 不同、城市/部门不同）。
   去重键是 `sourceId:jobUnionId` ⇒ 两条都会进库，标题相同、链接不同。这是**正确**行为（真的是两个岗），不要按标题去重。
+
+**（实测）不设 `titleAllow` 会带进什么**：按附表第 3 条的方案（`keywords:"实习"` 宽搜 + `jobType===2`），
+首页 20 条**全是** `jobType=2`（正确性没问题），但标题是这些：
+
+```
+前端技术组-日常实习-北京+上海 / 【无人车北斗实习】世界模型实习生 / 【实习】大模型评测实习生 /
+AI 产品创意传播/增长实习生 / 【实习】数仓开发 / 实习-商业分析 / 【实习】境外酒店直连产品实习生 /
+【实习】质量工程基建-项目实习生 / 餐饮代运营助理（实习） / 招聘实习生 ×3 / 产品实习生 / 品牌营销实习生 …
+```
+
+对一个后端/AI Agent 方向的人，这 20 条里能投的是 **2 条**（`【实习】大模型评测实习生`、`【实习】数仓开发`）。
+两套实测口径并列如下（都是 `pageSize=20` 首页，判定 = `jobType===2` 且标题命中
+`/(后端|服务端|Java|Go|Python|全栈|Agent|大模型|数据开发|数据科学|数仓|大数据|基础架构|中间件|运维研发|研发工程师)/`）：
+
+| 方案 | 首页 20 条里 | 能投 |
+| --- | --- | --- |
+| `keywords:["实习"]` + `jobType===2` | 20 条全是实习 | **2** |
+| `keywords:["后端"]` + `jobType===2` | 3 条实习（其余 17 条是社招，被 jobType 滤掉） | **2**（`后端开发工程师（实习）`、`大数据开发实习生`） |
+| `keywords:["后端实习"]` + `jobType===2` | 20 条全是实习 | **3**（`后端开发工程师（实习）`、`运维研发实习生`、`数据科学实习生`） |
+
+所以 `titleAllow` 的取舍是**明确的二选一，别含糊**：
+
+- **要「不漏」** ⇒ 不设 `titleAllow`，`keywords:["实习"]`，接受每轮 ~18 条无关行（用户自己删）。
+- **要「不烦」** ⇒ 设 `titleAllow`（默认取这一支），`keywords:["后端实习","后端"]`，每轮 ~3-5 条高相关行。
+  代价是白名单写窄会误杀，所以必须带一条护栏：**`filtered > 15` 时在 `STATUS.md` 写 `FILTER_SUSPECT`**
+  （提示「白名单可能过窄或搜索词变了，去看一眼」），并把 `kept`/`filtered` 两个数打进日志。
+
+`keywords` 是**数组**（每条 = 1 个请求）：默认 `['后端实习','后端']`（2 请求/轮），
+想省请求就留一条，想要覆盖就加词 —— 这条口子留成配置，不要写成常量。
 
 ---
 
@@ -685,7 +809,7 @@ record.appliedAt = seen.jobs[key].firstSeenDate;   // 已是 YYYY-MM-DD
       "lastOkAt": "2026-11-30T12:20:06.084Z",
       "consecutiveFailures": 0,
       "lastError": null,
-      "lastResult": { "cards": 20, "kept": 20, "dropped": 0, "filtered": 0, "missingCity": 0, "missingSalary": 20, "new": 6 }
+      "lastResult": { "cards": 20, "jobType2": 3, "filteredSocial": 17, "kept": 2, "dropped": 0, "filtered": 1, "denied": 0, "allowMiss": 1, "missingCity": 0, "missingSalary": 20, "new": 2 }
     },
     "shixiseng": {
       "sourceId": "shixiseng",
@@ -719,13 +843,13 @@ record.appliedAt = seen.jobs[key].firstSeenDate;   // 已是 YYYY-MM-DD
 # feed 运行状态
 
 - 本次运行：2026-11-30 20:20（本地）
-- 输出：feed-out/jobs-2026-11-30.csv（新增 6 行）
+- 输出：feed-out/jobs-2026-11-30.csv（新增 2 行）
 - 上次成功：2026-11-30 20:20（0 小时前）
 
 | 源 | 状态 | 上次成功 | 连续失败 | 本次 | 备注 |
 | --- | --- | --- | --- | --- | --- |
-| 美团招聘官网 | ok | 11-30 20:20 | 0 | cards=20 kept=20 filtered=0 new=6 | 链接：详情页（已验证） |
-| 实习僧 | degraded | 11-29 06:10 | 2 | SELECTOR_DECAY cards=0 | 连续 2 轮为空，可能改版；先别删源，看 README「源失效怎么查」 |
+| 美团招聘官网 | ok | 11-30 20:20 | 0 | cards=20 jobType2=3 kept=2 filteredSocial=17 filtered=1 new=2 | 链接：详情页（已验证） |
+| 实习僧 | degraded | 11-29 06:10 | 2 | SELECTOR_DECAY cards=0 | 连续 2 轮为空，可能改版；按 §0.2 的退出条件计时（2 周内 >3 次就移除，别硬修） |
 ```
 
 `STATUS.md` 里**必须出现「上一次成功距今几小时」**：这是 ARCH §6 心跳兜底的落点（`now - heartbeat.ranAt > 36 h` 时在这一行写
@@ -772,10 +896,10 @@ node feed/cli.mjs [--once] [--source=<id>] [--dry-run] [--out=<dir>] [--force] [
 **stdout 输出形状**（一行一源，便于 `| tee` 和肉眼扫）：
 
 ```
-[meituan]   due  ok    cards=20 kept=20 filtered=0 new=6  (0.6s)
+[meituan]   due  ok    cards=20 jobType2=3 kept=2 filteredSocial=17 filtered=1 new=2  (0.6s)
 [shixiseng] skip      未到期：上次成功 5.2 h 前（intervalHours=6）
 [shixiseng] due  FAIL  SELECTOR_DECAY cards=0
-→ 写 feed-out/jobs-2026-11-30.csv（新增 6 行）
+→ 写 feed-out/jobs-2026-11-30.csv（新增 2 行）
 ```
 
 **计划任务配方**（写进 `feed/README.md`，档 1 不自动安装）：
@@ -907,7 +1031,7 @@ describe('feed CSV ↔ csvImport 契约', () => {
 | **任何新 npm 依赖** | `feed/` 只用 Node 内建（`fetch`/`zlib`/`fs`/`path`/`url`）。加依赖 = 把「一个 .mjs 自己修」变成「装依赖 + 锁版本」 | 永不（除非 Node 内建做不到） |
 | **app 侧任何改动**（新存储键、新 schema、新 UI） | PRD §6·Q4 的裁决：比对与缓存都不进 app | 档 2 的 `sourceKey`/`firstSeenAt` |
 | **实习僧翻页** | 实测 20 条/页、`total:105`；翻页 = 请求数 ×N，直接踩「约 6 次/URL 后 403」那条线（ARCH 实测，本轮**未复验**）。首屏 20 条足够 | 档 2，且要先测出恢复窗口 |
-| **美团翻页** | 同上：`totalCount=60`（3 页）。首屏 20 条 = 最新的 20 条，正是「新岗」需要的 | 档 2 |
+| **美团翻页 / 多条关键词** | 实测排序**不是**纯 `refreshTime` 倒序（A-1），所以「页 1 = 最新 20 条」不成立，只取页 1 一定会有漏。翻页或多关键词都能补覆盖，但每多一页/多一个词 = +1 请求/轮，先按 1 请求/轮跑两周看漏得厉不厉害 | 档 2（`keywords` 已是数组，加词只改配置） |
 | **`--serve` / HTTP 接口** | 一旦开端口就不再是「本地文件 + 一次性 CLI」 | 永不 |
 | **cookie / 登录态 / 验证码** | PRD §8 边界①，永久禁止 | 永不 |
 | **存原始 HTML** | 等于在自己机器上建招聘站镜像（PRD Q3） | 永不 |
@@ -918,7 +1042,7 @@ describe('feed CSV ↔ csvImport 契约', () => {
 
 > 环境：Windows 10 / Node 22.22.2 / Git Bash；UA = `Chrome/124.0.0.0`；单请求、无并发。日期 2026-11-30。
 
-**A-1 美团列表（ARCH 记录的 body）** — 证明 `keyword` 被忽略
+**A-1 美团列表：单数 `keyword` 被忽略、复数 `keywords` 生效（含 0 条对照）**
 
 ```
 curl -s -X POST https://zhaopin.meituan.com/api/official/job/getJobList \
@@ -928,7 +1052,33 @@ curl -s -X POST https://zhaopin.meituan.com/api/official/job/getJobList \
 ```
 
 同 body 把关键词换成 `zzzzqqq` → `totalCount` 仍 3302、首三条仍 `AI全栈工程师 / AI后端开发工程师 / 智能商业分析师（BA/DS）`
-⇒ **`keyword` 与 `pageNo`/`pageSize` 这两个顶层字段都不生效**。
+⇒ 这个**单数 `keyword` + 顶层 `pageNo/pageSize`** 的 body 里，三个字段一个都没被读。
+
+**对照实验**（把形状换成站点自己的 `{page:{…}, keywords}`，只换 `keywords`）：
+
+```
+keywords:"zzzqqqxxx" → 200; totalCount=0;  list=[]
+keywords:"后端"      → 200; totalCount=60; 首页 20 条 jobType={1:4, 2:3, 3:13}
+keywords:"实习"      → 200; totalCount=334; 首页 20 条 jobType={2:20}
+keywords:"后端实习"  → 200; totalCount=343; 首页 20 条 jobType={2:20}
+```
+
+**无意义关键词返回 0 条 ⇒ 搜索是生效的。** 这一条是判据。
+（本文第一版用单数 `keyword` 测 nonsense 得到 3302，据此写成「服务端不按关键词过滤」，**结论错误**；
+是主理人用 `keywords:"zzzqqqxxx"` 的对照推翻的，我复跑确认了 0 条。）
+
+**排序不是纯 `refreshTime` 倒序**（实测）：`keywords:"实习"` 的 20 条 `refreshTime` 并非递减；
+`keywords:"后端"` 在 `pageSize=10` 与 `pageSize=20` 两次请求里首页首条也不同。
+⇒ **不能假设「第 1 页 = 最新 20 条」**，所以「只取页 1」会有漏，提高覆盖只能靠多条关键词或翻页（默认都不做，见 §10）。
+
+**A-1b `jobType` 只在本地过滤，不能塞进请求体** — 一个会让人白调一小时的坑
+
+```
+{"page":{"pageNo":1,"pageSize":20},"keywords":"后端","jobType":["2"]}
+→ 200，但响应里没有 data.page、data.list = []（服务端不接受这个过滤，返回空）
+```
+
+⇒ 请求体里 `jobType` 必须是 `[]`（站点自己发的就是 `[]`），实习过滤在 `filters.jobTypeAllow` 里做（§4.3）。
 
 **A-2 美团 `list[0]` 的键（25 个，无 URL 字段）**
 
