@@ -1,0 +1,67 @@
+/**
+ * feed/sources/index.mjs —— 源注册表。
+ *
+ * 两个消费者：
+ * - `cli.mjs` 用 `SOURCES` / `getSource(id)` 决定这轮跑谁；
+ * - `net.mjs` 用 `allEndpoints()` 做白名单 —— **网络层自己校验订阅清单**，
+ *   而不是相信调用方「我只会请求清单里的地址」。
+ *
+ * 加一个新源 = 在这里 import 一行 + 往数组里加一项，别的地方不用改。
+ * 目前只有美团：档 1 的第二步（实习僧）必须在第一步落过 CSV 之后才开始，
+ * 因为两个源的失败模式（GLYPH_DECAY / SELECTOR_DECAY / 403 限流）与美团完全不重叠，
+ * 一起联调时「今天 0 行」到底是谁的错会分不清。
+ */
+
+import * as meituan from './meituan.mjs';
+
+/**
+ * 已启用的源。顺序 = CLI 默认执行顺序。
+ * @type {Array<object>}
+ */
+export const SOURCES = [meituan];
+
+/**
+ * 按 id 取源。
+ * @param {string} id
+ * @returns {object|null}
+ */
+export function getSource(id) {
+  if (!id) return null;
+  return SOURCES.find((source) => source.id === id) ?? null;
+}
+
+/**
+ * 所有源声明的端点并集（白名单的唯一数据源）。
+ *
+ * 返回**扁平**数组，每项带 `kind`：
+ * - `kind: 'get'` —— `{ sourceId, urlPrefix, reason }`（GET 用前缀匹配，因为要带 query）；
+ * - `kind: 'readOnly'` —— `{ sourceId, method, url, readOnly, reason }`（非 GET 用**精确相等**）。
+ *
+ * `sources` 参数只给测试注入假源用；生产永远不传。
+ * @param {readonly Array<object>} [sources]
+ * @returns {Array<object>}
+ */
+export function allEndpoints(sources = SOURCES) {
+  const out = [];
+  for (const source of sources ?? []) {
+    for (const endpoint of source.endpoints ?? []) {
+      out.push({
+        kind: 'get',
+        sourceId: source.id,
+        urlPrefix: endpoint.urlPrefix,
+        reason: endpoint.reason ?? '',
+      });
+    }
+    for (const endpoint of source.readOnlyEndpoints ?? []) {
+      out.push({
+        kind: 'readOnly',
+        sourceId: source.id,
+        method: String(endpoint.method ?? '').toUpperCase(),
+        url: endpoint.url,
+        readOnly: endpoint.readOnly === true,
+        reason: endpoint.reason ?? '',
+      });
+    }
+  }
+  return out;
+}

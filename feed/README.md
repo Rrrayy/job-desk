@@ -1,0 +1,147 @@
+# `feed/` —— 进程外抓取器（档 1，第一步：美团）
+
+把「公开招聘页上的新岗位」抓成一份 CSV，你在 app 里点一次导入就有。
+
+```
+feed/（Node，唯一会发请求的地方） ──写──> feed-out/jobs-YYYY-MM-DD.csv ──导入──> app（零网络）
+```
+
+**边界（不是「暂时这样」，是产品承诺）**
+
+- 工作台页面本身**不发任何请求**，也不含能发请求的代码（`check:no-network` 扫 `app/src` + `extension`，allowlist 保持 0 条）。
+- 抓取只发生在 `feed/` 里，只对源清单里声明的公开页做**幂等读取**，**不读 cookie、不带你的身份**。
+- `feed/net.mjs` 是唯一网络出口，`feed/io.mjs` 是唯一 `node:` 内置模块出口 —— 这两条由 `app/scripts/check-feed-boundary.mjs` 守着（7 条规则，接在 `npm run verify` 里）。
+
+---
+
+## 快速开始
+
+```bash
+# 1) 先看会做什么，不写盘（推荐第一次这么跑）
+node feed/cli.mjs --source meituan --dry-run
+
+# 2) 真跑一次
+node feed/cli.mjs --source meituan
+
+# 3) 去 app 里导入 feed-out/jobs-<今天>.csv
+```
+
+**Windows 上本机 CA 不受信任时** Node 会报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`。这是本机证书配置问题，不是代码问题：
+
+```bash
+NODE_OPTIONS=--use-system-ca node feed/cli.mjs --source meituan      # Git Bash
+$env:NODE_OPTIONS='--use-system-ca'; node feed/cli.mjs --source meituan   # PowerShell
+```
+
+**绝不要**用 `NODE_TLS_REJECT_UNAUTHORIZED=0` 或 `rejectUnauthorized:false` 绕过 —— 那等于把「只读公开页」降级成「谁都能中间人」。
+
+### 参数
+
+| 参数 | 语义 |
+| --- | --- |
+| （无） | 跑一轮「到期」的源。到期 = 从未成功，或距上次成功 ≥ 该源的 `intervalHours` |
+| `--source=<id>` | 只跑这一个源，**忽略到期判断**（人工触发就该跑） |
+| `--force` | 忽略到期判断，跑所有源 |
+| `--dry-run` | 不写 CSV / seen / health / STATUS / heartbeat，只打印条数与前 3 行预览 |
+| `--out=<dir>` | 产物根目录，默认 `<repo>/feed-out` |
+| `--verbose` | 打印每个请求的 URL / 状态码 / 耗时，以及 `denied` / `allowMiss` / `dropped` 的拆解 |
+
+### 退出码
+
+| 码 | 含义 |
+| --- | --- |
+| `0` | 被点到名的源都 ok（含「因未到期而跳过」） |
+| `1` | 至少一个源失败；**已成功源的结果已经落盘**（每个源独立 try/catch，抓完立刻写） |
+| `2` | 用法错误（未知参数 / 未知 `--source` / `--out` 不可写），什么都不写 |
+
+> **一次只跑一个进程。** host 间隔（≥5 s）是进程内计数，两个进程并行跑会各算各的，等于把限流约束绕过去了。
+
+---
+
+## 产物（`feed-out/`，已被 .gitignore 忽略）
+
+| 文件 | 读者 | 说明 |
+| --- | --- | --- |
+| `jobs-YYYY-MM-DD.csv` | 你 + app | 7 列，只输出**本次新增**的行；同一天多次跑是**追加**，不重写 |
+| `state/seen.json` | 下一次运行的自己 | `jobKey → firstSeenDate`，幂等基线。**不要手改** |
+| `health.json` | 机器 | 每个源的状态与 `lastResult` 计数 |
+| `STATUS.md` | 你 | 出问题第一眼看这个（含「上次成功几小时前」） |
+| `heartbeat.json` | 下次运行的 CLI | 距上次成功 > 36 h 会打 `⚠` |
+
+CSV 表头固定为 `公司,岗位,城市,薪资,链接,来源,投递日期`，7 列全部命中 `app/src/lib/csvImport.ts` 的别名表（`npm run check:feed-contract` 就是钉这个的）。
+
+### 两条必须知道的口径
+
+1. **`投递日期` 是「发现日」，不是「我已投递日」**。它是该职位在本地**第一次被看到**的日期，存在 `seen.json` 里，此后永不覆盖。所以同一份源数据隔天再导一次，app 里**不会**新增行。如果哪天它开始每天多几行，那不是「数据问题」，是 bug。
+2. **所有美团岗位的 `公司` 都是常量 `美团`**。这个接口没有公司字段，而「岗位发布在美团官网上」本身就是事实。副作用：你在公司档案里会看到「美团 N 条投递」——本来就是同一家。
+
+---
+
+## 排错
+
+先看 `feed-out/STATUS.md`，再看这一节。
+
+| 症状 | 含义 | 处置 |
+| --- | --- | --- |
+| `STATE_CORRUPT` | `seen.json` 读坏了，已改名 `seen.json.corrupt-<ts>` 保留证据 | 不用管，本轮已按空基线继续；最坏结果是重复输出一批行，app 去重会吃掉（`added=0`） |
+| `BLOCKED`（401/403/429/503 或命中 WAF 特征） | 被限流/封了 | 该源 24 h 内不再重试（自动）。**不要提高频率**、不要换 UA 硬撞 |
+| `TIMEOUT` / `NETWORK` | 网络或证书问题 | 先看上面的 `NODE_OPTIONS=--use-system-ca`；只对这两类重试 1 次 |
+| `SELECTOR_DECAY cards=0` | 整页没抓到（字段名/结构变了） | 整批丢弃，不产出半截数据。去看接口响应，改 `parseList` |
+| `FIELD_DECAY completeness=0.xx` | 必填字段（公司/岗位/链接）完整率 < 0.8 | 同样整批丢弃。先确认不是解析写错了字段名 |
+| `JOBTYPE_DRIFT` | 某批出现 `jobType ≠ 2` 的行 | 监控信号：搜「后端」时正常现象（17/20 是社招）；搜「实习」时出现就该查接口语义 |
+| `FILTER_SUSPECT`（`filtered > 15`） | 白名单可能过窄，或搜索词变了 | 看 `kept`/`filtered` 两个数；要「不漏」就把 `filters.titleAllow` 设成 `null` |
+| `COUNTER_MISMATCH` | `cards ≠ jobType2+filteredSocial` 或 `jobType2 ≠ kept+filtered+dropped` | 计数漏了一行，属于 bug，不是数据问题 |
+
+**`missingSalary` 恒等于 `cards` 是预期**：美团接口没有薪资字段，`toRecord` 在过滤前逐行累加，所以分母是卡片数。哪天它小于 `cards`，才说明美团开始返回薪资了。
+
+---
+
+## 加一个源（例如学校就业网）
+
+1. 写 `feed/sources/<id>.mjs`，导出：`id`、`label`、`channel`、`intervalHours`、`expect {minRows, minCompleteness}`、`endpoints`（GET 用 `urlPrefix`）、`readOnlyEndpoints`（非 GET 必须 `readOnly: true` + `reason` ≥10 字）、`filters`、`fetchJobs(ctx)`、`parseList(...)`。
+2. 在 `sources/index.mjs` 的 `SOURCES` 里加一项。
+3. 跑 `cd app && npm run check:feed-boundary`（R7 会动态 import 你的模块并校验导出完整性）。
+4. 单测用 `feed/sources/__fixtures__/` 里的**最小片段**（2 条），不要签入整页。
+
+**每个源必须在 `intervalHours` 旁边写清「为什么是这个数」**。写不出理由的源不许进清单 —— 源是易失效资产，不是一次性工程量。
+
+---
+
+## 定时（档 1 不自动安装）
+
+计划任务是**护栏**：每 2 h 唤起一次，每个源按自己的 `intervalHours` 判断到期，所以美团最多 12 次/天。关机时不跑不是缺陷。
+
+```
+schtasks /create /tn "job-desk-feed" /tr "node \"<repo>\feed\cli.mjs\" --once" /sc hourly /mo 2 /f
+```
+
+第二道确认：`schtasks /query /v /tn "job-desk-feed" | findstr "Last Result"`。
+
+---
+
+## 本轮范围
+
+**已实现**：`io` / `net` / `state` / `normalize` / `emit` / `cli` + `sources/meituan.mjs` + 两道门禁。
+
+**未实现（第二步）**：`sources/shixiseng.mjs`、`shixiseng-glyphs.json`、`tools/refresh-glyphs.mjs`。
+理由不是排期，是**排错顺序**：美团是纯 JSON（无 HTML 解析、无字体、无限流悬崖），它是这套骨架的对照组 ——
+骨头（并发/间隔/白名单、seen 幂等、CSV 追加、退出码）错在它身上会立刻暴露；先做实习僧的话，
+「今天 0 行」有三种可疑原因（限流 → 解析 → 字形），排错成本翻三倍。
+
+实习僧那个源的**退出条件**（写死，不是「以后再看」）：连续 2 周 `GLYPH_DECAY` > 3 次，或字形表重生成连续 2 次失败 ⇒
+直接从 `SOURCES` 移除并在本文记一行日期与原因，**不继续修**。宁要 3 个能长跑的源，不要 4 个里有一个天天坏的源。
+
+---
+
+## 测试
+
+```bash
+cd app
+npm run test:feed            # feed/ 的 40 条纯函数测试（node --test）
+npm run check:feed-boundary  # R1–R6 静态扫描 + R7 动态 import
+npm run check:feed-contract  # 表头 ↔ csvImport 别名表（4 条）
+npm test                     # 上面两条 vitest 门禁也在里面（scripts/**/*.test.mjs）
+```
+
+`feed/` 的测试**一条真请求都不发**：发真请求的测试等于把「本机能不能连外网」变成测试通过的前提，
+那种测试在公司网络里全是红的，红了之后大家就会开始忽略它。

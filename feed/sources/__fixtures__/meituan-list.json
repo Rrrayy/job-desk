@@ -1,0 +1,36 @@
+{
+  "status": 1,
+  "message": "success",
+  "data": {
+    "list": [
+      {
+        "jobUnionId": "4697320043",
+        "name": "AI全栈工程师",
+        "projectName": "美团平台",
+        "jobType": 2,
+        "jobFamily": "技术类",
+        "cityList": [{ "name": "北京市" }, { "name": "上海市" }, { "name": "成都市" }, { "name": "深圳市" }],
+        "department": "美团平台/技术平台",
+        "jobDuty": "1. 负责业务系统的设计与开发；",
+        "jobRequirement": "1. 熟悉 JavaScript / TypeScript；",
+        "refreshTime": 1732953600000,
+        "expiredTime": 1735545600000
+      },
+      {
+        "jobUnionId": "4697280304",
+        "name": "AI后端开发工程师",
+        "projectName": "到店事业群",
+        "jobType": 3,
+        "jobFamily": "技术类",
+        "cityList": [{ "name": "北京市" }],
+        "department": "到店事业群/研发中心",
+        "jobDuty": "1. 负责服务端接口开发；",
+        "jobRequirement": "1. 熟悉 Java / Go；",
+        "refreshTime": 1732870800000,
+        "expiredTime": 1735462800000
+      }
+    ],
+    "page": { "pageNo": 1, "pageSize": 20, "totalPage": 3, "totalCount": 60 },
+    "traceId": "fixture-not-a-real-trace"
+  }
+}

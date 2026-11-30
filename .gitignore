@@ -90,3 +90,8 @@ app/smoke-v06/
 docs/ROADMAP.md
 docs/ROADMAP-v0.5-plus.md
 app/smoke-tqb/
+
+# ---------- feed 抓取产物（档 1）----------
+# 全是本机产物：CSV 是给你导入 app 的、seen.json 是幂等基线、health/heartbeat/STATUS 是运行状态。
+# 刻意不放在 app/ 下 —— check:bundle 会把 app/ 里的文件算进单文件产物体积。
+feed-out/
