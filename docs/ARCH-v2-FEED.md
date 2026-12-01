@@ -104,6 +104,13 @@ POST https://{子域}.zhiye.com/api/Jobad/GetJobAdPageList
 **链接按用户裁决降级为公司校招主页**（两家接口无岗位级 URL，北森详情页是 SPA 假绿），不猜 `#/job/<uuid>` / `/campus/position/<id>`。
 `intervalHours = 1`（R7 门禁要求 ≥1，校招池按天变化，1 h 足够）。租户发现仍靠人肉，未变。
 
+**档 1.6 已落地（2026-12-01）**：`sources/bilibili.mjs` 已注册进 `SOURCES`，自建招聘系统（非 Moka/北森 SaaS）。
+- **拿全而非抽样**：csrf → 分页 POST，`pageSize=100` 实测被完整接受，校招 `workTypeList:["3"]` total=83（1 页）、实习 `["0"]` total=293（3 页），共 5 次请求拿全 376 条；剔除 22 条 `STALE_AGE`（`pushTime` 超 270 天）后 **354 条**（卡数与 kept 差 1 是 titleDeny）。
+- **风控命门是 `lunar-id` 请求头**（`lunar-<时间戳ms>-<随机13位数>`，自造即可，全程复用），不是报错里的 `ajSessionId`——那是误导线索。csrf（`GET /api/auth/v1/csrf/token`）另需 `x-appkey: ops.ehr-api.auth` + `x-usertype: 2`；列表 POST（`POST /api/campus/position/positionList`）另需 `x-csrf: <token>` + `x-channel: campus`。5 个无身份头已加入 `net.mjs` 白名单（仍走同一 allowFetch + 串行队列）。**纯 Node 可跑，无需浏览器**。
+- **字段**：`campusProjectId` / `hotRecruit` / `id` / `positionDescription` / `positionName` / `positionTypeName` / `postCodeName` / `pushTime` / `recruitType` / `workLocation`。`id` → 真实详情页 `https://jobs.bilibili.com/campus/positions/<id>`（实测 200、页面含岗位名），比 Moka/北森的「主页降级」强一档；`pushTime` 为本地时间无 Z，转 ISO 不加 Z；`salary` 留空（接口无字段）。
+- **其余大厂实测**：快手 `campus.kuaishou.cn`、小红书 `job.xiaohongshu.com` 均自建 SPA；得物 `poizon.jobs.feishu.cn` 是飞书 ATS，SSR 311 KB 无岗位数据，猜路径全 404。**逐家逆向是唯一路径**，Moka/北森租户路线只覆盖用了这两家 SaaS 的公司。
+- 14 条测试全吃 fixture/纯函数、零真请求；`feed/` 测试总数 95。
+
 ---
 
 ## 2. 形态选型
