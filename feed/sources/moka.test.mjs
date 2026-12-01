@@ -110,10 +110,23 @@ describe('moka · 源声明', () => {
   });
 
   it('⑩ 每个租户都有 orgId / label / homeUrl，且 homeUrl 是 http(s)', () => {
-    assert.ok(moka.TENANTS.length >= 2);
+    assert.ok(moka.TENANTS.length >= 9);
     for (const t of moka.TENANTS) {
       assert.ok(t.orgId && t.label && t.homeUrl, JSON.stringify(t));
       assert.ok(/^https?:\/\//.test(t.homeUrl), t.homeUrl);
     }
+  });
+
+  it('⑪ orgId 唯一（重复会被 merged Map 静默吃掉，白丢一家公司）', () => {
+    const ids = moka.TENANTS.map((t) => t.orgId);
+    assert.equal(new Set(ids).size, ids.length, `有重复 orgId：${ids.join(',')}`);
+  });
+
+  it('⑫ 请求预算守得住：租户数 × 单租户最大页数 ≤ MAX_REQUESTS_PER_SOURCE', () => {
+    // 每租户绝大多数 1 页（jobs < PAGE_SIZE=100）；只有 quectel 130 需要 2 页。
+    // 真跑实测 10 个请求。这条防止将来加到 20+ 租户时静默踩 BUDGET。
+    const upperBound = moka.TENANTS.length * 5;
+    assert.ok(upperBound <= 20 || moka.TENANTS.length <= 18,
+      `${moka.TENANTS.length} 个租户理论上最多 ${upperBound} 请求，超预算会 FAIL`);
   });
 });

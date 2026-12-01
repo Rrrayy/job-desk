@@ -150,6 +150,8 @@ schtasks /create /tn "job-desk-feed" /tr "node \"<repo>\feed\cli.mjs\" --once" /
 + `sources/shixiseng.mjs`（HTML + PUA 字形解码）+ `sources/shixiseng-glyphs.json`（98 条）+ `tools/refresh-glyphs.mjs`
 + `sources/moka.mjs` / `sources/beisen.mjs` / `sources/tenants.json`（招聘 SaaS 多租户情报源，档 1.5）+ 两道门禁。
 
+**租户清单（2026-12-01 实测）**：`tenants.json` 现有 **9 家 Moka**（星环科技 / 科华集团 / 移远通信 / 途游游戏 / 作业帮 / 途虎养车 / 思谋科技 / 未岚大陆 / 邦盛科技）+ **2 家北森**（北森自招 / 亚飞电子）。Moka 一轮 **438 条**（剔除 14 条陈旧岗），北森 44 条。加一家公司只改 `tenants.json` 一行——这是校招广度唯一可持续的扩容杠杆（BOSS/猎聘/51job 因 robots 明禁不接，逐家官网才是唯一路径）。租户 ID 靠高校就业网公告 grep，自动发现未实测。
+
 **档 1.5 的新事实**：Moka 只有 `social` / `campus` 两种 mode（没有实习通道），北森 `Category=["2"]` 才是校招；
 两家都不给岗位级 URL，所以链接降级为公司主页。校招池不清理陈旧岗，两个源都在 `toRecord` 之前用
 `isStale` 剔除：标题届别 `N < 当前届`（`20\d{2}届` / `【\d{2}届】` / 裸 `27届`）⇒ `STALE_COHORT`；
@@ -175,7 +177,7 @@ schtasks /create /tn "job-desk-feed" /tr "node \"<repo>\feed\cli.mjs\" --once" /
 
 ```bash
 cd app
-npm run test:feed            # feed/ 的 79 条纯函数测试（node --test）
+npm run test:feed            # feed/ 的 81 条纯函数测试（node --test）
 npm run check:feed-boundary  # R1–R6 静态扫描 + R7 动态 import（26 个文件）
 npm run check:feed-contract  # 表头 ↔ csvImport 别名表（4 条）
 npm test                     # 上面两条 vitest 门禁也在里面（scripts/**/*.test.mjs）
