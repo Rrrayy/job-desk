@@ -1,4 +1,4 @@
-# `feed/` —— 进程外抓取器（档 1：美团 + 实习僧）
+# `feed/` —— 进程外抓取器（档 1.5：美团 + 实习僧 + Moka + 北森）
 
 把「公开招聘页上的新岗位」抓成一份 CSV，你在 app 里点一次导入就有。
 
@@ -27,7 +27,13 @@ node feed/cli.mjs --source meituan
 node feed/cli.mjs --source shixiseng --dry-run
 node feed/cli.mjs --source shixiseng
 
-# 4) 去 app 里导入 feed-out/jobs-<今天>.csv
+# 4) 校招情报源：Moka / 北森（多租户，链接给公司校招主页）
+node feed/cli.mjs --source moka --dry-run
+node feed/cli.mjs --source moka
+node feed/cli.mjs --source beisen --dry-run
+node feed/cli.mjs --source beisen
+
+# 5) 去 app 里导入 feed-out/jobs-<今天>.csv
 ```
 
 **Windows 上本机 CA 不受信任时** Node 会报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`。这是本机证书配置问题，不是代码问题：
@@ -78,6 +84,7 @@ CSV 表头固定为 `公司,岗位,城市,薪资,链接,来源,投递日期`，7
 
 1. **`投递日期` 是「发现日」，不是「我已投递日」**。它是该职位在本地**第一次被看到**的日期，存在 `seen.json` 里，此后永不覆盖。所以同一份源数据隔天再导一次，app 里**不会**新增行。如果哪天它开始每天多几行，那不是「数据问题」，是 bug。
 2. **所有美团岗位的 `公司` 都是常量 `美团`**。这个接口没有公司字段，而「岗位发布在美团官网上」本身就是事实。副作用：你在公司档案里会看到「美团 N 条投递」——本来就是同一家。
+3. **Moka / 北森是情报源，`链接` 给的是公司校招主页，不是岗位详情页**（用户 2026-12-01 裁决）。两家接口都不给岗位级 URL：Moka 需要 `siteId`（无公开接口），北森 `/campus/position/<id>` 是真 ID 与瞎编 ID 返回字节相同的 SPA 空壳。**宁给主页，不给假入口**；点进主页后自己找岗位投递。`公司` 列写 `tenants.json` 里的 `label`，不是平台名。
 
 ---
 
@@ -140,7 +147,14 @@ schtasks /create /tn "job-desk-feed" /tr "node \"<repo>\feed\cli.mjs\" --once" /
 ## 本轮范围
 
 **已实现**：`io` / `net` / `state` / `normalize` / `emit` / `cli` + `sources/meituan.mjs`（JSON 接口）
-+ `sources/shixiseng.mjs`（HTML + PUA 字形解码）+ `sources/shixiseng-glyphs.json`（98 条）+ `tools/refresh-glyphs.mjs` + 两道门禁。
++ `sources/shixiseng.mjs`（HTML + PUA 字形解码）+ `sources/shixiseng-glyphs.json`（98 条）+ `tools/refresh-glyphs.mjs`
++ `sources/moka.mjs` / `sources/beisen.mjs` / `sources/tenants.json`（招聘 SaaS 多租户情报源，档 1.5）+ 两道门禁。
+
+**档 1.5 的新事实**：Moka 只有 `social` / `campus` 两种 mode（没有实习通道），北森 `Category=["2"]` 才是校招；
+两家都不给岗位级 URL，所以链接降级为公司主页。校招池不清理陈旧岗，两个源都在 `toRecord` 之前用
+`isStale` 剔除：标题届别 `N < 当前届`（`20\d{2}届` / `【\d{2}届】` / 裸 `27届`）⇒ `STALE_COHORT`；
+读不出届别则 `updatedAt` / `ChangeDate` 超 270 天 ⇒ `STALE_AGE`。`intervalHours = 1`（R7 门禁要求 ≥1）。
+加一家公司只改 `tenants.json`，解析器不动；只读端点声明由 `TENANTS.map` 自动生成，白名单随之更新。
 
 **为什么先做美团**：美团是纯 JSON（无 HTML 解析、无字体、无限流悬崖），它是这套骨架的对照组 ——
 骨头（并发/间隔/白名单、seen 幂等、CSV 追加、退出码）错在它身上会立刻暴露；先做实习僧的话，
@@ -161,8 +175,8 @@ schtasks /create /tn "job-desk-feed" /tr "node \"<repo>\feed\cli.mjs\" --once" /
 
 ```bash
 cd app
-npm run test:feed            # feed/ 的 59 条纯函数测试（node --test）
-npm run check:feed-boundary  # R1–R6 静态扫描 + R7 动态 import（19 个文件）
+npm run test:feed            # feed/ 的 79 条纯函数测试（node --test）
+npm run check:feed-boundary  # R1–R6 静态扫描 + R7 动态 import（26 个文件）
 npm run check:feed-contract  # 表头 ↔ csvImport 别名表（4 条）
 npm test                     # 上面两条 vitest 门禁也在里面（scripts/**/*.test.mjs）
 ```
