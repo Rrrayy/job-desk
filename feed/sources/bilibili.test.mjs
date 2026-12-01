@@ -1,6 +1,8 @@
 /**
  * B站自建招聘源的解析测试（全部吃 fixture 与纯函数，零真网络）。
  *
+ * fixture 的 list 只截 2 条岗位，分页元数据按 pageSize=100 实测填（校招 total=83 ⇒ 1 页）。
+ *
  * 这个源最要紧的三件事：
  * ① 链接必须是真实详情页 `https://jobs.bilibili.com/campus/positions/<id>`，逐字节对齐；
  * ② 岗位名只 trim，不许加「校招 / 实习」前缀（那会改写用户看到的岗位）；
@@ -175,8 +177,9 @@ describe('bilibili · 源声明与白名单', () => {
     assert.ok(ids.includes('bilibili'));
   });
 
-  it('⑭ 请求预算守得住：1 次 csrf + 2 通道 × 4 页 ≤ MAX_REQUESTS_PER_SOURCE', () => {
-    const upperBound = 1 + 2 * 4;
+  it('⑭ 请求预算守得住：1 次 csrf + 2 通道 × 5 页上限 ≤ MAX_REQUESTS_PER_SOURCE', () => {
+    // pageSize=100 实测校招 1 页 + 实习 3 页；上限按 2×5 算仍远低于 20 次预算。
+    const upperBound = 1 + 2 * 5;
     assert.ok(upperBound <= MAX_REQUESTS_PER_SOURCE, `${upperBound} > ${MAX_REQUESTS_PER_SOURCE}`);
   });
 });

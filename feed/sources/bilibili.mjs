@@ -81,12 +81,14 @@ const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
 /**
- * 按主理人实测定的抓取口径：body 固定 pageSize=10，每通道最多 4 页。
- * 预算 1 次 csrf + 2×4 次列表 = 9 次，远低于 MAX_REQUESTS_PER_SOURCE=20。
- * 4 页上限是规格给的护栏（防止某个通道突然膨胀把预算吃光），不是分页 bug。
+ * 抓取口径（2026-12-01 主理人裁决改为拿满，不再按 pageSize=10 抽样）：
+ * `pageSize=100` 实测被接口完整接受 —— 校招 83 条 1 页拿全，实习 293 条 3 页拿全，
+ * 真跑共 5 次请求（1 csrf + 1 校招 + 3 实习）；翻页在 `list.length < PAGE_SIZE`
+ * 或 `pageNum >= pages` 时立刻停，不会多发第 4 页空请求。
+ * MAX_PAGES=5 是防御性上限：最坏 1 + 2×5 = 11 次，仍远低于 MAX_REQUESTS_PER_SOURCE=20。
  */
-const PAGE_SIZE = 10;
-const MAX_PAGES = 4;
+const PAGE_SIZE = 100;
+const MAX_PAGES = 5;
 
 /** `workTypeList` 的代码值：3 = 校招，0 = 实习（站点 banner `?type=3` / `?type=0` 实证）。 */
 const CHANNELS = [
