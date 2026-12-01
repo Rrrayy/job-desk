@@ -9,20 +9,22 @@
  * 加一个新源 = 在这里 import 一行 + 往数组里加一项，别的地方不用改。
  *
  * 执行顺序即数组顺序：美团（纯 JSON、骨架对照组）→ 实习僧（PUA 字形 + 403 防御）
- * → Moka / 北森（招聘 SaaS 多租户情报源，链接给主页、不给岗位详情页）。
+ * → Moka / 北森（招聘 SaaS 多租户情报源，链接给主页、不给岗位详情页）
+ * → B站（大厂自建源，校招+实习双通道，链接是真实岗位详情页）。
  */
 
 import * as meituan from './meituan.mjs';
 import * as shixiseng from './shixiseng.mjs';
 import * as moka from './moka.mjs';
 import * as beisen from './beisen.mjs';
+import * as bilibili from './bilibili.mjs';
 
 /**
  * 已启用的源。顺序 = CLI 默认执行顺序。
  * 美团在前：它 intervalHours 更短（2 h），且是纯 JSON，出问题时先确认「骨头」没坏。
  * @type {Array<object>}
  */
-export const SOURCES = [meituan, shixiseng, moka, beisen];
+export const SOURCES = [meituan, shixiseng, moka, beisen, bilibili];
 
 /**
  * 按 id 取源。

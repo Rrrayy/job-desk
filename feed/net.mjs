@@ -24,7 +24,17 @@ export const MIN_GAP_MS = 5000;
 /** 每源单轮请求预算（档 1 只发 1 个请求；留着这条是为了将来加分页时不至于失控）。 */
 export const MAX_REQUESTS_PER_SOURCE = 20;
 
-/** 允许的请求头白名单（PRD §4 边界①：不带身份）。出现白名单外的键一律 NOT_ALLOWED。 */
+/**
+ * 允许的请求头白名单（PRD §4 边界①：不带身份）。出现白名单外的键一律 NOT_ALLOWED。
+ *
+ * 后 5 个是 B站自建招聘源专用（2026-12-01 纯 Node 实测）：
+ * - `x-appkey`   站点公开发布的应用标识（不是账号密钥）；
+ * - `x-usertype` / `x-channel`  只是通道枚举（2 / campus）；
+ * - `lunar-id`   前端自造的设备会话 ID，可自行生成，不是登录态；
+ * - `x-csrf`     从公开 csrf 接口取回的令牌，不含任何用户身份。
+ * 四者都不是用户凭据，因此仍守住「不带 cookie / authorization / 任何身份头」的承诺；
+ * Cookie / Authorization / X-Api-Key / x-*-token 依旧天然被拒。
+ */
 const ALLOWED_HEADERS = new Set([
   'accept',
   'accept-language',
@@ -32,6 +42,11 @@ const ALLOWED_HEADERS = new Set([
   'content-type',
   'referer',
   'origin',
+  'x-appkey',
+  'x-usertype',
+  'x-channel',
+  'x-csrf',
+  'lunar-id',
 ]);
 
 /**
