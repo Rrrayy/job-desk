@@ -1,4 +1,4 @@
-# `feed/` —— 进程外抓取器（档 1.6：美团 + 实习僧 + Moka + 北森 + B站）
+# `feed/` —— 进程外抓取器（档 1.7：美团 + 实习僧 + Moka + 北森 + B站 + 快手 + 小红书）
 
 把「公开招聘页上的新岗位」抓成一份 CSV，你在 app 里点一次导入就有。
 
@@ -37,7 +37,15 @@ node feed/cli.mjs --source beisen
 node feed/cli.mjs --source=bilibili --dry-run
 node feed/cli.mjs --source=bilibili
 
-# 6) 去 app 里导入 feed-out/jobs-<今天>.csv
+# 6) 快手自建招聘源（校招 465 + 实习 228，链接给 SPA 主页，一轮 690 条）
+node feed/cli.mjs --source=kuaishou --dry-run
+node feed/cli.mjs --source=kuaishou
+
+# 7) 小红书自建招聘源（campus 池 533 条全覆盖 intern 池，真实详情页链接）
+node feed/cli.mjs --source=xiaohongshu --dry-run
+node feed/cli.mjs --source=xiaohongshu
+
+# 8) 去 app 里导入 feed-out/jobs-<今天>.csv
 ```
 
 **Windows 上本机 CA 不受信任时** Node 会报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`。这是本机证书配置问题，不是代码问题：
@@ -90,6 +98,8 @@ CSV 表头固定为 `公司,岗位,城市,薪资,链接,来源,投递日期`，7
 2. **所有美团岗位的 `公司` 都是常量 `美团`**。这个接口没有公司字段，而「岗位发布在美团官网上」本身就是事实。副作用：你在公司档案里会看到「美团 N 条投递」——本来就是同一家。
 3. **Moka / 北森是情报源，`链接` 给的是公司校招主页，不是岗位详情页**（用户 2026-12-01 裁决）。两家接口都不给岗位级 URL：Moka 需要 `siteId`（无公开接口），北森 `/campus/position/<id>` 是真 ID 与瞎编 ID 返回字节相同的 SPA 空壳。**宁给主页，不给假入口**；点进主页后自己找岗位投递。`公司` 列写 `tenants.json` 里的 `label`，不是平台名。
 4. **B站链接是真实岗位详情页**（`https://jobs.bilibili.com/campus/positions/<id>`，实测 200 且页面含岗位名），不是主页降级。它的 `workTypeList` 是数字枚举：`"3"` = 校招（83 条）、`"0"` = 实习（293 条），**两种都要跑**才拿满 376 条。
+5. **快手链接给 SPA 主页**（`https://campus.kuaishou.cn/#/campus/jobs`）：hash 路由详情页候选（`#/campus/jobs?positionId=<真id>` / `#/position/<真id>`）与瞎编 ID 返回 32924 字节完全相同——SPA 假绿，宁给主页不给假入口。校招/实习共用同一 POST 接口，靠 `positionNatureCode`（fulltime/intern）区分，两种都保留；无薪资字段。
+6. **小红书链接是真实岗位详情页**（`https://job.xiaohongshu.com/<campus|intern>/position/<id>`，history 路由，实测 200）。`recruitType` 是**通道枚举**不是岗位属性：campus 池（533）**完整覆盖** intern 池（291），两通道都抓、按 `positionId` 去重后 union 仍是 533。`publishTime` 是纯日期（`2026-12-02`），原样透传；无薪资字段。
 
 ---
 
@@ -156,6 +166,10 @@ schtasks /create /tn "job-desk-feed" /tr "node \"<repo>\feed\cli.mjs\" --once" /
 + `sources/moka.mjs` / `sources/beisen.mjs` / `sources/tenants.json`（招聘 SaaS 多租户情报源，档 1.5）
 + `sources/bilibili.mjs`（B站自建招聘源，档 1.6）+ 两道门禁。
 
+**快手源（档 1.7，2026-12-02 实测）**：单接口 `POST campus.kuaishou.cn/.../positions/simple`（body `{"pageNum":1,"pageSize":100}`）翻页拿全 **693 条**，剔除 3 条陈旧岗后 **690 条/轮**（校招 465 / 实习 228，靠 `positionNatureCode` 区分，同一接口两通道都保留）。链接按铁律给 SPA 主页——hash 详情候选真假 ID 返回字节完全相同，是假绿。城市取 `workLocationDicts`（`{name,code}` 数组，`/` 连接）；时间取 `updateTime`（epoch ms）/`releaseTime`（字符串）/`ifRecruitWebsiteHot` 三者**最近**的判 270 天陈旧，避免老首发+新更新被误杀；`postedAt` 用 updateTime → UTC ISO 带 Z。
+
+**小红书源（档 1.7，2026-12-02 实测）**：`POST job.xiaohongshu.com/websiterecruit/position/pageQueryPosition`（body `{"pageNum":1,"pageSize":100,"recruitType":"campus"}`），campus 池 **533 条** 6 页拿完、intern 池 291 条 3 页（pageSize=100 完整生效），实测 intern 池是 campus 池的**子集**，去重后 **533 条/轮**（kept=524，titleDeny 滤 9）。headers 零特殊（全在 net.mjs 原有白名单）。`recruitType` 是通道枚举（campus/intern/social/top_intern，top_intern 接口不认）；校招池混实习岗（详情里 `recruitType:"intern_recruit"`），站点自己的组织方式。链接是真实 history 路由详情页（路由表有 `position/:id`，与北森假绿不同）。静态分析教训：主包只有反爬接口（`/api/p/pj` = getHoneypot），岗位 API 全在懒加载 chunk 里——从 runtime-main 的 webpack chunk map 挖出 51 个 chunk 后 grep `websiterecruit` 才命中。
+
 **B站源（档 1.6，2026-12-01 实测）**：一轮 5 次请求拿全 **376 条**（校招 83 + 实习 293，`pageSize=100` 被完整接受），剔除 22 条 `STALE_AGE`（`pushTime` 超 270 天）后 **354 条**。**无浏览器也能跑**——命门是自造 `lunar-id` 请求头（`lunar-<时间戳>-<随机数>`），csrf 接口还要 `x-appkey: ops.ehr-api.auth`；这 5 个无身份头已加进 `net.mjs` 白名单并写明理由。直连报错里的 `ajSessionId不能为空` 是误导线索，别沿着 session 找。链接是真实岗位详情页（详情 URL 见口径第 4 条）。`公司` 列为常量 `哔哩哔哩`，`salary` 留空（接口无薪资字段，`missingSalary` 计数是预期）。
 
 **租户清单（2026-12-01 实测）**：`tenants.json` 现有 **9 家 Moka**（星环科技 / 科华集团 / 移远通信 / 途游游戏 / 作业帮 / 途虎养车 / 思谋科技 / 未岚大陆 / 邦盛科技）+ **2 家北森**（北森自招 / 亚飞电子）。Moka 一轮 **438 条**（剔除 14 条陈旧岗），北森 44 条。加一家公司只改 `tenants.json` 一行——这是校招广度唯一可持续的扩容杠杆（BOSS/猎聘/51job 因 robots 明禁不接，逐家官网才是唯一路径）。租户 ID 靠高校就业网公告 grep，自动发现未实测。
@@ -185,8 +199,8 @@ schtasks /create /tn "job-desk-feed" /tr "node \"<repo>\feed\cli.mjs\" --once" /
 
 ```bash
 cd app
-npm run test:feed            # feed/ 的 95 条纯函数测试（node --test）
-npm run check:feed-boundary  # R1–R6 静态扫描 + R7 动态 import（26 个文件）
+npm run test:feed            # feed/ 的 126 条纯函数测试（node --test）
+npm run check:feed-boundary  # R1–R6 静态扫描 + R7 动态 import（35 个文件）
 npm run check:feed-contract  # 表头 ↔ csvImport 别名表（4 条）
 npm test                     # 上面两条 vitest 门禁也在里面（scripts/**/*.test.mjs）
 ```

@@ -111,6 +111,22 @@ POST https://{子域}.zhiye.com/api/Jobad/GetJobAdPageList
 - **其余大厂实测**：快手 `campus.kuaishou.cn`、小红书 `job.xiaohongshu.com` 均自建 SPA；得物 `poizon.jobs.feishu.cn` 是飞书 ATS，SSR 311 KB 无岗位数据，猜路径全 404。**逐家逆向是唯一路径**，Moka/北森租户路线只覆盖用了这两家 SaaS 的公司。
 - 14 条测试全吃 fixture/纯函数、零真请求；`feed/` 测试总数 95。
 
+**档 1.7 已落地（2026-12-02）**：`sources/kuaishou.mjs` + `sources/xiaohongshu.mjs` 注册进 `SOURCES`（第 6、7 个源），大厂自建源从 1 家扩到 3 家。
+
+**快手（commit 9dd99d4）**：
+- 单接口 `POST /recruit/campus/e/api/v1/open/positions/simple`（body `{"pageNum":1,"pageSize":100}`）翻页拿全 **693 条**（7 页），剔 3 条陈旧岗 → **690 条/轮**（校招 465 / 实习 228，`positionNatureCode` fulltime/intern 区分，同一接口两通道都保留）。
+- 链接按铁律给 **SPA 主页** `https://campus.kuaishou.cn/#/campus/jobs`：hash 详情候选（`#/campus/jobs?positionId=<真id>` / `#/position/<真id>`）与瞎编 ID 返回 32924 字节完全相同——假绿。`/campus/jobs` 非 hash 形态直接 404。
+- 时间口径：`updateTime`（epoch ms）/ `releaseTime`（**字符串**，与预判不同）/ `ifRecruitWebsiteHot` 三者取**最近**的判 270 天陈旧——避免老首发+新更新被误杀；`postedAt` 用 updateTime → UTC ISO 带 Z。城市取 `workLocationDicts`（`{name,code}` 数组，`/` 连接）。headers 零特殊。
+- 环境：esbuild.exe 路径执行限制导致 EPIPE，用 `ESBUILD_BINARY_PATH=<npm 缓存同版本副本>` 跑通（node_modules 未进 git）。
+
+**小红书（commit 254025a）**：
+- `POST https://job.xiaohongshu.com/websiterecruit/position/pageQueryPosition`（body `{"pageNum":1,"pageSize":100,"recruitType":"campus"}`），免登录无 WAF，pageSize=100 完整生效。campus 池 **533 条** 6 页、intern 池 291 条 3 页；实测 **intern 池 ⊆ campus 池**（union 去重后仍是 533），9 次请求拿满，kept=524（titleDeny 滤 9）。
+- `recruitType` 是**通道枚举**不是岗位属性：campus/intern/social（899）/top_intern（接口不认，999 参数异常）。校招池混实习岗（详情里 `recruitType:"intern_recruit"`），是站点自己的组织方式。
+- 链接是**真实 history 路由详情页**：`https://job.xiaohongshu.com/<campus|intern>/position/<id>`，路由表实打实有 `position/:id`，与北森假绿不同。`publishTime` 纯日期原样透传；`salary` 留空（无字段）。
+- **静态分析方法论（复用价值高）**：主包 main.78840e4.js（2.2 MB）只有反爬接口——`/api/p/pj` 是 getHoneypot（响应被 eval），`/api/sec/v1/*` / `/api/redcaptcha` 都是防护类；岗位 API 全在懒加载 chunk。路径：runtime-main.358c129.js 挖出 webpack chunk map（51 个）→ 批量下载 → grep `websiterecruit` 命中 `q.ok.request(R({path:...}))` 封装形态 → 拿到三个岗位接口。headers 零特殊，net.mjs 白名单零扩展。
+
+**feed 测试总数 126**（快手 +17 / 小红书 +14），边界门禁 35 文件全绿。
+
 ---
 
 ## 2. 形态选型
