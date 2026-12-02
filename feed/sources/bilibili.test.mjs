@@ -170,9 +170,9 @@ describe('bilibili · 源声明与白名单', () => {
     assert.equal(allowed.endpoint.sourceId, 'bilibili');
   });
 
-  it('⑬ source id 与其它 4 个源不冲突（seen.json 的 key 前缀不能撞车）', () => {
+  it('⑬ source id 与其它源不冲突（seen.json 的 key 前缀不能撞车）', () => {
     const ids = SOURCES.map((source) => source.id);
-    assert.equal(ids.length, 5);
+    assert.equal(ids.length, 6);
     assert.equal(new Set(ids).size, ids.length, `有重复 source id：${ids.join(', ')}`);
     assert.ok(ids.includes('bilibili'));
   });
