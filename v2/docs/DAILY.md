@@ -12,7 +12,7 @@ node bin/jobdesk.mjs daily --no-scan    # 只出简报，不抓
 ```markdown
 # 2026-12-03 求职简报
 
-抓取 7 个源，412 条，新增 23
+抓取 8 个源，2006 条，新增 23
 
 ## 漏斗
 总 8 · 已投 5 · 进面 2 · Offer 1

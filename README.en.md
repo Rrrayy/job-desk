@@ -17,9 +17,9 @@
 
 </div>
 
-<img src="assets/terminal.svg" alt="jobdesk CLI: scan seven sources, list the pool, local match, mark as applied" width="100%">
+<img src="assets/terminal.svg" alt="jobdesk CLI: scan eight sources, list the pool, local match, mark as applied" width="100%">
 
-<sub>Real output (run on 2026-12-03): 1,974 postings across seven sources, 1,048 of them with full JD text. The animation only reveals lines; the numbers are untouched.</sub>
+<sub>Real output (run on 2026-12-03): 1,974 postings across eight sources, 1,048 of them with full JD text. The animation only reveals lines; the numbers are untouched.</sub>
 
 ---
 
@@ -157,7 +157,7 @@ They cover the places where a bug is silent:
 ```
 v2/
 ├─ core/         pure logic: zero IO, zero UI, zero deps
-├─ sources/      seven sources + net.mjs (the only egress) + woff.mjs
+├─ sources/      eight sources + net.mjs (the only egress) + woff.mjs
 ├─ store/        the single source of truth: events / leads / health / backup
 ├─ bin/jobdesk.mjs  the only write entry point
 ├─ mcp/server.mjs   MCP over stdio

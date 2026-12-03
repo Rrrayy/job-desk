@@ -8,7 +8,7 @@
 
 **把投递当事件流管的求职管线。八个招聘源，零依赖，数据只在你机器上。**
 
-[快速开始](#快速开始) · [七个源](#七个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
+[快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
 [![tests](https://img.shields.io/badge/tests-140%20passing-3ecf8e?style=flat-square)](#测试)
@@ -17,9 +17,9 @@
 
 </div>
 
-<img src="assets/terminal.svg" alt="jobdesk 命令行：扫描七个源 → 看岗位池 → 本地匹配 → 记为已投" width="100%">
+<img src="assets/terminal.svg" alt="jobdesk 命令行：扫描八个源 → 看岗位池 → 本地匹配 → 记为已投" width="100%">
 
-<sub>上面是真实输出（2026-12-03 实跑）：七个源一轮 1974 条岗位，其中 1048 条带 JD 正文。动画只是逐行显示，数字没有修饰。</sub>
+<sub>上面是真实输出（2026-12-03 实跑）：八个源一轮 2006 条岗位，其中 1048 条带 JD 正文。动画只是逐行显示，数字没有修饰。</sub>
 
 ---
 
@@ -35,7 +35,7 @@ Job Desk 把一次求职拆成一条事件流：每一条投递是一串事件�
 
 ```bash
 git clone https://github.com/Rrrayy/job-desk && cd job-desk/v2
-node bin/jobdesk.mjs scan          # 抓七个源
+node bin/jobdesk.mjs scan          # 抓八个源
 node bin/jobdesk.mjs today         # 今天该干什么
 node bin/jobdesk.mjs serve         # 打开本地网页（127.0.0.1）
 ```
@@ -183,7 +183,7 @@ v2/
 │  ├─ resume.mjs     按 JD 挑证据，只重组不编造
 │  ├─ digest.mjs     日报生成（CLI 与网页共用）
 │  └─ ai.mjs         OpenAI 兼容客户端
-├─ sources/     七个源 + net.mjs（唯一出网点）+ woff.mjs（字形解析）
+├─ sources/     八个源 + net.mjs（唯一出网点）+ woff.mjs（字形解析）
 ├─ store/       唯一真相：events.jsonl / leads / health / backup
 ├─ bin/jobdesk.mjs  唯一写入口
 ├─ mcp/server.mjs   MCP stdio 服务
@@ -241,7 +241,7 @@ jobdesk restore <目录> --force     # 恢复；会先把当前状态再备份�
 
 - **投递要你自己点**。不做自动投递：平台风控不可控，收益也不是当前缺的那块。
 - **JD 一半靠自动，一半靠贴**。快手与 Moka 接口直接给正文，北森和页面类源不给，那部分仍要 `jobdesk jd` 手贴。
-- **抓取是逆向的，会坏**。七个源都是公开接口或页面结构，对方改版就红。红了会在健康记录里连成一条线，不会静默。
+- **抓取是逆向的，会坏**。八个源都是公开接口或页面结构，对方改版就红。红了会在健康记录里连成一条线，不会静默。
 - **沉默阈值是经验值**。默认 7 天，`JOBDESK_SILENCE` 可改。
 - **岗位池十万条以后要换存储**。当前是全量 JSON + 内存过滤，够用但不无限。
 - **网页只是可用，不追求好看**。它存在的意义是让你不用记命令。
