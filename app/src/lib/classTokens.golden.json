@@ -36,7 +36,7 @@
   "aH": "pill pill--blue",
   "aI": "stat-row__label",
   "aJ": "stat-row__track",
-  "aK": "stat-row__value",
+  "aK": "btn btn--tiny board-fold-toggle",
   "aL": "funnel__row funnel__row--wide",
   "aM": "cap__label",
   "aN": "cap__row",

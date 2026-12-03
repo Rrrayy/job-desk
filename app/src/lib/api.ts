@@ -39,6 +39,7 @@ import type { ProbeResult } from '../ai/types';
 import type { BulkAdoptInput, BulkAdoptResult } from '../ai/experienceBulk';
 import type { AiRunInput, AiRunOutcome } from '../ai/types';
 import type { SaveVersionResult } from '../resume/versions';
+import type { ImportPurgePlan } from './purgeImport';
 
 export type ViewKey = 'today' | 'jobs' | 'board' | 'list' | 'calendar' | 'insights' | 'resume';
 
@@ -381,6 +382,16 @@ export interface AppApi {
   emptyTrash: () => void;
   /** v0.5 回收站：把到期时间再推 7 天 */
   extendTrash: (id: string) => void;
+  /**
+   * v2.1：批量清退 CSV 导入的假投递（看板头部入口）。
+   *
+   * 判定与统计在 `lib/purgeImport.ts::planImportPurge`（纯函数层），
+   * 这里负责把执行收敛成**一次 mutate + 一个撤销点**：
+   * 投递打 deletedAt 进回收站（与单条删除同通道），导入公司按计划移除。
+   * 返回执行用的计划（来自**全库**重算，含回收站里的真实投递保护判定）；
+   * 没有可清退的东西时返回 null，调用方据此提示「没有可清退的导入记录」。
+   */
+  purgeImported: () => ImportPurgePlan | null;
 
   addNote: (applicationId: string, type: NoteType, content: string, at?: string) => void;
   deleteNote: (noteId: string) => void;

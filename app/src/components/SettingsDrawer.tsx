@@ -555,7 +555,7 @@ export function SettingsDrawer({ api, onClose, importError, onDismissError, tras
                   style={{ width: `${Math.max(2, budgetPercent)}%` }}
                 />
               </div>
-              <span className={CLS.aK}>
+              <span className="stat-row__value">
                 {formatBytes(dbSize)}
                 <span className="stat-row__sub">{budgetPercent}%</span>
               </span>

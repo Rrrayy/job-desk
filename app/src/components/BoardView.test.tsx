@@ -314,3 +314,91 @@ describe('BoardView 窗口化（v0.9.1）', () => {
     expect(container.querySelector('.dossier__stat-value')).toBeNull();
   });
 });
+
+/* ---------------------- v2.1：批量清退 CSV 导入的假投递 ---------------------- */
+
+/**
+ * 冒烟只验 UI 链路（入口显隐 → 确认层计数 → 调 api.purgeImported 一次）。
+ * 判定与执行的正确性由 lib/purgeImport.test.ts 的纯函数层兜底 —— UI 不重复测判定。
+ */
+describe('BoardView 批量清退导入记录（v2.1）', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  /** 混合库：2 条真实 + 2 条导入（含 1 条导入备注），真实的不该出现在确认层里 */
+  function makeImportDb(): DB {
+    const db = emptyDB();
+    db.companies = [
+      { id: 'c-1', name: '真实公司', createdAt: '2026-10-01T00:00:00.000Z' },
+      { id: 'c_import_1_star', name: '导入公司', createdAt: '2026-12-01T00:00:00.000Z' },
+    ];
+    db.applications = [
+      makeApp({ id: 'app-1', companyId: 'c-1', status: 'applied' }),
+      makeApp({ id: 'app_import_1', companyId: 'c_import_1_star' }),
+      makeApp({ id: 'app_import_2', companyId: 'c_import_1_star' }),
+    ];
+    db.notes = [
+      {
+        id: 'note_import_1',
+        applicationId: 'app_import_1',
+        type: 'memo',
+        content: '导入的备注',
+        touchedAt: '2026-12-01T00:00:00.000Z',
+        auto: false,
+      },
+    ];
+    return db;
+  }
+
+  async function renderWithPurge(db: DB): Promise<{ purgeImported: ReturnType<typeof vi.fn> }> {
+    const purgeImported = vi.fn();
+    const api = { ...makeApi(db), purgeImported } as unknown as AppApi;
+    root = createRoot(container);
+    await act(async () => {
+      root.render(<BoardView api={api} />);
+    });
+    return { purgeImported };
+  }
+
+  const buttonByText = (text: string): HTMLButtonElement | undefined =>
+    Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes(text));
+
+  it('★ 有导入记录：入口出现 → 确认层显示 counts → 确认后 purgeImported 被调一次', async () => {
+    const { purgeImported } = await renderWithPurge(makeImportDb());
+
+    const entry = buttonByText('清退导入的记录');
+    expect(entry).toBeDefined();
+    await act(async () => {
+      entry?.click();
+    });
+
+    // 确认层：只数导入的（2 条投递 + 1 条备注），真实投递（app-1）不参与计数文案
+    expect(container.querySelector('.modal')).not.toBeNull();
+    expect(container.textContent).toContain('2 条投递');
+    expect(container.textContent).toContain('1 条备注');
+    expect(container.textContent).toContain('1 家只有导入投递的公司');
+    expect(container.textContent).toContain('30 天内可恢复');
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="board-purge-confirm"]')?.click();
+    });
+    expect(purgeImported).toHaveBeenCalledTimes(1);
+    // 确认层已关闭
+    expect(container.querySelector('.modal')).toBeNull();
+  });
+
+  it('★ 没有导入记录：入口不出现（点了也无处可点）', async () => {
+    await renderWithPurge(makeDb([makeApp({ id: 'app-1' })]));
+    expect(buttonByText('清退导入的记录')).toBeUndefined();
+  });
+});

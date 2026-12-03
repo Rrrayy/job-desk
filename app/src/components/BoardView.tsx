@@ -28,6 +28,7 @@ import {
 import { parseFlexible, relativeCountdown, toDateISO } from '../lib/date';
 import { boardWindow, moreCardsLabel } from '../lib/boardWindow';
 import { companyLabel, cx } from '../lib/util';
+import { isPurgePlanEmpty, planImportPurge, type ImportPurgePlan } from '../lib/purgeImport';
 import { CLS } from '../lib/classTokens';
 
 interface DropPanelState {
@@ -54,6 +55,11 @@ export function BoardView({ api }: { api: AppApi }) {
    */
   const [expandedCols, setExpandedCols] = useState<Record<string, boolean>>({});
   const expandCol = (key: string): void => setExpandedCols((prev) => ({ ...prev, [key]: true }));
+  /** v2.1：批量清退 CSV 导入的假投递 —— 确认层的开合（判定在 planImportPurge） */
+  const [purgeOpen, setPurgeOpen] = useState(false);
+
+  /** 计划层只用于入口显隐与确认层计数；执行时 App 侧会在全库上重算权威计划 */
+  const purgePlan = useMemo(() => planImportPurge(db), [db]);
 
   /** 时间线索引：看板一次渲染要给每张卡算沉默和条数，不能每张卡都扫一遍全库 */
   const noteIndex = useMemo(() => buildNoteIndex(db.notes), [db.notes]);
@@ -252,12 +258,24 @@ export function BoardView({ api }: { api: AppApi }) {
         </span>
         <button
           type="button"
-          className="btn btn--tiny board-fold-toggle"
+          className={CLS.aK}
           title="把「已笔试 / 已约面 / 面试中」三列收成计数，一屏更清爽"
           onClick={() => setStageFolded(!stageFolded)}
         >
           {stageFolded ? '展开面试段 ▸' : '收纳面试段 ▸'}
         </button>
+        {/* v2.1：CSV 导入的假投递一键清退。没有可清退的导入记录时入口直接不显示 */}
+        {!isPurgePlanEmpty(purgePlan) ? (
+          <button
+            type="button"
+            className={CLS.aK}
+            data-testid="board-purge-import"
+            title="把 CSV 导入的岗位一批清掉，手动记的不受影响"
+            onClick={() => setPurgeOpen(true)}
+          >
+            清退导入的记录…
+          </button>
+        ) : null}
       </div>
 
       {db.applications.length === 0 ? (
@@ -388,6 +406,7 @@ export function BoardView({ api }: { api: AppApi }) {
       )}
 
       {dropPanel ? <DropPanel api={api} state={dropPanel} onClose={() => setDropPanel(null)} /> : null}
+      {purgeOpen ? <PurgeImportDialog api={api} plan={purgePlan} onClose={() => setPurgeOpen(false)} /> : null}
     </div>
   );
 }
@@ -403,6 +422,76 @@ function chLabel(channel: string): string {
     other: '其他',
   };
   return map[channel] || channel;
+}
+
+interface PurgeImportDialogProps {
+  api: AppApi;
+  plan: ImportPurgePlan;
+  onClose: () => void;
+}
+
+/**
+ * 批量清退导入记录的确认层（v2.1）—— 复用通用 overlay/modal，零新样式类。
+ *
+ * 布局与 CsvImportDialog 同一套「结论 → 证据 → 动作」：先给数量（counts 来自
+ * planImportPurge 纯函数层），再说清楚哪些东西不受影响、怎么反悔，最后才是
+ * 危险色确认按钮。删除本身走既有回收站通道，30 天内可恢复、⌘Z 整批撤销。
+ */
+function PurgeImportDialog({ api, plan, onClose }: PurgeImportDialogProps) {
+  const { counts } = plan;
+  const confirm = (): void => {
+    onClose();
+    api.purgeImported();
+  };
+
+  return (
+    <div className={CLS.U} onClick={onClose}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="清退导入的记录"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className={CLS.ac}>
+          <h2 className={CLS.Y}>清退导入的记录</h2>
+          <button type="button" className={CLS.m} onClick={onClose} aria-label="关闭">
+            ×
+          </button>
+        </header>
+
+        <div className={CLS.aa}>
+          <p className={CLS.d}>以下是通过「导入 CSV」进来的数据（id 带导入标记），手动创建的一条都不会动：</p>
+          <p>
+            <strong>{counts.applications}</strong> 条投递
+            {counts.notes > 0 || counts.interviews > 0 ? (
+              <span className={CLS.d}>
+                （含 {counts.notes} 条备注、{counts.interviews} 场面试/笔试记录，随投递一并进回收站）
+              </span>
+            ) : null}
+          </p>
+          {counts.companies > 0 ? (
+            <p>
+              <strong>{counts.companies}</strong> 家只有导入投递的公司
+              <span className={CLS.d}>（一并移除）</span>
+            </p>
+          ) : null}
+          <p className={CLS.d}>
+            投递进回收站，30 天内可恢复，⌘Z 可整批撤销；挂在导入投递下的备注与面试随投递隐藏、恢复即回来。
+          </p>
+        </div>
+
+        <footer className={CLS.ab}>
+          <button type="button" className={CLS.Q} onClick={onClose}>
+            先不了
+          </button>
+          <button type="button" className={CLS.V} data-testid="board-purge-confirm" onClick={confirm}>
+            确认清退
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
 }
 
 interface DropPanelProps {

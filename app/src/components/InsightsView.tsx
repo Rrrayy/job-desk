@@ -166,7 +166,7 @@ function DataTab({ api }: { api: AppApi }) {
                   <div className={CLS.aJ}>
                     <div className="stat-row__bar" style={{ width: `${Math.max(3, stat.rate * 100)}%` }} />
                   </div>
-                  <span className={CLS.aK}>
+                  <span className="stat-row__value">
                     {pct(stat.rate)}
                     <span className="stat-row__sub">
                       {stat.replied}/{stat.total}
@@ -202,7 +202,7 @@ function DataTab({ api }: { api: AppApi }) {
                       style={{ width: `${Math.max(3, stat.rate * 100)}%` }}
                     />
                   </div>
-                  <span className={CLS.aK}>
+                  <span className="stat-row__value">
                     {pct(stat.rate)}
                     <span className="stat-row__sub">
                       {stat.interviewed}/{stat.total}

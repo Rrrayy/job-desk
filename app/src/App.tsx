@@ -86,6 +86,7 @@ import {
   trashedResumes,
   visibleDB,
 } from './lib/trash';
+import { applyImportPurge, planImportPurge, type ImportPurgePlan } from './lib/purgeImport';
 import { startupNotice } from './lib/startup';
 import {
   activeVersionsOf,
@@ -811,6 +812,37 @@ export default function App() {
     },
     [mutate, showToast],
   );
+
+  /**
+   * v2.1：批量清退 CSV 导入的假投递（看板头部入口）。
+   *
+   * 计划在**全库**上重算（dbRef.current 含回收站）：组件拿到的视图库已摘掉
+   * 回收站，而「导入公司名下有真实投递（哪怕在回收站里）就不许删公司」的
+   * 保护判定必须看全库 —— 组件层的计划只负责入口显隐与计数展示。
+   *
+   * 一次 mutate + 一个撤销点：整库 before 快照走既有 `kind: 'import'` 撤销
+   * （导入合并同款，⌘Z 整批回退）。绝不循环调用 deleteApplication ——
+   * 那样 1,894 条会产生 1,894 次深拷贝写盘和 1,894 个撤销点，等于卡死。
+   */
+  const purgeImported = useCallback((): ImportPurgePlan | null => {
+    const plan = planImportPurge(dbRef.current);
+    if (plan.applications.length === 0 && plan.companies.length === 0) return null;
+
+    const before = structuredClone(dbRef.current);
+    const nowIso = new Date().toISOString();
+    mutate((draft) => {
+      applyImportPurge(draft, plan, nowIso);
+    });
+    pushUndo({
+      label: `清退导入记录（${plan.counts.applications} 条投递进回收站）`,
+      undo: { kind: 'import', previous: before },
+    });
+    const parts: string[] = [];
+    if (plan.counts.applications > 0) parts.push(`${plan.counts.applications} 条投递进回收站`);
+    if (plan.counts.companies > 0) parts.push(`${plan.counts.companies} 家导入公司已移除`);
+    showToast(`已清退导入记录：${parts.join('、')}`);
+    return plan;
+  }, [mutate, pushUndo, showToast]);
 
   const addNote = useCallback(
     (applicationId: string, type: NoteType, content: string, at?: string): void => {
@@ -3200,6 +3232,7 @@ export default function App() {
     purgeApplication,
     emptyTrash,
     extendTrash,
+    purgeImported,
     addNote,
     deleteNote,
     addInterview,
