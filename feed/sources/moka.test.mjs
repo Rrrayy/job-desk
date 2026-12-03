@@ -71,6 +71,13 @@ describe('moka · parseList（fixture：4 条真实形态）', () => {
     assert.ok(parsed.rows.every((row) => !row.jobTitle.includes('后端开发实习生')));
   });
 
+  it('④a 只有 mode=campus 通道 ⇒ 留下来的行 kind 全是 campus（含标题带「实习生」的那条）', () => {
+    const parsed = parse();
+    assert.equal(parsed.rows.length, 2);
+    for (const row of parsed.rows) assert.equal(row.kind, 'campus');
+    assert.equal(toRecord(parsed.rows[1], moka).record.kind, 'campus');
+  });
+
   it('⑤ 坏响应抛错，不静默返回空数组（那样会被当成「站点没岗」）', () => {
     assert.throws(() => parse({}), /Moka 响应缺少 jobs/);
     assert.throws(() => parse(null), /Moka 响应缺少 jobs/);

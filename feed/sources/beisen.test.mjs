@@ -61,6 +61,13 @@ describe('beisen · parseList（fixture：4 条真实形态）', () => {
     }
   });
 
+  it('④a Category=[2] 固定校招 ⇒ 留下来的行 kind 全是 campus', () => {
+    const parsed = parse();
+    assert.equal(parsed.rows.length, 2);
+    for (const row of parsed.rows) assert.equal(row.kind, 'campus');
+    assert.equal(toRecord(parsed.rows[0], beisen).record.kind, 'campus');
+  });
+
   it('⑤ 坏响应抛错，不静默返回空数组', () => {
     assert.throws(() => parse({}), /北森响应缺少 Data/);
     assert.throws(() => parse(null), /北森响应缺少 Data/);

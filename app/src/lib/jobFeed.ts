@@ -14,7 +14,7 @@
  * 网页零网络承诺不破：这里只加载本地同目录的一个 .js 文件，不发任何请求。
  */
 
-/** 一条岗位情报（字段与 `feed/emit.mjs` 的 `JOB_FEED_FIELDS` 一一对应）。 */
+/** 一条岗位情报（字段**顺序**与 `feed/emit.mjs` 的 `JOB_FEED_FIELDS` 一致，按位置解析）。 */
 export interface JobLead {
   company: string;
   jobTitle: string;
@@ -24,6 +24,12 @@ export interface JobLead {
   channel: string;
   /** 首次被发现的日期（YYYY-MM-DD） */
   discoveredAt: string;
+  /**
+   * 通道标记（feed 侧结构化给出）：'intern' | 'campus' | ''。
+   * v2.2 起第 8 个字段、**末尾追加**；旧数据没有这一位，解析时归一成 ''
+   * （空值交给 `lib/jobCategories.ts::classifyKind` 按渠道/标题兜底）。
+   */
+  kind: string;
 }
 
 /** 加载结果。`missing` = 还没跑过 feed，网页要给出明确的下一步指引。 */
@@ -49,6 +55,7 @@ const FIELDS: Array<keyof JobLead> = [
   'url',
   'channel',
   'discoveredAt',
+  'kind',
 ];
 
 interface RawFeed {
@@ -83,6 +90,8 @@ export function parseJobFeed(raw: unknown): JobFeedState {
     });
     // 没有公司和岗位名的行没有意义（点进去也不知道投什么）
     if (!record.company || !record.jobTitle) continue;
+    // v2.2：kind 归一 —— 只认 'intern' / 'campus'，其余（含旧数据缺位时的 undefined）归 ''
+    if (record.kind !== 'intern' && record.kind !== 'campus') record.kind = '';
     leads.push(record);
   }
 

@@ -53,11 +53,36 @@ const NETWORK_PATTERNS = [
 /** R3：浏览器全局一律不许出现在 feed（它就该是个纯 Node 程序）。 */
 const BROWSER_PATTERNS = [
   { regex: /\bdocument\./, why: 'document' },
-  { regex: /\bwindow\./, why: 'window' },
+  // allowFeedPayload 只对下面那一个产物字符串行生效，见 isFeedPayloadLine 的注释。
+  { regex: /\bwindow\./, why: 'window', allowFeedPayload: true },
   { regex: /\blocalStorage\b/, why: 'localStorage' },
   { regex: /\bindexedDB\b/, why: 'indexedDB' },
   { regex: /\bnavigator\./, why: 'navigator' },
 ];
+
+/**
+ * R3 唯一的豁免点：`feed/emit.mjs` 生成 `job-feed.js` 的那一行产物载荷文本。
+ *
+ * 为什么必须豁免：feed 是 Node 抓取器，不执行浏览器代码；它只是把
+ * `window.__JOB_FEED__=…;` 这几个字符**当文本写进文件**，供网页用 `<script src>` 读取
+ * （`file://` 下 fetch 会被 CORS 挡掉）。所以这不是「feed 用浏览器全局」，
+ * 而是「feed 产出网页要用的数据格式」。R3 按 `/\bwindow\./` 裸匹配，会把它误判成越界。
+ *
+ * 豁免精确到**文件路径 + 整行形状**：必须是 `feed/emit.mjs` 里
+ * `const body = \`window.__JOB_FEED__=${…};\\n\`;` 这一条赋值；换文件、换变量名、
+ * 同一行再写任何别的 window 用法，都仍然报 R3。不是「emit.mjs 里 window 随便用」。
+ */
+const FEED_PAYLOAD_FILE = 'feed/emit.mjs';
+const FEED_PAYLOAD_LINE = /^\s*const\s+body\s*=\s*`window\.__JOB_FEED__=\$\{[^`]*\};\\n`;\s*$/;
+
+/**
+ * @param {string} rel 相对 repo 根的规范化路径
+ * @param {string} line 已去注释的单行源码
+ * @returns {boolean}
+ */
+function isFeedPayloadLine(rel, line) {
+  return rel === FEED_PAYLOAD_FILE && FEED_PAYLOAD_LINE.test(line);
+}
 
 /**
  * R5：只匹配「像请求头的写法」，**不匹配这个词本身**。
@@ -147,10 +172,12 @@ export function scanFeedSource(relPath, source) {
     }
   }
 
-  // R3 浏览器全局
+  // R3 浏览器全局（唯一的精确豁免见 isFeedPayloadLine）
   for (let i = 0; i < lines.length; i += 1) {
     for (const pattern of BROWSER_PATTERNS) {
-      if (pattern.regex.test(lines[i])) push('R3', i, `browser global：${pattern.why}`);
+      if (!pattern.regex.test(lines[i])) continue;
+      if (pattern.allowFeedPayload && isFeedPayloadLine(rel, lines[i])) continue;
+      push('R3', i, `browser global：${pattern.why}`);
     }
   }
 

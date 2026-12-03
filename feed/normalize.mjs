@@ -13,6 +13,14 @@
 export const MIN_COMPLETENESS = 0.8;
 
 /**
+ * `kind`（校招/实习）的合法值。只有这两种是「有信号」，其余一律归 `''`（未知）。
+ *
+ * 未知必须是空串而不是猜一个值：网页侧用它做分类筛选，猜错的代价比缺失大 ——
+ * 缺失只会让那条岗位落在「未知」，猜错会让它永久出现在错误的分类里。
+ */
+const VALID_JOB_KINDS = new Set(['intern', 'campus']);
+
+/**
  * 去重基座：`sourceId:jobId`。
  *
  * 绝不拿 URL 或岗位名当 key（ARCH §5.2）：URL 会加追踪参数、岗位名会改字，
@@ -137,6 +145,9 @@ export function applyFilters(rows, filters) {
  *
  * `岗位` 不许改写（ARCH §5.1）：只 `trim()` 首尾，不加后缀、不去括号、不动中间空白。
  *
+ * `kind` 是可选的校招/实习标记：只接受 `intern` / `campus`，其余（含大小写不符、
+ * 数字、对象、null、缺失）一律归 `''`，绝不因为标题里写了「实习」就猜。
+ *
  * @param {object} raw
  * @param {{ id: string, channel: string }} source
  * @returns {{ ok: boolean, reason: string|null, record: object|null, jobId: string,
@@ -151,6 +162,7 @@ export function toRecord(raw, source) {
   const city = pick(raw?.city);
   const salary = pick(raw?.salary);
   const url = pick(raw?.url);
+  const kind = VALID_JOB_KINDS.has(raw?.kind) ? raw.kind : '';
 
   const missingCity = city ? 0 : 1;
   const missingSalary = salary ? 0 : 1;
@@ -177,6 +189,7 @@ export function toRecord(raw, source) {
       channel: source.channel,
       sourceId: source.id,
       jobId,
+      kind,
       postedAt: raw?.postedAt ?? null,
       fetchedAt: raw?.fetchedAt ?? null,
     },

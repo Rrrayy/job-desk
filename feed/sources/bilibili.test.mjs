@@ -59,6 +59,19 @@ describe('bilibili · parseList（fixture：2 条真实形态岗位）', () => {
     assert.equal(parse(padded).rows[0].jobTitle, 'A  B');
   });
 
+  it('②a kind 按当前通道：workType=3 → campus，workType=0 → intern（两种都覆盖）', () => {
+    const campus = bilibili.parseList(fixture, '校招', NOW, 'campus');
+    const intern = bilibili.parseList(fixture, '实习', NOW, 'intern');
+    assert.deepEqual(campus.rows.map((row) => row.kind), ['campus', 'campus']);
+    assert.deepEqual(intern.rows.map((row) => row.kind), ['intern', 'intern']);
+    // 直接调用只传中文通道名时走同一映射
+    assert.deepEqual(bilibili.parseList(fixture, '实习', NOW).rows.map((row) => row.kind), ['intern', 'intern']);
+    assert.equal(toRecord(campus.rows[0], bilibili).record.kind, 'campus');
+    assert.equal(toRecord(intern.rows[0], bilibili).record.kind, 'intern');
+    // 接口行的 recruitType=1 不是契约枚举，不许拿来当 kind
+    assert.equal(fixture.data.list[0].recruitType, 1);
+  });
+
   it('③ city 的斜杠原样保留；接口无薪资字段 ⇒ salary 空且 missingSalary 计数', () => {
     const [first, second] = parse().rows;
     assert.equal(first.city, '北京/上海');

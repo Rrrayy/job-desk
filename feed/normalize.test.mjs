@@ -93,6 +93,26 @@ describe('normalize · optional 缺失（留空 + 计数）', () => {
     // 岗位名不许改写：只 trim 首尾
     assert.equal(toRecord(rawRow({ jobTitle: '  AI全栈工程师  ' }), SOURCE).record.jobTitle, 'AI全栈工程师');
   });
+
+  it('③a kind 合法值 intern / campus 原样透传进 record', () => {
+    for (const kind of ['intern', 'campus']) {
+      const outcome = toRecord(rawRow({ kind }), SOURCE);
+      assert.equal(outcome.ok, true);
+      assert.equal(outcome.record.kind, kind);
+    }
+  });
+
+  it('③b 非法 kind 一律归空串：未知枚举、大小写、数字、对象、null、缺失', () => {
+    const badKinds = ['social', 'INTERN', 'Campus', ' intern', 'fulltime', 2, {}, [], null, undefined, ''];
+    for (const kind of badKinds) {
+      const outcome = toRecord(rawRow({ kind }), SOURCE);
+      assert.equal(outcome.ok, true, `kind=${JSON.stringify(kind)} 不该让整行被丢`);
+      assert.equal(outcome.record.kind, '', `kind=${JSON.stringify(kind)} 应归空串`);
+    }
+    // 完全没给 kind 的旧源同样归空串，不靠标题猜
+    assert.equal(toRecord(rawRow(), SOURCE).record.kind, '');
+    assert.equal(toRecord(rawRow({ jobTitle: '后端开发实习生' }), SOURCE).record.kind, '');
+  });
 });
 
 describe('normalize · guardBatch（判定顺序写死）', () => {

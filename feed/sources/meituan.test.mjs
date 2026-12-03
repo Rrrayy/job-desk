@@ -62,4 +62,11 @@ describe('meituan · parseList', () => {
     assert.equal(outcome.missingSalary, 1);
     assert.deepEqual(cards(), fixture.data.list);
   });
+
+  it('⑥ kind 恒为 intern（filters.jobTypeAllow=[2] 保证留下来的都是实习）', () => {
+    const parsed = meituan.parseList(fixture);
+    assert.deepEqual(parsed.rows.map((row) => row.kind), ['intern', 'intern']);
+    // fixture 第二条 jobType=3，parseList 仍如实打标；由 applyFilters 决定去留
+    assert.equal(toRecord(parsed.rows[0], meituan).record.kind, 'intern');
+  });
 });

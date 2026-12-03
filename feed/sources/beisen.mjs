@@ -101,6 +101,8 @@ function toRow(item, tenant, now) {
     salary: typeof cash === 'string' ? cash : '',
     url: tenant.homeUrl,
     jobType: null,
+    // 请求体 Category=['2'] 固定为校招（源码实证）⇒ 全部是校招
+    kind: 'campus',
     // PostDate 恒 0001-01-01，当发布时间是假信息 ⇒ 一律 null
     postedAt: null,
   };

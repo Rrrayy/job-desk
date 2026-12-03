@@ -5,9 +5,12 @@
  * 这里对 R1–R6 各喂一段**故意越界**的源码（断言规则号与行号），
  * 再给 R5 一条**反例**（注释里写 cookie 不许红 —— 否则规则会被迫放宽），
  * R7 用临时目录造真模块，正例/反例各一条。
+ *
+ * 另有一组 R3 精确豁免测试：只有 `feed/emit.mjs` 写 `window.__JOB_FEED__=` 产物载荷
+ * 那一行放行；换文件、换写法、夹带其它 window 用法都必须继续报 R3。
  */
 
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -77,6 +80,48 @@ describe('check-feed-boundary · R1–R6 静态规则', () => {
     const hits = scanFeedSource('feed/emit.mjs', `export function save() {\n  localStorage.setItem('a', 'b');\n}\n`);
     expect(hits.map((hit) => hit.rule)).toEqual(['R3']);
     expect(hits[0].line).toBe(2);
+  });
+
+  it('R3 正例：emit.mjs 的 window.__JOB_FEED__= 产物载荷行不红（真文件也过）', () => {
+    // 单引号避免 ${…} 被测试自己的模板字符串插值；末尾是源码里的字面 \n 两字符。
+    const payloadLine = '  const body = `window.__JOB_FEED__=${JSON.stringify(payload)};\\n`;';
+    expect(scanFeedSource('feed/emit.mjs', `${payloadLine}\n`)).toEqual([]);
+
+    const real = readFileSync(resolve(here, '../../feed/emit.mjs'), 'utf-8');
+    expect(scanFeedSource('feed/emit.mjs', real).filter((hit) => hit.rule === 'R3')).toEqual([]);
+  });
+
+  it('R3 反例①：emit.mjs 里写 window.document 仍红（豁免不是「这个文件 window 随便用」）', () => {
+    const hits = scanFeedSource('feed/emit.mjs', 'const node = window.document;\n');
+    expect(hits.map((hit) => hit.rule)).toEqual(['R3']);
+    expect(hits[0].why).toContain('browser global：window');
+  });
+
+  it('R3 反例②：其它 feed 文件写同一产物字符串仍红（豁免绑定文件路径）', () => {
+    const payloadLine = '  const body = `window.__JOB_FEED__=${JSON.stringify(payload)};\\n`;';
+    const hits = scanFeedSource('feed/sources/meituan.mjs', `${payloadLine}\n`);
+    expect(hits.map((hit) => hit.rule)).toEqual(['R3']);
+  });
+
+  it('R3 反例③：emit.mjs 里换个变量名 / 夹带别的 window 用法都仍红（豁免绑定整行形状）', () => {
+    const renamed = '  const payload = `window.__JOB_FEED__=${JSON.stringify(p)};\\n`;\n';
+    expect(scanFeedSource('feed/emit.mjs', renamed).map((hit) => hit.rule)).toEqual(['R3']);
+
+    const payloadLine = '  const body = `window.__JOB_FEED__=${JSON.stringify(payload)};\\n`;';
+    const smuggled = `${payloadLine.slice(0, -1)} window.document;\n`;
+    expect(scanFeedSource('feed/emit.mjs', smuggled).map((hit) => hit.rule)).toEqual(['R3']);
+  });
+
+  it('R3 豁免不影响 R1/R2/R5/R6：四条已知违规喂进去全部仍红', () => {
+    const source = [
+      `import { readFileSync } from 'node:fs';`,
+      `const headers = { Authorization: 'Bearer secret' };`,
+      `export function load() { return fetch(readFileSync('x') + headers.A + 'https://x.example/a'); }`,
+      `export const request = { method: 'POST', url: 'https://x.example/a' };`,
+      ``,
+    ].join('\n');
+    const hits = scanFeedSource('feed/sources/demo.mjs', source);
+    expect(hits.map((hit) => hit.rule).sort()).toEqual(['R1', 'R2', 'R5', 'R6']);
   });
 
   it('R4 import 了 app/src 运行时模块 → 红；import type 放行', () => {

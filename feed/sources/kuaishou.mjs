@@ -139,6 +139,17 @@ export function isStale(row, now = new Date()) {
 }
 
 /**
+ * `positionNatureCode` → 契约里的 kind。只认这两个字面量，其余归 `''` 不猜。
+ * @param {unknown} nature
+ * @returns {'campus'|'intern'|''}
+ */
+function toKind(nature) {
+  if (nature === 'fulltime') return 'campus';
+  if (nature === 'intern') return 'intern';
+  return '';
+}
+
+/**
  * 一条接口行 → 统一原始行。岗位名只 trim，JD 不进 CSV，链接给主页。
  * @param {object} item
  * @param {Date} now
@@ -162,6 +173,7 @@ function toRow(item, now) {
     salary: '',
     url: HOME_URL,
     jobType: null,
+    kind: toKind(item?.positionNatureCode),
     postedAt: toPostedAt(item?.updateTime),
   };
 }
@@ -186,9 +198,9 @@ export function parseList(json, pageLabel = 'page=1', now = new Date()) {
   const rows = [];
   const channels = { campus: 0, intern: 0, other: 0 };
   for (const item of json.result.list) {
-    const nature = item?.positionNatureCode;
-    if (nature === 'fulltime') channels.campus += 1;
-    else if (nature === 'intern') channels.intern += 1;
+    const kind = toKind(item?.positionNatureCode);
+    if (kind === 'campus') channels.campus += 1;
+    else if (kind === 'intern') channels.intern += 1;
     else channels.other += 1;
     const row = toRow(item, now);
     if (row === null) stale += 1;

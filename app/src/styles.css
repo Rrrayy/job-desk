@@ -7468,3 +7468,12 @@ button.chip:hover {
 .jobfeed-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .jobfeed-title { font-size: 14px; font-weight: 500; }
 .jobfeed-badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-3); }
+
+/* v2.2 岗位四维分类：筛选标签行 / 行内小标签 / 公司聚合组 */
+.jobfeed-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; align-items: center; }
+.jobfeed-chiprow { display: inline-flex; gap: 4px; margin-left: 8px; vertical-align: 1px; }
+.jobfeed-groups { list-style: none; margin: 12px 0 0; padding: 0; }
+.jobfeed-group { border-bottom: 1px solid var(--line); }
+.jobfeed-group__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 10px 0; background: none; border: 0; text-align: left; font-size: 14px; font-weight: 500; color: var(--ink); }
+.jobfeed-group__head:hover { color: var(--indigo); }
+.jobfeed-group__meta { font-size: 12px; font-weight: 400; color: var(--ink-3); }

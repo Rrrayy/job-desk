@@ -33,7 +33,8 @@ mkdirSync(destDir, { recursive: true });
 copyFileSync(src, dest);
 
 // 条数是给构建日志看的「数据真的回来了」信号；解析失败不影响结果，退回只报字节数
-let countLine = '';
+// 不在这里预置 ''：try/catch 两条路径都会赋值，预置值从未被读到（eslint no-useless-assignment）。
+let countLine;
 try {
   const body = readFileSync(dest, 'utf8');
   const match = /window\.__JOB_FEED__=([\s\S]+);\s*$/.exec(body);

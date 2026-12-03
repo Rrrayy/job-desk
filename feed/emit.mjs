@@ -98,7 +98,9 @@ export function appendCsv(dir, dateIso, records) {
  * CSV 那份是"我发现了哪些新岗位"（只追加、去重基线在 seen.json），两者语义不同。
  *
  * 字段用定长数组而不是对象：2,000+ 条时对象键名会白占几十 KB。
- * 顺序与 `JOB_FEED_FIELDS` 一致，网页侧按同一张表还原。
+ * 顺序与 `JOB_FEED_FIELDS` 一致，网页侧按同一张表还原。第 8 列 `kind` 是校招/实习
+ * 结构化标记（`intern` / `campus` / `''`），**只能追加在末尾**：网页侧按位置解析旧快照，
+ * 前 7 列的位置一动，历史数据的公司/岗位就会错位。
  *
  * @param {string} dir 目标目录（通常是 `app/dist`，与 index.html 同目录）
  * @param {Array<object>} records 本轮全部岗位记录（不是仅新增）
@@ -125,5 +127,11 @@ export function writeJobFeed(dir, records, meta = {}) {
   return { file, count: jobs.length, bytes: body.length };
 }
 
-/** `job-feed.js` 里每条岗位的字段顺序，网页 `lib/jobFeed.ts` 必须与此一致。 */
-export const JOB_FEED_FIELDS = ['company', 'jobTitle', 'city', 'salary', 'url', 'channel', 'appliedAt'];
+/**
+ * `job-feed.js` 里每条岗位的字段顺序，网页 `lib/jobFeed.ts` 必须与此一致。
+ *
+ * 前 7 列是历史契约，**永远不许改位置**：旧快照没有第 8 列，网页按位置读取，
+ * 一改动就会把「链接」读成「岗位」。`kind` 只能追加在末尾，取值仅
+ * `intern` / `campus` / `''`（未知）。CSV 表头（CSV_HEADERS）仍是 7 列，不含 kind。
+ */
+export const JOB_FEED_FIELDS = ['company', 'jobTitle', 'city', 'salary', 'url', 'channel', 'appliedAt', 'kind'];

@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { CSV_HEADERS, appendCsv, csvHeaderLine, toCsvRow } from './emit.mjs';
+import { CSV_HEADERS, JOB_FEED_FIELDS, appendCsv, csvHeaderLine, toCsvRow, writeJobFeed } from './emit.mjs';
 import { ensureDir, joinPath, readText, removeDir, resolveOut } from './io.mjs';
 
 /** 一条样本记录（`appliedAt` 是 seen 里的 firstSeenDate，不是「现在」）。 */
@@ -112,6 +112,59 @@ describe('emit · 追加写', () => {
     const { file } = appendCsv(dir, '2026-12-31', [record]);
     const lines = linesOf(readText(file));
     assert.equal(lines[1].split(',')[6], '2026-11-30');
+    removeDir(dir);
+  });
+});
+
+describe('emit · job-feed.js 字段契约（网页按位置解析）', () => {
+  /** 旧快照的第 7 列位置，逐字节钉死。 */
+  const OLD_FIELDS = ['company', 'jobTitle', 'city', 'salary', 'url', 'channel', 'appliedAt'];
+
+  it('⑨ JOB_FEED_FIELDS 只能扩为 8 列：前 7 列不变，kind 追加在末尾', () => {
+    assert.equal(JOB_FEED_FIELDS.length, 8);
+    assert.deepEqual(JOB_FEED_FIELDS.slice(0, 7), OLD_FIELDS);
+    assert.equal(JOB_FEED_FIELDS[7], 'kind');
+    assert.equal(new Set(JOB_FEED_FIELDS).size, 8);
+  });
+
+  it('⑩ writeJobFeed：前 7 列与旧文件逐项一致；旧记录没有 kind 时第 8 列为空串', () => {
+    const dir = freshDir('emit-feed-fields');
+    const modern = sampleRecord({ appliedAt: '2026-11-30', kind: 'intern' });
+    const legacy = sampleRecord({ appliedAt: '2026-12-01' });
+    delete legacy.kind; // 模拟旧快照 / 未打标的源
+
+    const out = writeJobFeed(dir, [modern, legacy], { generatedAt: '2026-12-03T00:00:00.000Z' });
+    const text = readText(out.file);
+    const payload = JSON.parse(
+      text.trim().replace(/^window\.__JOB_FEED__=/, '').replace(/;$/, ''),
+    );
+
+    assert.equal(out.count, 2);
+    assert.ok(out.bytes > 0);
+    assert.deepEqual(payload.fields, JOB_FEED_FIELDS);
+    assert.equal(payload.total, 2);
+    assert.deepEqual(payload.jobs[0], [
+      '美团',
+      'AI全栈工程师',
+      '北京市',
+      '',
+      'https://zhaopin.meituan.com/web/position/detail?jobUnionId=4697320043',
+      '官网',
+      '2026-11-30',
+      'intern',
+    ]);
+    // 关键兼容点：旧记录写出的前 7 列与加字段之前逐字节相同，末尾只多一个空串
+    assert.deepEqual(payload.jobs[1].slice(0, 7), [
+      '美团',
+      'AI全栈工程师',
+      '北京市',
+      '',
+      'https://zhaopin.meituan.com/web/position/detail?jobUnionId=4697320043',
+      '官网',
+      '2026-12-01',
+    ]);
+    assert.equal(payload.jobs[1][7], '');
+    assert.equal(payload.jobs[1].length, 8);
     removeDir(dir);
   });
 });

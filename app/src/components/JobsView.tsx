@@ -1,9 +1,13 @@
 /**
- * 岗位（v2.1）—— 「招聘信息流」，打开网页就能看到，不用再手动导 CSV。
+ * 岗位（v2.1/v2.2）—— 「招聘信息流」，打开网页就能看到，不用再手动导 CSV。
  *
  * 数据来自 `app/dist/job-feed.js`（feed 抓完自动写），运行时用 `<script>` 加载。
  * **这些岗位不是投递记录**：它们不进 localStorage、不进「本周投递/漏斗」，
  * 只有你点「想投」才生成一条真正的 Application。
+ *
+ * v2.2 四维分类（判定全在 lib/jobCategories.ts 纯函数层）：
+ * ① 岗位方向标签行 ② 校招/实习标签行 ③ 带数量的城市标签行（原下拉升级）
+ * ④ 「按公司看」聚合开关（组内展开/收起，按组分页）。
  *
  * 三个必须守住的口径：
  * 1. 情报区永远不显示「本周投递多少」这类把你自己的数字和抓来的岗位混在一起的统计；
@@ -14,17 +18,72 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AppApi } from '../lib/api';
 import { loadJobFeed, leadKey, type JobFeedState, type JobLead } from '../lib/jobFeed';
+import {
+  classifyJob,
+  classifyKind,
+  countByCategory,
+  countByCity,
+  countByKind,
+  groupByCompany,
+  JOB_CATEGORY_LABEL,
+  JOB_CATEGORY_ORDER,
+  JOB_KIND_LABEL,
+  type JobCategory,
+} from '../lib/jobCategories';
 import { CLS } from '../lib/classTokens';
+import { cx } from '../lib/util';
 
 type FeedState = JobFeedState | { status: 'loading'; generatedAt: null; sources: []; leads: [] };
 
 const PAGE_SIZE = 60;
 
+/** 城市标签行最多显示几个（其余进「更多城市」下拉，别把筛选区挤成三行） */
+const CITY_ROW_MAX = 12;
+
+type CategoryFilter = 'all' | JobCategory;
+type KindFilter = 'all' | 'intern' | 'campus';
+
+/**
+ * 四个筛选维度 + 搜索词的统一过滤。
+ * @param skip 某一维度跳过自己（给其它维度的计数用：切「算法·AI」时城市计数不该被它影响）
+ */
+function filterLeads(
+  leads: JobLead[],
+  skip: 'category' | 'kind' | 'city' | null,
+  query: string,
+  city: string,
+  category: CategoryFilter,
+  kind: KindFilter,
+  onlyUnapplied: boolean,
+  appliedKeys: Set<string>,
+): JobLead[] {
+  const q = query.trim().toLowerCase();
+  return leads.filter((lead) => {
+    if (q && !`${lead.company} ${lead.jobTitle}`.toLowerCase().includes(q)) return false;
+    if (skip !== 'category' && category !== 'all' && classifyJob(lead.jobTitle) !== category) return false;
+    if (skip !== 'kind' && kind !== 'all' && classifyKind(lead) !== kind) return false;
+    if (skip !== 'city' && city !== '全部' && !lead.city.includes(city)) return false;
+    if (onlyUnapplied && appliedKeys.has(leadKey(lead))) return false;
+    return true;
+  });
+}
+
+/** 一条岗位的方向/通道小标签（known 才显示；unknown 不标注，别给用户假信息） */
+function kindLabelOf(lead: JobLead): string {
+  const resolved = classifyKind(lead);
+  return resolved === 'unknown' ? '' : JOB_KIND_LABEL[resolved];
+}
+
 export function JobsView({ api }: { api: AppApi }) {
   const [feed, setFeed] = useState<FeedState>({ status: 'loading', generatedAt: null, sources: [], leads: [] });
   const [query, setQuery] = useState('');
   const [city, setCity] = useState<string>('全部');
+  const [category, setCategory] = useState<CategoryFilter>('all');
+  const [kind, setKind] = useState<KindFilter>('all');
   const [onlyUnapplied, setOnlyUnapplied] = useState(false);
+  const [byCompany, setByCompany] = useState(false);
+  /** 公司聚合视图里哪些组被展开（默认全收起 —— 一眼先看有哪些公司在招） */
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [limit, setLimit] = useState(PAGE_SIZE);
 
   useEffect(() => {
@@ -48,28 +107,39 @@ export function JobsView({ api }: { api: AppApi }) {
 
   const leads = feed.status === 'ready' ? feed.leads : [];
 
-  const cities = useMemo(() => {
-    const set = new Set<string>();
-    for (const lead of leads) {
-      for (const part of lead.city.split(/[，,、/]/)) {
-        const name = part.trim();
-        if (name) set.add(name);
-      }
-    }
-    return ['全部', ...[...set].sort((a, b) => a.localeCompare(b, 'zh'))];
-  }, [leads]);
+  const filtered = useMemo(
+    () => filterLeads(leads, null, query, city, category, kind, onlyUnapplied, appliedKeys),
+    [leads, query, city, category, kind, onlyUnapplied, appliedKeys],
+  );
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return leads.filter((lead) => {
-      if (q && !`${lead.company} ${lead.jobTitle}`.toLowerCase().includes(q)) return false;
-      if (city !== '全部' && !lead.city.includes(city)) return false;
-      if (onlyUnapplied && appliedKeys.has(leadKey(lead))) return false;
-      return true;
-    });
-  }, [leads, query, city, onlyUnapplied, appliedKeys]);
+  // 各维度的标签计数「跳过自己」：点开「算法·AI」后城市计数不该只剩 AI 的城市，
+  // 否则标签行会随点击塌缩，用户切不回去。
+  const categoryBase = useMemo(
+    () => filterLeads(leads, 'category', query, city, category, kind, onlyUnapplied, appliedKeys),
+    [leads, query, city, category, kind, onlyUnapplied, appliedKeys],
+  );
+  const kindBase = useMemo(
+    () => filterLeads(leads, 'kind', query, city, category, kind, onlyUnapplied, appliedKeys),
+    [leads, query, city, category, kind, onlyUnapplied, appliedKeys],
+  );
+  const cityBase = useMemo(
+    () => filterLeads(leads, 'city', query, city, category, kind, onlyUnapplied, appliedKeys),
+    [leads, query, city, category, kind, onlyUnapplied, appliedKeys],
+  );
 
+  const categoryCounts = useMemo(() => countByCategory(categoryBase), [categoryBase]);
+  const kindCounts = useMemo(() => countByKind(kindBase), [kindBase]);
+  const cityCounts = useMemo(() => countByCity(cityBase), [cityBase]);
+
+  const topCities = cityCounts.slice(0, CITY_ROW_MAX);
+  const restCities = cityCounts.slice(CITY_ROW_MAX).map((item) => item.city);
+
+  /** 平铺视图：分页按条 */
   const shown = filtered.slice(0, limit);
+
+  /** 公司聚合视图：分页按组 */
+  const companyGroups = useMemo(() => groupByCompany(filtered), [filtered]);
+  const shownGroups = companyGroups.slice(0, limit);
 
   const takeLead = (lead: JobLead): void => {
     const id = api.addApplication({
@@ -83,6 +153,46 @@ export function JobsView({ api }: { api: AppApi }) {
       channel: lead.channel === '官网' ? 'official' : undefined,
     });
     if (id) api.toast(`已加入「想投」：${lead.company} · ${lead.jobTitle}`);
+  };
+
+  const renderRow = (lead: JobLead) => {
+    const applied = appliedKeys.has(leadKey(lead));
+    const direction = JOB_CATEGORY_LABEL[classifyJob(lead.jobTitle)];
+    const kindLabel = kindLabelOf(lead);
+    return (
+      <li key={`${lead.company}|${lead.jobTitle}|${lead.url}`} className="jobfeed-row">
+        <div className="jobfeed-main">
+          <span className="jobfeed-title">
+            {lead.jobTitle}
+            <span className="jobfeed-chiprow">
+              <span className={CLS.aj}>{direction}</span>
+              {kindLabel ? <span className={CLS.aj}>{kindLabel}</span> : null}
+            </span>
+          </span>
+          <span className={CLS.d}>
+            {lead.company}
+            {lead.city ? ` · ${lead.city}` : ''}
+            {lead.salary ? ` · ${lead.salary}` : ''}
+          </span>
+        </div>
+        <div className={CLS.r}>
+          {applied ? <span className="jobfeed-badge">已投</span> : null}
+          {lead.url ? (
+            <a className={CLS.k} href={lead.url} target="_blank" rel="noreferrer">
+              去官网
+            </a>
+          ) : null}
+          <button
+            type="button"
+            className={CLS.h}
+            onClick={() => takeLead(lead)}
+            disabled={applied}
+          >
+            {applied ? '已在看板' : '想投'}
+          </button>
+        </div>
+      </li>
+    );
   };
 
   return (
@@ -124,20 +234,6 @@ export function JobsView({ api }: { api: AppApi }) {
                 setLimit(PAGE_SIZE);
               }}
             />
-            <select
-              className={CLS.q}
-              value={city}
-              onChange={(event) => {
-                setCity(event.target.value);
-                setLimit(PAGE_SIZE);
-              }}
-            >
-              {cities.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
             <label className={CLS.d}>
               <input
                 type="checkbox"
@@ -149,59 +245,175 @@ export function JobsView({ api }: { api: AppApi }) {
               />{' '}
               只看没投过的
             </label>
+            <label className={CLS.d}>
+              <input
+                type="checkbox"
+                checked={byCompany}
+                data-testid="jobfeed-by-company"
+                onChange={(event) => {
+                  setByCompany(event.target.checked);
+                  setLimit(PAGE_SIZE);
+                }}
+              />{' '}
+              按公司看
+            </label>
             <span className={CLS.d}>筛出 {filtered.length} 条</span>
+          </div>
+
+          {/* 维度一：岗位方向（判定与标签顺序全在 jobCategories 纯函数层） */}
+          <div className="jobfeed-chips">
+            <button
+              type="button"
+              className={cx(CLS.v, category === 'all' && 'is-active')}
+              onClick={() => {
+                setCategory('all');
+                setLimit(PAGE_SIZE);
+              }}
+            >
+              全部 ({categoryBase.length})
+            </button>
+            {JOB_CATEGORY_ORDER.map((key) => (
+              <button
+                key={key}
+                type="button"
+                className={cx(CLS.v, category === key && 'is-active')}
+                onClick={() => {
+                  setCategory(key);
+                  setLimit(PAGE_SIZE);
+                }}
+              >
+                {JOB_CATEGORY_LABEL[key]} ({categoryCounts[key]})
+              </button>
+            ))}
+          </div>
+
+          {/* 维度二：校招 / 实习。unknown 不单列 —— 它们只出现在「全部」里 */}
+          <div className="jobfeed-chips">
+            <button
+              type="button"
+              className={cx(CLS.v, kind === 'all' && 'is-active')}
+              onClick={() => {
+                setKind('all');
+                setLimit(PAGE_SIZE);
+              }}
+            >
+              全部 ({kindBase.length})
+            </button>
+            {(['campus', 'intern'] as const).map((key) => (
+              <button
+                key={key}
+                type="button"
+                className={cx(CLS.v, kind === key && 'is-active')}
+                onClick={() => {
+                  setKind(key);
+                  setLimit(PAGE_SIZE);
+                }}
+              >
+                {JOB_KIND_LABEL[key]} ({kindCounts[key]})
+              </button>
+            ))}
+          </div>
+
+          {/* 维度三：城市。原下拉升级成带数量的标签行；超出 12 个的进「更多城市」 */}
+          <div className="jobfeed-chips">
+            <button
+              type="button"
+              className={cx(CLS.v, city === '全部' && 'is-active')}
+              onClick={() => {
+                setCity('全部');
+                setLimit(PAGE_SIZE);
+              }}
+            >
+              全部 ({cityBase.length})
+            </button>
+            {topCities.map((item) => (
+              <button
+                key={item.city}
+                type="button"
+                className={cx(CLS.v, city === item.city && 'is-active')}
+                onClick={() => {
+                  setCity(item.city);
+                  setLimit(PAGE_SIZE);
+                }}
+              >
+                {item.city} ({item.count})
+              </button>
+            ))}
+            {restCities.length > 0 ? (
+              <select
+                className={CLS.q}
+                value={restCities.includes(city) ? city : ''}
+                onChange={(event) => {
+                  if (event.target.value) setCity(event.target.value);
+                  setLimit(PAGE_SIZE);
+                }}
+              >
+                <option value="">更多城市…</option>
+                {restCities.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            ) : null}
           </div>
 
           {filtered.length === 0 ? (
             <div className={CLS.C}>
-              <p className={CLS.A}>当前筛选条件下没有岗位，换个关键词或点「全部」城市。</p>
+              <p className={CLS.A}>当前筛选条件下没有岗位，换个方向/城市/关键词。</p>
             </div>
-          ) : (
-            <ul className="jobfeed-list">
-              {shown.map((lead) => {
-                const applied = appliedKeys.has(leadKey(lead));
+          ) : byCompany ? (
+            /* 维度四：公司聚合。默认收起，点组名展开该公司的岗位行；分页按组 */
+            <ul className="jobfeed-groups">
+              {shownGroups.map((group) => {
+                const isOpen = expanded[group.company] === true;
+                const cities = [
+                  ...new Set(
+                    group.leads.flatMap((lead) =>
+                      lead.city.split(/[，,、/]/).map((part) => part.trim()).filter(Boolean),
+                    ),
+                  ),
+                ];
                 return (
-                  <li key={`${lead.company}|${lead.jobTitle}|${lead.url}`} className="jobfeed-row">
-                    <div className="jobfeed-main">
-                      <span className="jobfeed-title">{lead.jobTitle}</span>
-                      <span className={CLS.d}>
-                        {lead.company}
-                        {lead.city ? ` · ${lead.city}` : ''}
-                        {lead.salary ? ` · ${lead.salary}` : ''}
+                  <li key={group.company} className="jobfeed-group">
+                    <button
+                      type="button"
+                      className="jobfeed-group__head"
+                      data-testid="jobfeed-group-head"
+                      onClick={() => setExpanded((prev) => ({ ...prev, [group.company]: !isOpen }))}
+                    >
+                      <span>
+                        {isOpen ? '▾' : '▸'} {group.company}
                       </span>
-                    </div>
-                    <div className={CLS.r}>
-                      {applied ? <span className="jobfeed-badge">已投</span> : null}
-                      {lead.url ? (
-                        <a className={CLS.k} href={lead.url} target="_blank" rel="noreferrer">
-                          去官网
-                        </a>
-                      ) : null}
-                      <button
-                        type="button"
-                        className={CLS.h}
-                        onClick={() => takeLead(lead)}
-                        disabled={applied}
-                      >
-                        {applied ? '已在看板' : '想投'}
-                      </button>
-                    </div>
+                      <span className="jobfeed-group__meta">
+                        {group.leads.length} 个岗位
+                        {cities.length > 0 ? ` · ${cities.join('、')}` : ''}
+                      </span>
+                    </button>
+                    {isOpen ? <ul className="jobfeed-list">{group.leads.map(renderRow)}</ul> : null}
                   </li>
                 );
               })}
             </ul>
+          ) : (
+            <ul className="jobfeed-list">{shown.map(renderRow)}</ul>
           )}
 
-          {filtered.length > shown.length ? (
-            <div className={CLS.r}>
-              <button type="button" className={CLS.b} onClick={() => setLimit(limit + PAGE_SIZE)}>
-                再看 {Math.min(PAGE_SIZE, filtered.length - shown.length)} 条
-              </button>
-              <span className={CLS.d}>
-                已显示 {shown.length} / {filtered.length}
-              </span>
-            </div>
-          ) : null}
+          {(() => {
+            const hidden = byCompany ? companyGroups.length - shownGroups.length : filtered.length - shown.length;
+            if (hidden <= 0) return null;
+            return (
+              <div className={CLS.r}>
+                <button type="button" className={CLS.b} onClick={() => setLimit(limit + PAGE_SIZE)}>
+                  再看 {Math.min(PAGE_SIZE, hidden)} {byCompany ? '组' : '条'}
+                </button>
+                <span className={CLS.d}>
+                  已显示 {byCompany ? shownGroups.length : shown.length} /{' '}
+                  {byCompany ? companyGroups.length : filtered.length}
+                </span>
+              </div>
+            );
+          })()}
         </>
       ) : null}
     </div>

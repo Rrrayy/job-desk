@@ -122,6 +122,8 @@ function toRow(item, tenant, now) {
     salary,
     url: tenant.homeUrl,
     jobType: null,
+    // 该源只有 mode=campus 通道（mode=intern 实测 403）⇒ 全部是校招
+    kind: 'campus',
     postedAt: item?.openedAt ?? null,
   };
 }

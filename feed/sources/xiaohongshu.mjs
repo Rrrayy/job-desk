@@ -136,9 +136,20 @@ export function isStale(row, now = new Date()) {
 }
 
 /**
+ * `recruitType` → 契约里的 kind。只认 `campus` / `intern` 两个字面量；
+ * 站点自己还有 `social` / `intern_recruit` 等值，都不在契约里，归 `''` 让调用方兜底。
+ * @param {unknown} value
+ * @returns {'campus'|'intern'|''}
+ */
+function toKind(value) {
+  if (value === 'campus' || value === 'intern') return value;
+  return '';
+}
+
+/**
  * 一条接口行 → 统一原始行。岗位名只 trim，不加「校招/实习」前缀（normalize 规定不许改写）。
  * @param {object} item
- * @param {{ label: string, path: string }} channelInfo 当前通道（决定详情页路由段）
+ * @param {{ label: string, path: string, recruitType?: string }} channelInfo 当前通道
  * @param {Date} now
  * @returns {object|null} null = 陈旧岗，已剔除
  */
@@ -147,6 +158,9 @@ function toRow(item, channelInfo, now) {
   const rawId = item?.positionId;
   const jobId = rawId === null || rawId === undefined ? '' : String(rawId);
   const title = typeof item?.positionName === 'string' ? item.positionName.trim() : '';
+  // 单条自带 recruitType 优先；站点值（如 intern_recruit）不在契约里时用本页请求的 body 值。
+  // channelInfo.path 与 body.recruitType 同值（campus / intern），供只传路由段的调用方兜底。
+  const kind = toKind(item?.recruitType) || toKind(channelInfo?.recruitType) || toKind(channelInfo?.path);
   return {
     jobId,
     company: COMPANY,
@@ -155,6 +169,7 @@ function toRow(item, channelInfo, now) {
     salary: '',
     url: jobId ? `${SITE_BASE}/${channelInfo.path}/position/${jobId}` : '',
     jobType: null,
+    kind,
     postedAt: toPostedAt(item?.publishTime),
   };
 }

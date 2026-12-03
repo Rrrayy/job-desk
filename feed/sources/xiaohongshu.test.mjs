@@ -51,6 +51,30 @@ describe('xiaohongshu · parseList（fixture：2 条真实形态岗位）', () =
     assert.equal(parsed.rows[0].url, 'https://job.xiaohongshu.com/intern/position/20870');
   });
 
+  it('②a kind 两通道都覆盖：campus→campus、intern→intern；单条 recruitType 优先于本页 body', () => {
+    const campus = parse(fixture, CAMPUS);
+    const intern = parse(fixture, INTERN);
+    assert.deepEqual(campus.rows.map((row) => row.kind), ['campus', 'campus']);
+    assert.deepEqual(intern.rows.map((row) => row.kind), ['intern', 'intern']);
+    assert.equal(toRecord(campus.rows[0], xiaohongshu).record.kind, 'campus');
+    assert.equal(toRecord(intern.rows[0], xiaohongshu).record.kind, 'intern');
+
+    // 单条自带合法 recruitType：优先用它，即使本页请求的是 campus
+    const ownIntern = {
+      ...fixture,
+      data: { ...fixture.data, list: [{ ...fixture.data.list[0], recruitType: 'intern' }] },
+    };
+    assert.equal(parse(ownIntern, CAMPUS).rows[0].kind, 'intern');
+
+    // 站点自己的 intern_recruit 不在契约里 ⇒ 用本页请求的 body 值（campus）兜底
+    const siteValue = {
+      ...fixture,
+      data: { ...fixture.data, list: [{ ...fixture.data.list[0], recruitType: 'intern_recruit' }] },
+    };
+    assert.equal(parse(siteValue, CAMPUS).rows[0].kind, 'campus');
+    assert.equal(parse(siteValue, INTERN).rows[0].kind, 'intern');
+  });
+
   it('③ 岗位名不改写：只 trim 首尾，不加校招/实习前缀、不动中间空白', () => {
     const second = parse().rows[1];
     assert.equal(second.jobTitle, '【REDstar】全域推荐算法工程师');

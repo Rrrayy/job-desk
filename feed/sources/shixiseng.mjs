@@ -195,6 +195,8 @@ export function parseList(html, table = glyphTable) {
       url: hrefMatch ? hrefMatch[1] : '',
       // 该源没有结构化实习标记（整站只有实习），jobTypeAllow: null 已跳过那一步
       jobType: null,
+      // 整站只有实习 ⇒ kind 是站点事实，不需要从标题推断
+      kind: 'intern',
       postedAt: null,
     });
   }

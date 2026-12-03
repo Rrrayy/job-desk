@@ -79,6 +79,11 @@ describe('shixiseng · parseList（fixture：2 张真实卡片）', () => {
     assert.equal(parsed.rows[1].company, '蜀俊博凌');
     assert.notEqual(parsed.rows[0].company, parsed.rows[0].jobTitle);
   });
+
+  it('⑧ 整站只有实习 ⇒ 每张卡的 kind 都是 intern（不靠标题猜）', () => {
+    assert.equal(parsed.rows.length, 2);
+    for (const row of parsed.rows) assert.equal(row.kind, 'intern');
+  });
 });
 
 describe('shixiseng · decodeGlyphs 的三种输入形态', () => {

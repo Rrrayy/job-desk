@@ -74,7 +74,7 @@ try {
     const items = [...document.querySelectorAll('.nav .nav__item')];
     return { count: items.length, labels: items.map((b) => b.textContent.trim()) };
   })()`);
-  check('导航项 = 6（第 6 项由 VIEWS 自动生成）', navInfo.count === 6, navInfo.labels.join(' / '));
+  check('导航项 = 7（第 7 项由 VIEWS 自动生成：岗位）', navInfo.count === 7, navInfo.labels.join(' / '));
 
   await page.page.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '6' }))`);
   await waitFor(page.page, `!!document.querySelector('.resume-home')`, { label: '按 6 进简历页' });

@@ -145,6 +145,8 @@ function toRow(item) {
     salary: '',
     url: detailUrl(item?.jobUnionId),
     jobType: Number.isFinite(Number(item?.jobType)) ? Number(item.jobType) : null,
+    // filters.jobTypeAllow=[2] 保证留下来的全是实习 ⇒ 这里不需要再逐条判 jobType
+    kind: 'intern',
     postedAt: Number.isFinite(refreshTime) && refreshTime > 0 ? new Date(refreshTime).toISOString() : null,
   };
 }

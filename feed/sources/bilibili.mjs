@@ -90,11 +90,28 @@ const USER_AGENT =
 const PAGE_SIZE = 100;
 const MAX_PAGES = 5;
 
-/** `workTypeList` 的代码值：3 = 校招，0 = 实习（站点 banner `?type=3` / `?type=0` 实证）。 */
+/**
+ * `workTypeList` 的代码值：3 = 校招，0 = 实习（站点 banner `?type=3` / `?type=0` 实证）。
+ * `kind` 直接跟着当前通道走：同一岗位若在两个通道都出现，campus 先抓先留（见 fetchJobs）。
+ */
 const CHANNELS = [
-  { workType: '3', label: '校招' },
-  { workType: '0', label: '实习' },
+  { workType: '3', label: '校招', kind: 'campus' },
+  { workType: '0', label: '实习', kind: 'intern' },
 ];
+
+/**
+ * 解析函数被单测直接调用时可能只传通道中文名，这里给出同样的映射；
+ * 真抓时 `fetchJobs` 传 `ch.kind`（直接由 workType 决定），不走这个兜底。
+ * @param {string} channelLabel
+ * @param {unknown} explicit
+ * @returns {'campus'|'intern'|''}
+ */
+function channelKind(channelLabel, explicit) {
+  if (explicit === 'campus' || explicit === 'intern') return explicit;
+  if (channelLabel === '实习') return 'intern';
+  if (channelLabel === '校招') return 'campus';
+  return '';
+}
 
 /**
  * 自造设备会话 ID。接口只要这个头非空，不校验真伪，也不需要浏览器指纹。
@@ -149,9 +166,10 @@ export function isStale(row, now = new Date()) {
  * 一条接口行 → 统一原始行。岗位名只 trim，不加「校招/实习」前缀（normalize 规定不许改写）。
  * @param {object} item
  * @param {Date} now
+ * @param {'campus'|'intern'|''} kind 当前请求通道（不是岗位标题推断）
  * @returns {object|null} null = 陈旧岗，已剔除
  */
-function toRow(item, now) {
+function toRow(item, now, kind) {
   if (isStale(item, now)) return null;
   const rawId = item?.id;
   const jobId = rawId === null || rawId === undefined ? '' : String(rawId);
@@ -164,6 +182,8 @@ function toRow(item, now) {
     salary: '',
     url: jobId ? `${DETAIL_URL_PREFIX}${jobId}` : '',
     jobType: null,
+    // 接口行的 recruitType 是数字（1），不是契约里的 campus/intern ⇒ 只认请求通道
+    kind,
     postedAt: toPostedAt(item?.pushTime),
   };
 }
@@ -171,11 +191,12 @@ function toRow(item, now) {
 /**
  * 解析一批接口响应（纯函数，测试喂 fixture）。
  * @param {any} json
- * @param {string} [channelLabel] 仅用于报错定位（校招 / 实习），不参与字段映射
+ * @param {string} [channelLabel] 报错定位（校招 / 实习）；缺省时也给 kind 一个兜底映射
  * @param {Date} [now]
+ * @param {'campus'|'intern'|''} [kind] 当前通道，真抓时由 workType 决定
  * @returns {{ cards: number, rows: Array<object>, stale: number, sourceId: string }}
  */
-export function parseList(json, channelLabel = '校招', now = new Date()) {
+export function parseList(json, channelLabel = '校招', now = new Date(), kind) {
   if (json?.code !== 0 || !Array.isArray(json?.data?.list)) {
     throw new Error(
       `B站响应(${channelLabel})异常：code=${json?.code ?? '—'}，data.list 不是数组（拿到的是 ${
@@ -185,8 +206,9 @@ export function parseList(json, channelLabel = '校招', now = new Date()) {
   }
   let stale = 0;
   const rows = [];
+  const rowKind = channelKind(channelLabel, kind);
   for (const item of json.data.list) {
-    const row = toRow(item, now);
+    const row = toRow(item, now, rowKind);
     if (row === null) stale += 1;
     else if (row.jobId) rows.push(row);
   }
@@ -258,7 +280,7 @@ export async function fetchJobs(ctx = {}) {
           `B站响应(${ch.label} page=${page})异常：code=${json.code ?? '—'} status=${result.status}，body=${JSON.stringify(json).slice(0, 200)}`,
         );
       }
-      const parsed = parseList(json, ch.label, now);
+      const parsed = parseList(json, ch.label, now, ch.kind);
       stale += parsed.stale;
       for (const row of parsed.rows) if (!merged.has(row.jobId)) merged.set(row.jobId, row);
 

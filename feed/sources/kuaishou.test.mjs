@@ -97,6 +97,20 @@ describe('kuaishou · parseList（fixture：1 校招 + 1 实习）', () => {
     assert.equal(parsed.rows[1].jobId, '13593');
   });
 
+  it('⑤a kind 按 positionNatureCode 映射：fulltime→campus、intern→intern，未知→空', () => {
+    const parsed = parse();
+    assert.deepEqual(parsed.rows.map((row) => row.kind), ['campus', 'intern']);
+    assert.deepEqual(parsed.rows.map((row) => toRecord(row, kuaishou).record.kind), ['campus', 'intern']);
+
+    const unknown = {
+      ...fixture,
+      result: { ...fixture.result, list: [{ ...fixture.result.list[0], positionNatureCode: 'parttime' }] },
+    };
+    const parsedUnknown = parse(unknown);
+    assert.equal(parsedUnknown.rows[0].kind, '');
+    assert.deepEqual(parsedUnknown.channels, { campus: 0, intern: 0, other: 1 });
+  });
+
   it('⑥ normalize 消费：required 齐全、missingSalary 计数、来源=官网', () => {
     const outcome = toRecord(parse().rows[0], kuaishou);
     assert.equal(outcome.ok, true);
