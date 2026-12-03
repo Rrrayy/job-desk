@@ -1,79 +1,60 @@
 name: Bug 报告
-description: 界面不对、数据丢了、按钮没反应 —— 报个 bug
+description: 抓取失败、数据不对、命令报错 —— 报个 bug
 title: '[bug] '
 labels: ['bug']
 body:
   - type: markdown
     attributes:
       value: |
-        先说一句最重要的：**如果你的投递数据看不到/被清空了，先别刷新页面**。
-        打开开发者工具的 Console，执行 `copy(localStorage.getItem('jobdesk.v1'))`，
-        把结果贴到别处存起来。数据在 localStorage 里，只要不清浏览器数据就还在。
+        先说一句最重要的：**如果你的数据看起来丢了，先别删 `data/` 目录**。
+        这个工具的全部数据都在那里的纯文本文件里（`events.jsonl`、`profile.json`、`leads/`），
+        复制一份出来就还在。先 `jobdesk backup` 存一份，再排查。
 
-  - type: textarea
-    id: what-happened
+  - type: dropdown
+    id: area
     attributes:
-      label: 发生了什么
-      description: 你做了什么、期望是什么、实际是什么。三句话能说清就够。
-      placeholder: |
-        我在看板里把「美团」从「沟通中」拖到「面试中」，撤销之后卡片回到了沟通中，
-        但「最后活动时间」没有回退。
+      label: 哪一块出的问题
+      options:
+        - 抓取（某个源失败 / 抓不到 / 抓到的是旧岗位）
+        - 投递与状态（事件、漏斗、沉默提醒）
+        - 匹配与打分（match / score / resume）
+        - 本地网页（serve）
+        - MCP（客户端接不上 / 工具调用报错）
+        - 备份与恢复
+        - 其它
     validations:
       required: true
 
   - type: textarea
-    id: steps
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 你期望怎样，实际怎样。
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
     attributes:
       label: 复现步骤
-      placeholder: |
-        1. 打开示例数据
-        2. 拖动任意卡片
-        3. 点 toast 里的「撤销」
-        4. 打开详情看「最后活动时间」
+      description: 命令与原样输出最有用。抓取类问题请带上 `jobdesk health` 的输出。
+      render: shell
     validations:
       required: true
 
   - type: input
     id: version
     attributes:
-      label: 版本
-      description: 页脚「关于」里能看到，或者 package.json 里的 version
-      placeholder: '0.2.0'
-    validations:
-      required: true
-
-  - type: dropdown
-    id: where
-    attributes:
-      label: 怎么打开的
-      options:
-        - dist/index.html 双击打开（file://）
-        - 本地 dev server（npm run dev）
-        - 部署在其他地方（请补充说明）
-    validations:
-      required: true
-
-  - type: input
-    id: browser
-    attributes:
-      label: 浏览器与系统
-      placeholder: 'Chrome 132 / Windows 11'
+      label: 版本与环境
+      description: '`node -v`、`jobdesk --help` 里的版本、操作系统'
+      placeholder: 'node v22.x / Windows 11 / v2.0.0'
     validations:
       required: true
 
   - type: textarea
-    id: console
+    id: extra
     attributes:
-      label: Console 报错（如果有）
-      description: 直接粘贴文本，不要截图 —— 文字能搜索、能复制。
-      render: text
+      label: 其它
+      description: 如果某个招聘源挂了，贴一条该源返回的原始响应片段（注意去掉任何 Cookie / 个人信息）。
     validations:
       required: false
-
-  - type: checkboxes
-    id: privacy
-    attributes:
-      label: 提交前确认
-      options:
-        - label: 我贴出来的内容里**没有**真实公司名、HR 姓名、手机号、邮箱等私人信息（必要时已替换成「某公司」）
-          required: true

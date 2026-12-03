@@ -1,32 +1,31 @@
 # ---------- 依赖 ----------
 node_modules/
-.pnp/
-.pnp.js
-.yarn/
-jspm_packages/
 
-# ---------- 构建产物 ----------
-# 注意：app/dist/ 是**故意提交**的 —— 双击 index.html 就能用是本项目的主要用法，
-# 不提交 dist 等于逼每个使用者先装 Node。所以这里不忽略 dist。
-# 但构建中间产物要忽略：
-app/dist/*.map
-app/dist/assets/
-*.tsbuildinfo
+# ---------- v2 的数据目录（一定不要提交）----------
+# 里面有你的投递事件、真实画像、抓到的岗位与简历。
+# 它是这个工具的全部个人数据，进版本库就等于把简历发到公网。
+v2/data/
+v2/demo-data/
+v2/backups/
+v2/daily.log
 
-# ---------- 测试与缓存 ----------
-coverage/
-.nyc_output/
-.tmp-tests/
-app/node_modules/.tmp/
-.vitest/
-# vitest 每次启动会在配置旁吐一个 ts 时间戳临时文件；不忽略的话
-# `git add -A` 会把它们扫进去（2026-11-19 实测漏下 4 个）
-vitest.config.ts.timestamp-*
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
+# 任何人跑 npm test / jobdesk demo 都会生成的临时目录
+v2/.tmp-*/
+.tmp-*/
+
+# ---------- 抓取与构建产物 ----------
+feed-out/
+release/
+
+# ---------- 环境与密钥 ----------
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+secrets.json
+# v2 的模型配置里有 API key
+v2/data/ai.json
 
 # ---------- 编辑器 / IDE ----------
 .vscode/*
@@ -37,8 +36,6 @@ pnpm-debug.log*
 *.swp
 *.swo
 *~
-.\#*
-\#*\#
 
 # ---------- 操作系统 ----------
 .DS_Store
@@ -46,54 +43,14 @@ pnpm-debug.log*
 ._*
 .Spotlight-V100
 .Trashes
-ehthumbs.db
 Thumbs.db
 desktop.ini
 
-# ---------- 环境与密钥 ----------
-.env
-.env.local
-.env.*.local
-*.pem
-*.key
-secrets.json
-
-# ---------- 本地个人数据（一定不要提交） ----------
-# 导出的备份、从浏览器抠出来的库、截图里的真实投递记录：
-*.备份.json
-jobdesk*.json
-!community/*.json
-docs/qa-evidence/*.png
-docs/screenshots/*-local*.png
-
-# ---------- 临时文件 ----------
+# ---------- 日志与临时文件 ----------
+*.log
+npm-debug.log*
 *.tmp
 *.bak
 *.orig
 *.rej
 tmp/
-
-# ---------- 发布资产（可随时用 npm run release:pack 重新生成）----------
-release/
-
-# ---------- 本地验证脚本的一次性产物（截图 profile / 冒烟输出） ----------
-app/shots-readme/
-app/smoke-v04/
-app/shots-tmp/
-app/shots-*/
-app/smoke-v041/
-app/bench-out/
-app/smoke-v05/
-app/smoke-v06/
-
-# ---------- 私有策划：版本设计不进公开仓库（详见 ../job-desk-planning/） ----------
-docs/ROADMAP.md
-docs/ROADMAP-v0.5-plus.md
-app/smoke-tqb/
-
-# ---------- feed 抓取产物（档 1）----------
-# 全是本机产物：CSV 是给你导入 app 的、seen.json 是幂等基线、health/heartbeat/STATUS 是运行状态。
-# 刻意不放在 app/ 下 —— check:bundle 会把 app/ 里的文件算进单文件产物体积。
-feed-out/
-# v2.1：岗位情报数据文件由 feed 每天生成（全量快照，几百 KB），不入库
-app/dist/job-feed.js

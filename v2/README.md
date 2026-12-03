@@ -9,7 +9,7 @@ node bin/jobdesk.mjs serve     # 打开 http://127.0.0.1:5178
 
 不需要 `npm install`，不需要打包，不需要浏览器扩展。数据是 `data/events.jsonl`，能直接打开、能 `git diff`、能给 AI 读。
 
-> 位置：`job-desk/v2/`。旧的 React 单文件 SPA 仍在 `job-desk/app/`，原地保留作参照，等 v2 追平能力后再决定是否删除。
+> 位置：`job-desk/v2/`。旧的 React 单文件 SPA（v1）已从当前分支移除，代码在 `v1.0.0` 标签里（`git checkout v1.0.0 -- app`）。
 
 ---
 

@@ -203,12 +203,17 @@ jobdesk restore <dir> --force      # restores; backs up the current state first
 - **The pool needs different storage past ~100k postings.** Today it is a full JSON file plus in-memory filtering.
 - **The web UI is usable, not pretty.** Its job is to save you from memorising commands.
 
-## Relationship to v1
+## History
 
-The repo still contains v1: a single-file React SPA under `app/` ([old README](README.v1.md), [demo recording](assets/demo.gif)) with six views, eight resume templates and 1,506 tests.
+Before Nov 2026 this repo was a single-file browser app (v1: `localStorage` + React, 1,506 tests). It accumulated a class of state-layer bugs whose root cause was "status stored as a field" — which is why v2 is a rewrite of the skeleton, not a patch.
 
-v2 is not an upgrade — it is a different skeleton: **data moved from the browser to disk, logic moved from components into `core/`**. Not every v1 feature has been ported (kanban, calendar, templates, browser extension are missing). That is stated plainly rather than glossed over.
+The v1 code is not on the current branch. To look at it:
 
+```bash
+git checkout v1.0.0 -- app
+```
+
+v2 has not ported every v1 feature (kanban, calendar, resume templates and the browser extension are missing). Said plainly rather than glossed over.
 ## License
 
 MIT. Data stays on your machine.

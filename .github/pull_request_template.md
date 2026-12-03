@@ -9,46 +9,50 @@
 - [ ] 修 bug
 - [ ] 新功能
 - [ ] 重构（行为不变）
+- [ ] 新招聘源 / 新租户
 - [ ] 文档 / 注释
-- [ ] 社区面经数据（`community/`）
 
 ## 关键检查（本地跑过再提）
 
-- [ ] `cd app && npx tsc --noEmit` 通过
-- [ ] `cd app && npm test` 通过
-- [ ] `cd app && npm run check:no-network` 通过（**没有新增任何网络调用**）
-- [ ] `cd app && npm run build` 成功
-- [ ] `cd app && npm run check:bundle` 没有破 600KB 红线
-- [ ] `cd app && npm run validate:community` 通过（改了 `community/` 才需要）
+- [ ] `cd v2 && npm test` 全绿（122 条，0.5 秒）
+- [ ] `cd v2 && npm run test:isolated` 也绿（抓跨文件污染）
+- [ ] 新增的 `.mjs` 都能 `node --check` 通过
+- [ ] **没有新增任何依赖**（`dependencies` 与 `devDependencies` 都必须为空）
 
-> 其实只要 `cd app && npm run verify` 一条命令就能全跑完。
+## 三条界自查
 
-## 语义红线自查（任何一条被改动，都必须在下面写清楚）
+- [ ] `core/` 里没有 import `node:fs` / `node:http` / `node:path` 之外的 IO，也没读时钟
+- [ ] `web/` 里没有业务规则，没有 `innerHTML`
+- [ ] 所有写入仍然只是一条事件（走 `appendEvent`），没有新增「直接改状态」的路径
 
-- [ ] 同步 note 的 `touchedAt` **只用**平台给的 `lastContactAt`，没有用「抓取时刻」
-- [ ] `lastActivityAt` 仍然走 `max()` 重算，没有绕过 `rules.ts` 的 `lastActivityAtOf`
-- [ ] 没有变化的那次同步**不写 note**
-- [ ] 平台「邀请面试」仍然只映射到 `chatting` + 一条待办，**没有**自动进 `scheduled`、**没有**自动造 Interview
-- [ ] schema 迁移 `migrateV1ToV2` 仍然幂等、无损、只加不减
-- [ ] localStorage key 仍然是 `jobdesk.v1`
-- [ ] 产物仍然是单个 `app/dist/index.html`
+## 不变量自查（任何一条被改动，都必须在下面写清楚）
 
-## 是否新增适配器
+- [ ] `appliedAt` 仍然**只**由「进入 `applied`」产生，没有第二个入口
+- [ ] 「想投」状态仍然不可能带投递日期
+- [ ] 非法迁移仍然在数据层被拒绝，不靠前端隐藏按钮
+- [ ] `dedupeLeads` 的跨源合并仍然保留**更具体的链接**（详情页 > 主页）
 
-- [ ] **本 PR 新增了招聘平台适配器**
+## 如果新增了招聘源
 
-如果是，请逐项确认：
+- [ ] `sources/<id>.mjs` 导出 `id` / `label` / `fetchAll` / `parseList`
+- [ ] `parseList` 是纯函数，**结构不对就抛**（不返回空数组）
+- [ ] `sources/fixtures/` 里有**脱敏**的真实响应样本
+- [ ] 测试只吃 fixture，不发真实请求
+- [ ] `sources/registry.mjs` 里注册了一行
+- [ ] 链接为真详情页，或明确给公司主页（判断方法：真 id 与瞎编 id 是否返回字节相同的页面）
 
-- [ ] 适配器放在 `app/src/adapters/<platform>/`，导出 `adapter.ts` + `parse.ts`
-- [ ] 在 `app/src/adapters/registry.ts` 里注册（含 `hosts` / `matchKeyVersion` / `fixturePath`）
-- [ ] 有一份**脱敏过**的 fixture（`fixtures/*.txt`）和对应的 `expected.json`
-- [ ] 有 `parse.test.ts`，覆盖：正常列表、空页、乱码/非列表页三种输入
-- [ ] `docs/adapters/<platform>.md` 写清「抓哪一页、拿不到哪些字段、已知限制」
-- [ ] 没有为了让测试通过而放宽其它适配器的启发式规则
+## 如果改了抓取相关的逻辑
 
-## 截图 / 录屏（界面改动必填）
+- [ ] 跑一次 `jobdesk scan`，把输出贴在下面
+- [ ] `jobdesk health` 没有新增连续失败
 
-<!-- 拖进来就行。窄屏（<900px）也顺手截一张，样式最容易在这里翻车 -->
+```
+（贴 scan 输出）
+```
+
+## 截图（网页改动必填）
+
+<!-- 拖进来。窄屏（<900px）也顺手截一张 -->
 
 ## 有没有「暂时先这样」的地方
 
