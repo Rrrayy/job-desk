@@ -150,3 +150,82 @@ describe('JobsView 四维分类（jsdom）', () => {
     expect(container.textContent).toContain('实习');
   });
 });
+
+/* ---------------------- P2 回归：城市标签数字 = 点击后的筛出条数 ---------------------- */
+
+/**
+ * 真实 feed 同时存在「北京 / 北京市」「上海 / 上海市」两套写法。
+ * 旧实现用 `lead.city.includes(city)`，标签显示 652 却筛出 1141（把「北京市」吞进来）。
+ * 这组用例把「标签上的 N」和「点开后筛出 N 条」绑成同一个断言，钉死子串匹配回归。
+ */
+describe('JobsView 城市标签计数与筛选一致（P2）', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  const CITY_ROWS: FeedRow[] = [
+    row('甲公司', '北京岗', '北京', ''),
+    row('乙公司', '北京市岗', '北京市', ''),
+    row('丙公司', '上海岗', '上海', ''),
+    row('丁公司', '北京市上海岗', '北京市,上海', ''),
+  ];
+
+  beforeEach(() => {
+    (globalThis as unknown as Record<string, unknown>).__JOB_FEED__ = {
+      generatedAt: '2026-12-03T10:00:00.000Z',
+      sources: ['meituan'],
+      total: CITY_ROWS.length,
+      jobs: CITY_ROWS,
+    };
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+
+  afterEach(() => {
+    delete (globalThis as unknown as Record<string, unknown>).__JOB_FEED__;
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const buttonByText = (text: string): HTMLButtonElement | undefined =>
+    Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === text);
+
+  /** 顶部「筛出 N 条」的 N */
+  const shownCount = (): number => {
+    const match = /筛出\s*(\d+)\s*条/.exec(container.textContent ?? '');
+    return match ? Number(match[1]) : -1;
+  };
+
+  async function render(): Promise<void> {
+    root = createRoot(container);
+    await act(async () => {
+      root.render(<JobsView api={makeApi()} />);
+    });
+  }
+
+  it('★ 标签按 token 精确计数：北京 (1)、北京市 (2)、上海 (2)', async () => {
+    await render();
+    // 按数量降序，同数按名称 zh 序：北京市 → 上海 → 北京
+    expect(buttonByText('北京市 (2)')).toBeDefined();
+    expect(buttonByText('上海 (2)')).toBeDefined();
+    expect(buttonByText('北京 (1)')).toBeDefined();
+    expect(shownCount()).toBe(4);
+  });
+
+  it('★★ 点「北京 (1)」后筛出条数 === 标签数字，且「北京市」不再被吞进来', async () => {
+    await render();
+    const chip = buttonByText('北京 (1)');
+    expect(chip).toBeDefined();
+    const labelCount = Number(/\((\d+)\)/.exec(chip?.textContent ?? '')?.[1] ?? -1);
+    expect(labelCount).toBe(1);
+
+    await act(async () => {
+      chip?.click();
+    });
+
+    // 这次 bug 的核心断言：标签数字 == 点击后「筛出 N 条」（旧实现这里会是 3）
+    expect(shownCount()).toBe(labelCount);
+    expect(container.textContent).toContain('北京岗');
+    expect(container.textContent).not.toContain('北京市岗');
+    expect(container.textContent).not.toContain('北京市上海岗');
+  });
+});

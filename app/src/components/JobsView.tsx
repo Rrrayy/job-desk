@@ -62,7 +62,15 @@ function filterLeads(
     if (q && !`${lead.company} ${lead.jobTitle}`.toLowerCase().includes(q)) return false;
     if (skip !== 'category' && category !== 'all' && classifyJob(lead.jobTitle) !== category) return false;
     if (skip !== 'kind' && kind !== 'all' && classifyKind(lead) !== kind) return false;
-    if (skip !== 'city' && city !== '全部' && !lead.city.includes(city)) return false;
+    // 与 countByCity 同源：按 [，,、/] 拆 token 后**精确相等**。
+    // 子串匹配会把「北京市」吞进「北京」标签（实测 652 → 1141），标签数字与结果对不上。
+    if (
+      skip !== 'city' &&
+      city !== '全部' &&
+      !lead.city.split(/[，,、/]/).map((part) => part.trim()).includes(city)
+    ) {
+      return false;
+    }
     if (onlyUnapplied && appliedKeys.has(leadKey(lead))) return false;
     return true;
   });
