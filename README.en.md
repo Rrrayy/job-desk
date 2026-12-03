@@ -1,127 +1,218 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg">
-  <img src="assets/banner-light.svg" alt="Job Desk" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/v2-banner-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/v2-banner-light.svg">
+  <img src="assets/v2-banner-light.svg" alt="Job Desk v2" width="100%">
 </picture>
 
-**A local-first job-application workbench. One HTML file, double-click to run.**
+**A job-search pipeline that treats applications as an event log. Seven job boards, zero dependencies, data stays on your machine.**
 
-[Download](#quick-start) ｜ [Features](#features) ｜ [Constraints](#hard-constraints) ｜ [Quality](#quality-gates) ｜ [中文](README.md)
+[Quick start](#quick-start) · [Sources](#seven-sources) · [Why events](#why-events-instead-of-a-status-field) · [Trade-offs](#trade-offs) · [MCP](#mcp) · [Limitations](#limitations)
 
-[![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/ci.yml)
-[![release](https://img.shields.io/github/v/release/Rrrayy/job-desk?style=flat-square)](https://github.com/Rrrayy/job-desk/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
+[![tests](https://img.shields.io/badge/tests-117%20passing-3ecf8e?style=flat-square)](#tests)
+[![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#zero-dependencies-is-a-choice)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
 </div>
 
-<img src="assets/demo.gif" alt="Demo: sample data → today → detail → follow-up → board → calendar conflict → search" width="100%">
+<img src="assets/terminal.svg" alt="jobdesk CLI: scan seven sources, list the pool, local match, mark as applied" width="100%">
+
+<sub>Real output (run on 2026-12-03): 1,974 postings across seven sources, 1,048 of them with full JD text. The animation only reveals lines; the numbers are untouched.</sub>
 
 ---
 
-## What it is
+## What this is
 
-After 50 applications you stop remembering **who to follow up with, whose interview is today, and who has gone quiet for two weeks**. Job Desk solves exactly that.
+After fifty applications you stop remembering which company needs a follow-up, which interview is today, which one has been silent for two weeks. Most tools solve **finding** jobs. The mistakes happen **after** you apply.
 
-One company, one pipeline, from "wishlist" to "onboarded" — one screen answers "what now".
+Job Desk models a job hunt as one event log per application: discovered → shortlisted → applied → screening → interviewing → offer. Current status, days of silence, funnel conversion and interview rounds are all **derived**, never stored as fields.
 
-It is **not** a job aggregator, does **not** apply on your behalf, does **not** write your resume for you, and has **no server** — your data stays in your browser (except when you use AI; see below).
-
-## Quick start
+It does **not** apply for you, **does not** write your resume, and has **no** server.
 
 ```bash
-# Use: download index.html from Releases, double-click. No Node, no server.
-# Build:
-git clone https://github.com/Rrrayy/job-desk && cd job-desk/app
-npm install && npm run build      # → dist/index.html
-npm run dev                       # http://localhost:5173
+git clone https://github.com/Rrrayy/job-desk && cd job-desk/v2
+node bin/jobdesk.mjs scan          # crawl seven sources
+node bin/jobdesk.mjs today         # what to do today
+node bin/jobdesk.mjs serve         # local web UI on 127.0.0.1
 ```
 
-First launch offers sample data (8 companies, 7 statuses) or a blank start. Reset via Settings → Data.
+No `npm install`. Node 22+, no build step, no front-end framework.
 
-`extension/` is a zero-build MV3 extension: it only captures the current job page as an envelope; parsing is shared with the paste path. Not on any store — load it unpacked.
+## Seven sources
 
-## Features
-
-**Six views**: Today (interviews, follow-ups, deadlines) · Board (pipeline stages) · List (sorted by silence, with a *silence to-do* tab) · Calendar (interviews, classes and personal events, minute-level conflict detection) · Insights (funnel, resume-version hit rate, weekly volume) · Interview bank (five filters, spaced review, "which topic kills me" stats).
-
-**Added in v1.0.0** — the part after you get an offer:
-
-| Module | What it does |
-| :--- | :--- |
-| Offer decision desk | Nine fields per offer; weighted scoring on pay / growth / city / WLB (missing dimensions are renormalised, never scored 0); adjustable weights summing to 100; side-by-side comparison of up to 8; the decision and its reasons are kept so you can look back in six months |
-| Company dossier | Click a company for an aggregated view: overview → totals → applications → interviews → merged timeline; company fields extended to 11 |
-| One-line capture | "ByteDance second round tomorrow 3pm" → local dictionary parse → confirm chips → written only after you click save. Pure local rules, zero network requests |
-| Silence to-do | Only quiet applications, grouped by silence level (referral thresholds are 3×); batch follow-up is deliberately two steps — generating a message is not sending it |
-
-**Two more areas** (outside the six views):
-
-| Module | What it does |
-| :--- | :--- |
-| Resume | Structured entry → 8 templates → A4 preview that is the print output (pagination is CSS-driven, guarded by 95 print assertions) → versions bound to specific applications, so insights can show which version actually landed interviews |
-| AI (optional, your own key) | 8 scenarios: interview-note cleanup, bulk notes, follow-up drafts, assisted parsing, resume diagnosis, bullet polishing, JD-targeted rewrite, application analysis. The request body is built **only from fields you tick**, with a mandatory preview before sending; model output is only a *suggestion* and is written only when you accept it. 7 presets (3 local, 4 cloud) or any OpenAI-compatible endpoint |
-
-**Data**: file linking (bind your own `data.json`; if externally modified, a conflict copy is written instead of overwriting) · 30-day trash · incremental import with per-row adjudication · CSV/JSON auto-mapping · export JSON / portable bundle / CSV / ICS · optional AES-256-GCM encryption · paste-based sync for BOSS / Shixiseng / Nowcoder / Liepin / generic tables.
-
-## Hard constraints
-
-These are product shape, not implementation detail. CI fails if any is broken.
-
-| Constraint | How | Guard |
+| Source | Covers | Notes |
 | :--- | :--- | :--- |
-| Zero network requests by default | with AI unconfigured, not a single request: no CDN, no web fonts, no telemetry. With AI configured, the whole artifact still has exactly one egress: `ai/gateway.ts` | static scan, 11 rules; `gateway.ts` gets its own audit; the allowlist file **stays empty** |
-| Single file, double-click | build output is one `index.html` with inlined JS/CSS, runs on `file://` | artifact check + bundle budget |
-| Data stays local by default | data lives in your browser; there is no server of ours. **Only what you tick is sent**, and only when you click send, straight to your own provider | mandatory preview; nothing outside the ticked fields enters the request body |
-| No data loss on crash | error boundary; on read failure the raw data is preserved before persistence is locked | corruption scenarios × repeated reloads |
-| Minimal dependencies | runtime is `react` + `react-dom` only | review rule |
+| Meituan careers | Internships | Public JSON API; `jobType=2` = intern |
+| Beisen SaaS | Campus pages of many companies | **Multi-tenant**: add a company in `sources/tenants.json` only |
+| Moka SaaS | Campus pages of many companies | Same; Moka has no internship channel |
+| Kuaishou | Campus + intern | One endpoint, split by `positionNatureCode` |
+| Xiaohongshu | Campus + intern | Detail pages are **real routes** — links open |
+| Bilibili | Campus + intern | Needs csrf + lunar-id headers; `workTypeList` splits channels |
+| Shixiseng | Internships | HTML + PUA glyph decoding, font parsed on every run |
 
-## Quality gates
+Adding a source = one module exporting `fetchAll()` plus one line in `registry.mjs`. Adding a company = JSON only.
 
-`npm run verify` runs nine gates; any red blocks a merge.
+### Three cleaning rules
 
-`typecheck` · `test` · `lint` (incl. architecture boundaries) · `check:no-network` · `build` · `check:bundle` · `check:classes` · `check:versions` · `validate:community`
+Common rot in Chinese campus job boards, all in `sources/common.mjs` and all tested:
 
-Two slower gates run separately because they need a real browser: `check:print` (8 resume templates, pagination and decorations) and `check:resume`.
+- **Cohort**: postings titled `2026届` are dropped — in Dec 2026 the active cohort is 2027.
+- **Staleness**: nothing updated in 270 days is dropped; `0001-01-01` placeholder dates are treated as "no signal", not "year 1".
+- **Links**: see below.
 
-**Measured in v1.0.0** (reproducible from the repo)
+### Link quality has three tiers — a homepage beats a fake deep link
 
-| Metric | Value |
+| Case | Example | What we store |
+| :--- | :--- | :--- |
+| Detail page really opens | Xiaohongshu, Bilibili | The posting URL |
+| SPA shell: a real id and a made-up id return **byte-identical** pages | Kuaishou, Beisen | The company's campus homepage |
+| The API exposes no per-posting URL | Moka | Same |
+
+The middle tier is the trap: HTTP 200, looks green, opens empty. **A homepage beats a fake entrance.**
+
+## One full loop
+
+```bash
+jobdesk scan                      # crawl
+jobdesk jobs --new                # only new postings
+jobdesk match 3                   # local coverage: what's missing (no model)
+jobdesk score 3                   # model verdict (optional, bring your own key)
+jobdesk resume 3 --max 4          # pick evidence per JD -> md + printable html
+jobdesk apply 3                   # mark applied; the applied date is derived
+jobdesk follow <id>               # draft a follow-up after a week of silence
+```
+
+The split between `match` and `score` is deliberate:
+
+- **match gives facts** — "this JD asks for 8 technologies, you cover 7, Kafka is missing". Deterministic, tens of milliseconds, same input → same output.
+- **score gives judgement** — should you apply, why, what's missing. Needs a model, and it receives the match result first so it can't improvise.
+
+Neither emits a bare score. "87% match" carries no information and cannot be argued with.
+
+## Why events instead of a status field
+
+This is the only design decision that really matters, and it is the root cause of a class of bugs in v1.
+
+v1 stored `status` as an overwritable field. That inevitably produces:
+
+- an `appliedAt` field that drifts free of the state machine → postings you merely *saw* get an applied date → "seen" is counted as "applied"
+- a separately maintained `lastActivityAt` for silence → diverges from the real state
+- a funnel computed from current status → overwritten history is lost forever
+
+v2 stores three things: **what happened**, **when**, **which application**. Everything else is computed.
+
+Hence one invariant, enforced in the model, the tests and the web UI health bar:
+
+> **The applied date can only be produced by the transition into `applied`. There is no second entry point.**
+
+In v2, "shortlisted but has an applied date" is not blocked — it cannot exist.
+
+## Trade-offs
+
+Every item has a cost; none of these are "best practice".
+
+**Zero dependencies is a choice.** No runtime npm package, no build step. Cost: no React, no ORM, a hand-written 6 KB web client. Benefit: clone and run; it will still run in three years.
+
+**JSONL instead of a database.** One event per line — readable, `git diff`-able, AI-readable, one corrupt line only costs one line. Cost: full scans are slower than SQL; past ~100k records this needs replacing.
+
+**The job pool is not part of the event log.** "What is open right now" is overwritten daily; "what I did" is append-only. Mixing them makes the timeline unreadable.
+
+**One network chokepoint.** Every request goes through `sources/net.mjs`. Cost: odd sources (Bilibili's csrf) build headers themselves. Benefit: auditing "what did this tool send" means reading one file.
+
+**The glyph table is not a constant.** Shixiseng replaces digits and common characters with PUA code points rendered by `@font-face`. The intuitive fix — commit the mapping table — **is wrong**: the font URL carries a random parameter, so code point assignment changes per request. A committed table is only valid for the run that produced it; hard-decoding yields *stable mojibake that never errors*. So the font is fetched and parsed on every run (`sources/woff.mjs`), the committed table is only a fallback, and the log says so when the fallback is used.
+
+**Failures must be loud.** One dead source doesn't fail the run, but the daily digest leads with "2 sources failed: …" — otherwise "no postings today" and "the crawler broke" look identical in a terminal.
+
+## Tests
+
+```bash
+npm test          # = node --test "test/*.test.mjs"
+```
+
+**117 tests, 11 files, ~0.5 s.** No mocking framework, just `node:test`.
+
+They cover the places where a bug is silent:
+
+| Guarded | Example |
 | :--- | :--- |
-| Unit tests | **1,506 across 91 files**, all green |
-| Print gate | 95 assertions (real Chromium, 8 templates) |
-| Bundle | **838,781 B (819.1 KB)**; warn 960 KB, fail 1.00 MB |
-| Data format | `schemaVersion 6`. 5 → 6 is an empty migration (version bump only, no field backfill), but older builds **reject** v6 outright — downgrading means editing the version back to 5 |
-| Network scan | passing, empty allowlist |
-| Dependencies | `dependencies`: `react`, `react-dom` |
+| State machine | every state has an exit except archived; every transition target is valid |
+| Invariants | shortlisted never has an applied date; applied always does; later states never overwrite it |
+| Event order | results are identical after sorting by `at` |
+| Dangling refs | events pointing at unknown applications are ignored, not fatal |
+| Dedupe | full-width vs half-width brackets are the same posting; cross-source merge keeps the better link |
+| Partial scan | `scan --only` must not wipe the other sources |
+| Glyph decoding | an entity followed by letters must not swallow them; missing glyphs must be counted and warned |
+| MCP protocol | notifications get no reply; `id` is echoed; unknown method → `-32601` |
+| Backups | tampering and deletion are detected; restore backs up the current state first |
+
+`npm run test:inline` runs without spawning subprocesses (`--test-isolation=none`) — in sandboxes that block `spawn` the default runner fails with `EPERM`, which is an environment limit, not a broken test.
 
 ## Architecture
 
-`App.tsx` is the single state hub; `lib/` holds pure functions (migration, rules, storage, sync engine, AI gateway); `components/` is split by view. **Network access is permitted in exactly one file: `app/src/ai/gateway.ts`.**
+```
+v2/
+├─ core/         pure logic: zero IO, zero UI, zero deps
+├─ sources/      seven sources + net.mjs (the only egress) + woff.mjs
+├─ store/        the single source of truth: events / leads / health / backup
+├─ bin/jobdesk.mjs  the only write entry point
+├─ mcp/server.mjs   MCP over stdio
+└─ web/          read-only view, no business logic
+```
 
-- Data model and migration: [`docs/ARCHITECTURE-v0.2.md`](docs/ARCHITECTURE-v0.2.md)
-- v1.0.0 incremental design: [`docs/ARCHITECTURE-v1.0.0.md`](docs/ARCHITECTURE-v1.0.0.md)
-- **Why it is built this way, and what each choice costs**: [`docs/DESIGN-TRADEOFFS.md`](docs/DESIGN-TRADEOFFS.md)
-- Per-release changes: [`CHANGELOG.md`](CHANGELOG.md)
+Three rules; breaking any of them degrades the structure:
 
-## Known limitations
+1. `web/` has no business logic and never writes — it renders what `GET /api/state` returns.
+2. Every write is "append one event" through the same `appendEvent`.
+3. `core/` imports no IO — which is why it can be tested exhaustively with pure functions.
 
-- The undo stack is in-memory (cleared on reload); trash covers applications only
-- With AI, the content you tick (JD / resume modules / application summary) goes to the provider you chose. The `basics` section (name / phone / email / address / photo) is **not a selectable module at all**, so it can never be sent — it is not "unticked by default", there is no checkbox for it
-- File linking requires Chromium desktop; Safari / Firefox / mobile show "unsupported" and keep manual import/export
-- Encryption protects backups once they leave the machine — it does not stop same-machine XSS or malicious extensions; a lost passphrase cannot be recovered
-- Platform sync parses text, not APIs: layout changes break it, and it says so instead of silently dropping data
-- One-line capture is a dictionary plus rules; it will ask rather than guess
-- 1,000 applications work (virtualised list), but insights and calendar get slower linearly
-- Mobile is usable, not designed for: drag and shortcuts assume a keyboard
-- The single-file budget is a hard 1 MB ceiling — deliberate
+## MCP
 
-## Contributing
+```bash
+node bin/jobdesk.mjs mcp      # stdio, JSON-RPC 2.0
+```
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md). Platform adapters start at [`docs/adapters/README.md`](docs/adapters/README.md); community interview reports follow [`community/SCHEMA.md`](community/SCHEMA.md) — **redaction is non-negotiable**.
+Eight tools: `scan / jobs / match / score / resume / apply / today / add`. stdio transport means Claude Code, Codex, Cursor, Cline, Windsurf and any MCP client can connect — no vendor lock-in. Setup: [docs/MCP.md](v2/docs/MCP.md).
 
-Run `npm run verify` before submitting. Security issues: **no public issue**, use [`SECURITY.md`](SECURITY.md).
+## Automation
+
+```bash
+jobdesk daily          # crawl + write data/digests/YYYY-MM-DD.md
+jobdesk health         # per-source history: success rate, consecutive failures, latency
+```
+
+Health tracks **consecutive failures**, not "failed this round": an occasional 502 is normal, a streak is broken. Scheduling: [docs/DAILY.md](v2/docs/DAILY.md).
+
+## Data and backups
+
+Everything lives under `data/` and is git-ignored — **your profile and resumes never enter the repository**.
+
+```bash
+jobdesk backup                     # copy the tree + sha256 per file
+jobdesk backups                    # list and verify
+jobdesk restore <dir> --force      # restores; backs up the current state first
+```
+
+## Limitations
+
+- **You still apply yourself.** No auto-apply: platform risk is uncontrollable and it is not the missing piece.
+- **Half the JDs are automatic, half are pasted.** Kuaishou and Moka return full text; Beisen and page-based sources do not.
+- **Crawlers are reverse-engineered and will break.** Breakage shows up as a streak in the health log, not as silence.
+- **The silence threshold is empirical.** 7 days by default; `JOBDESK_SILENCE` overrides it.
+- **The pool needs different storage past ~100k postings.** Today it is a full JSON file plus in-memory filtering.
+- **The web UI is usable, not pretty.** Its job is to save you from memorising commands.
+
+## Relationship to v1
+
+The repo still contains v1: a single-file React SPA under `app/` ([old README](README.v1.md), [demo recording](assets/demo.gif)) with six views, eight resume templates and 1,506 tests.
+
+v2 is not an upgrade — it is a different skeleton: **data moved from the browser to disk, logic moved from components into `core/`**. Not every v1 feature has been ported (kanban, calendar, templates, browser extension are missing). That is stated plainly rather than glossed over.
 
 ## License
 
-Code MIT ([`LICENSE`](LICENSE)); `community/` content CC BY-SA 4.0 ([`community/LICENSE`](community/LICENSE)).
+MIT. Data stays on your machine.
+
+<div align="center">
+<sub>Job Desk · MIT License</sub>
+</div>

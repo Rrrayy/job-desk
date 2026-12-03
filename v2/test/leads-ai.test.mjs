@@ -44,11 +44,31 @@ test('岗位池：第一轮全算新增，第二轮同一条不再算新增', ()
   }
 });
 
-test('岗位池：重复 key 只留一条', () => {
+test('岗位池：只扫部分源时，没扫的源要保留（否则 --only 会静默清空池子）', () => {
   const dir = tempDir();
   try {
-    commitScan(dir, [lead, { ...lead }]);
-    assert.equal(readLeads(dir).total, 1);
+    commitScan(dir, [lead, { ...lead, key: 'moka:2', sourceId: 'moka', company: '乙' }], {
+      now: '2026-12-03T10:00:00.000Z',
+      report: [{ id: 'meituan', ok: true }, { id: 'moka', ok: true }],
+    });
+    assert.equal(readLeads(dir).total, 2);
+
+    // 第二轮只扫 meituan
+    commitScan(dir, [lead], { now: '2026-12-04T10:00:00.000Z', report: [{ id: 'meituan', ok: true }] });
+    const after = readLeads(dir);
+    assert.equal(after.total, 2, 'moka 那条不该被抹掉');
+    assert.ok(after.leads.some((item) => item.sourceId === 'moka'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('岗位池：report 为空（演示数据）时按全量替换', () => {
+  const dir = tempDir();
+  try {
+    commitScan(dir, [lead, { ...lead, key: 'x:9', sourceId: 'x' }], { report: [{ id: 'meituan', ok: true }, { id: 'x', ok: true }] });
+    commitScan(dir, [lead]);
+    assert.equal(readLeads(dir).total, 1, '没有 report 说明这是全量写入');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

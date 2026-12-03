@@ -1,0 +1,89 @@
+name: CI
+
+# v2 的门禁只有三条，但每一条都对应一个真实踩过的坑：
+#   ① 测试       —— 117 条，覆盖「错了也不会报错」的地方（不变量、去重、字形解码、MCP 协议）
+#   ② 语法检查   —— 没有构建步骤，所以「语法错」只能靠 node --check 提前拦住
+#   ③ 冒烟       —— 真跑一次 demo + check，确认空库也能起来（单测覆盖不到进程入口）
+#
+# 为什么矩阵只有 22 / 24：
+#   `--test-isolation` 在 Node 20 上不可用，而 v2 的测试脚本依赖它来兼容受限沙箱。
+#   package.json 的 engines 写的是 >=22，CI 测的就该是「承诺支持的那几档」，不是全量。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'v2/**'
+      - '.github/workflows/v2.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'v2/**'
+      - '.github/workflows/v2.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: v2-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: v2 (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24']
+
+    defaults:
+      run:
+        working-directory: v2
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      # 没有 npm install —— v2 的运行时依赖是 0。这一步本来就是空的，
+      # 写出来是为了让「零依赖」变成 CI 能验证的事实，而不是 README 里的一句话。
+      - name: ① 依赖检查（必须是 0）
+        run: |
+          node -e "
+            const pkg = require('./package.json');
+            const deps = Object.keys(pkg.dependencies || {});
+            const dev = Object.keys(pkg.devDependencies || {});
+            console.log('dependencies:', deps.length, deps.join(',') || '(none)');
+            console.log('devDependencies:', dev.length, dev.join(',') || '(none)');
+            if (deps.length || dev.length) {
+              console.error('v2 承诺零依赖，但 package.json 里出现了依赖。');
+              process.exit(1);
+            }
+          "
+
+      - name: ② 语法检查（每个 .mjs 都要能被解析）
+        run: |
+          fail=0
+          for f in $(find . -name '*.mjs' -not -path './node_modules/*' -not -path './data/*'); do
+            node --check "$f" || { echo "::error file=$f::语法错误"; fail=1; }
+          done
+          exit $fail
+
+      - name: ③ 单元测试
+        run: npm test
+
+      - name: ④ 冒烟（空库能起来）
+        run: |
+          export JOBDESK_DATA="$RUNNER_TEMP/jobdesk-smoke"
+          node bin/jobdesk.mjs demo
+          node bin/jobdesk.mjs check
+          node bin/jobdesk.mjs report
+          node bin/jobdesk.mjs daily --no-scan
+          node bin/jobdesk.mjs health
+
+      - name: ⑤ 备份往返
+        run: |
+          export JOBDESK_DATA="$RUNNER_TEMP/jobdesk-smoke"
+          node bin/jobdesk.mjs backup
+          node bin/jobdesk.mjs backups

@@ -9,11 +9,13 @@
   },
   "scripts": {
     "start": "node bin/jobdesk.mjs serve",
-    "test": "node --test --test-isolation=none \"test/*.test.mjs\"",
-    "demo": "node bin/jobdesk.mjs demo"
+    "test": "node --test \"test/*.test.mjs\"",
+    "test:inline": "node --test --test-isolation=none \"test/*.test.mjs\"",
+    "demo": "node bin/jobdesk.mjs demo",
+    "daily": "node bin/jobdesk.mjs daily"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "license": "MIT"
 }

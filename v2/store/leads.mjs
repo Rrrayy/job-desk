@@ -75,7 +75,15 @@ export function sortLeads(leads) {
  */
 export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), report = [] } = {}) {
   const { latest, seen: seenFile } = paths(dataDir);
-  const leads = dedupeLeads(rawLeads);
+
+  // 只扫了一部分源时，**没扫的那些源的岗位必须原样保留**。
+  // 不这么做的话，`scan --only kuaishou` 会把美团、北森、Moka 的岗位从池子里抹掉 ——
+  // 实测踩过：只想快速刷一个源，结果池子从 1974 条掉到 620 条，而且没有任何提示。
+  const scannedIds = new Set(report.map((item) => item.id).filter(Boolean));
+  const previous = readLeads(dataDir).leads ?? [];
+  const kept = scannedIds.size ? previous.filter((lead) => lead.sourceId && !scannedIds.has(lead.sourceId)) : [];
+
+  const leads = dedupeLeads([...kept, ...rawLeads]);
   const seen = readSeen(dataDir);
 
   // JD 单独存一份：有的源（快手、Moka）接口直接给正文，别的源不给。
