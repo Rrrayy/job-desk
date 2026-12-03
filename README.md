@@ -6,12 +6,12 @@
   <img src="assets/v2-banner-light.svg" alt="Job Desk v2" width="100%">
 </picture>
 
-**把投递当事件流管的求职管线。七个招聘源，零依赖，数据只在你机器上。**
+**把投递当事件流管的求职管线。八个招聘源，零依赖，数据只在你机器上。**
 
 [快速开始](#快速开始) · [七个源](#七个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-122%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-140%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -27,6 +27,8 @@
 
 投了五十家之后，人会记不清哪家该催、哪家面试在今天、哪家已经沉默两周。市面上多数工具解决的是「找岗位」，但真正让人出错的是**投出去之后的账**。
 
+**面向的人群不止一种**：2027 / 2028 届的校园招聘、日常实习、以及面向应届的社招，都在同一个池子里，每一条岗位都标了自己是哪个通道（`intern` / `campus` / 未知）。你可以只看实习，也可以只看校招，混着看也行。
+
 Job Desk 把一次求职拆成一条事件流：每一条投递是一串事件（发现 → 想投 → 投了 → 笔试 → 面试 → 结果），当前状态、沉默天数、漏斗转化、面试轮次全部**由事件算出来**，不另存字段。
 
 它**不**替你投递，**不**替你编简历，**没有**服务器。
@@ -40,7 +42,7 @@ node bin/jobdesk.mjs serve         # 打开本地网页（127.0.0.1）
 
 不需要 `npm install`。Node 22+ 即可，没有构建步骤，没有前端框架。
 
-## 七个源
+## 八个源
 
 | 源 | 覆盖 | 要点 |
 | :--- | :--- | :--- |
@@ -51,6 +53,14 @@ node bin/jobdesk.mjs serve         # 打开本地网页（127.0.0.1）
 | 小红书招聘 | 校招 + 实习 | 详情页是**真路由**，链接可直接打开 |
 | B站招聘 | 校招 + 实习 | 需 csrf + lunar-id 三个头；`workTypeList` 分通道 |
 | 实习僧 | 实习岗 | HTML + PUA 字形解码，字体表每次运行现场解 |
+| **智联招聘** | 校招 + 实习 + 入门社招 | 搜索页内嵌 `__INITIAL_STATE__`；本地剔除 3-5 年以上的岗 |
+
+平台类（BOSS直聘 / 猎聘 / 前程无忧 / 牛客）**不登录抓不到**——实测证据与替代方案见 [docs/PLATFORMS.md](v2/docs/PLATFORMS.md)。那四家用 `jobdesk import` 导入：
+
+```bash
+# 平台上筛好岗位 → 复制表格 → 存成 tsv
+jobdesk import jobs.tsv
+```
 
 加一个源 = 写一个导出 `fetchAll()` 的模块 + 在 `registry.mjs` 加一行。加一家公司 = 只改 JSON。
 
@@ -142,7 +152,7 @@ inbox → shortlisted → applied → screening → interviewing → offer → a
 npm test          # = node --test "test/*.test.mjs"
 ```
 
-**122 条，12 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**140 条，14 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -155,6 +165,8 @@ npm test          # = node --test "test/*.test.mjs"
 | 去重 | 括号全半角/空格不同算同一条；跨源合并保留更具体的链接 |
 | 部分扫描 | `scan --only` 不许把其它源的岗位抹掉 |
 | 字形解码 | 实体后紧跟字母不许被吞；缺码位必须计数并告警 |
+| 平台源 | 智联的内嵌 JSON 抠不出来时抛错，不返回空数组；3-5 年经验的岗被剔除 |
+| 手动导入 | 引号里的逗号不切碎字段；表头认不出时报错；同一文件导两次 key 稳定 |
 | MCP 协议 | 通知不回复；`id` 原样回传；未知方法走 `-32601` |
 | 备份 | 篡改与缺失都能发现；恢复前先给自己再做一份 |
 

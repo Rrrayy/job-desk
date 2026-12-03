@@ -26,6 +26,7 @@ import { describeHealth, readHealth, summarizeHealth } from '../store/health.mjs
 import { appendEvent, newId, readEvents } from '../store/log.mjs';
 import { commitScan, readLeads, sortLeads } from '../store/leads.mjs';
 import { scanAll } from '../sources/registry.mjs';
+import { parseImport } from '../sources/import.mjs';
 import { AiError, PRESETS, chat, loadAiConfig, saveAiConfig } from '../core/ai.mjs';
 import { buildScoreMessages, parseScore } from '../core/score.mjs';
 import { APPLIED_GATE, LABEL, STATES, canTransition, checkInvariants, fold, nextStates } from '../core/model.mjs';
@@ -100,11 +101,35 @@ const green = paint(32);
 const yellow = paint(33);
 const red = paint(31);
 
+/** 显示宽度：中文算 2，其余算 1。表格对齐全靠它。 */
+function displayWidth(text) {
+  let width = 0;
+  for (const char of String(text)) width += /[\u4e00-\u9fa5\u3000-\u303f\uff00-\uffef]/.test(char) ? 2 : 1;
+  return width;
+}
+
 function pad(text, width) {
-  // 中文按 2 个宽度算，避免表格塌掉
-  let w = 0;
-  for (const ch of String(text)) w += /[\u4e00-\u9fa5]/.test(ch) ? 2 : 1;
-  return String(text) + ' '.repeat(Math.max(0, width - w));
+  return String(text) + ' '.repeat(Math.max(0, width - displayWidth(text)));
+}
+
+/**
+ * 按显示宽度截断。
+ *
+ * 必须截断：公司名动辄二十几个字，不截会把后面所有列挤歪 ——
+ * 而表格一旦歪了，人就不看了，等于没做这个视图。
+ */
+function clip(text, width) {
+  const source = String(text ?? '');
+  if (displayWidth(source) <= width) return source;
+  let out = '';
+  let used = 0;
+  for (const char of source) {
+    const w = /[\u4e00-\u9fa5\u3000-\u303f\uff00-\uffef]/.test(char) ? 2 : 1;
+    if (used + w > width - 1) break;
+    out += char;
+    used += w;
+  }
+  return `${out}…`;
 }
 
 function statusColor(status) {
@@ -336,7 +361,10 @@ async function cmdServe({ flags }) {
  * 演示目录与真实数据分开，不会污染你的库。
  */
 function cmdDemo() {
-  const dir = join(process.cwd(), 'demo-data');
+  // 默认写 ./demo-data，**不碰 ./data** —— 演示数据绝不能落进真实库。
+  // 但如果用户显式设了 JOBDESK_DATA，就按他说的来：冒烟测试和 CI 都靠这个
+  // 把演示数据放进临时目录，否则测的其实是上一次留下的旧目录。
+  const dir = process.env.JOBDESK_DATA ? DATA_DIR : join(process.cwd(), 'demo-data');
   const file = join(dir, 'events.jsonl');
   if (existsSync(file)) {
     console.log(yellow(`演示数据已存在：${file}`));
@@ -423,7 +451,9 @@ async function cmdScan({ flags }) {
 
   const result = commitScan(DATA_DIR, leads, { report });
   console.log('');
-  console.log(`  本轮 ${bold(String(result.total))} 条，新增 ${green(String(result.added))}`);
+  // 「本轮」和「池子」是两个数，混着说会误导：只扫一个源时，池子里其它源的岗位还在。
+  console.log(`  本轮抓到 ${bold(String(result.scanned))} 条，池子共 ${String(result.total)} 条，新增 ${green(String(result.added))}`);
+  if (result.jd) console.log(dim(`  其中 ${result.jd} 条带 JD 正文（已存进 leads/jd.json）`));
   console.log(dim(`  已写入 ${join(DATA_DIR, 'leads', 'latest.json')}`));
   if (result.total) console.log(dim(`\n  看：jobdesk jobs --new`));
 }
@@ -442,23 +472,39 @@ function cmdJobs({ flags }) {
 
   let list = ordered;
   if (flags.new) list = list.filter((item) => item.lead.isNew);
+  if (flags.kind) {
+    const kinds = String(flags.kind).split(',').map((value) => value.trim().toLowerCase());
+    list = list.filter((item) => kinds.includes((item.lead.kind || '').toLowerCase()));
+  }
+  if (flags.city) {
+    const cities = String(flags.city).split(',').map((value) => value.trim());
+    list = list.filter((item) => cities.some((city) => String(item.lead.city ?? '').includes(city)));
+  }
   if (flags.q) {
     const q = String(flags.q).toLowerCase();
     list = list.filter((item) => `${item.lead.company}${item.lead.title}${item.lead.city}`.toLowerCase().includes(q));
   }
 
   const limit = Number(flags.limit ?? 40);
-  console.log(dim(`${generatedAt ?? '?'} 抓取 · 共 ${leads.length} 条${flags.new ? ` · 新增 ${list.length}` : ''}${flags.q ? ` · 匹配「${flags.q}」${list.length}` : ''}\n`));
-  console.log(dim(`${pad('#', 6)}${pad('公司', 16)}${pad('岗位', 34)}${pad('城市', 10)}${pad('薪资', 12)}新增`));
+  const suffix = [
+    flags.new ? '新增' : '',
+    flags.kind ? `通道 ${flags.kind}` : '',
+    flags.city ? `城市 ${flags.city}` : '',
+    flags.q ? `匹配「${flags.q}」` : '',
+  ].filter(Boolean).join(' · ');
+  console.log(dim(`${generatedAt ?? '?'} 抓取 · 池子共 ${leads.length} 条${suffix ? ` · ${suffix} ${list.length}` : ''}\n`));
+  console.log(dim(`${pad('#', 6)}${pad('公司', 26)}${pad('岗位', 36)}${pad('城市', 10)}${pad('薪资', 18)}通道`));
 
   for (const { lead, index } of list.slice(0, limit)) {
+    const kind = lead.kind === 'intern' ? '实习' : lead.kind === 'campus' ? '校招' : '—';
     console.log(
-      `${pad(String(index), 6)}${pad(lead.company, 16)}${pad(lead.title.slice(0, 32), 34)}` +
-        `${pad(lead.city || '—', 10)}${pad(lead.salary || '—', 12)}${lead.isNew ? green('NEW') : ''}`,
+      `${pad(String(index), 6)}${pad(clip(lead.company, 24), 26)}${pad(clip(lead.title, 34), 36)}` +
+        `${pad(lead.city || '—', 10)}${pad(lead.salary || '—', 18)}${pad(kind, 6)}${lead.isNew ? green('NEW') : ''}`,
     );
   }
   if (list.length > limit) console.log(dim(`\n  ……还有 ${list.length - limit} 条，用 --limit 调`));
   console.log(dim(`\n  看详情：jobdesk score <序号>   投它：jobdesk apply <序号>`));
+  console.log(dim(`  只看实习：--kind intern    只看校招：--kind campus    只看南京：--city 南京`));
 }
 
 /* ------------------------------ AI ------------------------------ */
@@ -883,6 +929,49 @@ function cmdHealth() {
   }
 }
 
+/* ------------------------------ 手动导入 ------------------------------ */
+
+/**
+ * 把从任何平台复制出来的数据灌进岗位池。
+ *
+ * 存在的理由：BOSS直聘 / 猎聘 / 前程无忧 / 牛客 都有登录态与风控，不登录抓不到
+ * （实测证据在 docs/PLATFORMS.md）。但它们页面上你看得见岗位 ——
+ * 与其假装能抓，不如给一条「你复制、我解析」的路。
+ */
+function cmdImport({ positional, flags }) {
+  const file = positional[0];
+  if (!file) {
+    console.error(red('用法：jobdesk import <文件>   （支持 JSON / CSV / TSV，表头中英文都行）'));
+    console.error(dim('  从 BOSS / 猎聘 / 前程无忧 / 牛客 页面复制出来的表格，存成 .tsv 就能直接导'));
+    process.exit(1);
+  }
+  if (!existsSync(file)) {
+    console.error(red(`读不到文件：${file}`));
+    process.exit(1);
+  }
+
+  let parsed;
+  try {
+    parsed = parseImport(readFileSync(file, 'utf8'), { channel: String(flags.channel ?? '导入') });
+  } catch (error) {
+    console.error(red(String(error.message ?? error)));
+    process.exit(1);
+  }
+
+  if (!parsed.leads.length) {
+    console.error(red('没有解析出任何岗位。'));
+    console.error(dim('  至少需要「公司」和「岗位」两列，或者 JSON 里带 company/title。'));
+    process.exit(1);
+  }
+
+  const report = [{ id: 'import', label: '手动导入', ok: true, count: parsed.leads.length, cards: parsed.leads.length + parsed.skipped, stale: 0, ms: 0, error: null }];
+  const result = commitScan(DATA_DIR, parsed.leads, { report });
+
+  console.log(green(`已导入 ${parsed.leads.length} 条（${parsed.format}）`));
+  if (parsed.skipped) console.log(dim(`  跳过 ${parsed.skipped} 行：缺公司名或岗位名`));
+  console.log(dim(`  岗位池现在 ${result.total} 条，本次新增 ${result.added}`));
+}
+
 /* ------------------------------ 每日简报 ------------------------------ */
 
 /**
@@ -994,6 +1083,7 @@ const COMMANDS = {
   demo: cmdDemo,
   scan: cmdScan,
   jobs: cmdJobs,
+  import: cmdImport,
   ai: cmdAi,
   score: cmdScore,
   profile: cmdProfile,
@@ -1031,6 +1121,7 @@ async function main() {
   report                            漏斗 + 不变量体检
   scan [--only meituan,kuaishou]    抓一轮岗位（美团 / 北森 / Moka / 快手 / 小红书 / B站）
   jobs [--new] [--q 词] [--limit N] 看岗位池
+  import <文件>                     导入从任何平台复制出来的数据（JSON / CSV / TSV）
   ai --preset deepseek --key sk-xx  配置模型（OpenAI 兼容）
   score <序号> [--jd 文件]          让模型判断这条值不值得投
   profile [init]                    我的事实库（技能 / 项目 / 约束）

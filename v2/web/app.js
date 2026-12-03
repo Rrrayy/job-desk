@@ -400,7 +400,9 @@ function renderJobs() {
         try {
           const result = await postJson('/api/scan', {});
           leadsState = await api('/api/leads');
-          toast(`抓取完成：${result.total} 条，新增 ${result.added}`);
+          state = await api('/api/state');
+          const failed = (result.report ?? []).filter((item) => !item.ok);
+          toast(`抓取完成：本轮 ${result.scanned ?? 0} 条，新增 ${result.added ?? 0}${failed.length ? `，${failed.length} 个源失败` : ''}`);
           render();
         } catch (error) {
           toast(error.message, true);

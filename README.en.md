@@ -6,12 +6,12 @@
   <img src="assets/v2-banner-light.svg" alt="Job Desk v2" width="100%">
 </picture>
 
-**A job-search pipeline that treats applications as an event log. Seven job boards, zero dependencies, data stays on your machine.**
+**A job-search pipeline that treats applications as an event log. Eight job boards, zero dependencies, data stays on your machine.**
 
 [Quick start](#quick-start) · [Sources](#seven-sources) · [Why events](#why-events-instead-of-a-status-field) · [Trade-offs](#trade-offs) · [MCP](#mcp) · [Limitations](#limitations)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-122%20passing-3ecf8e?style=flat-square)](#tests)
+[![tests](https://img.shields.io/badge/tests-140%20passing-3ecf8e?style=flat-square)](#tests)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#zero-dependencies-is-a-choice)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -40,7 +40,7 @@ node bin/jobdesk.mjs serve         # local web UI on 127.0.0.1
 
 No `npm install`. Node 22+, no build step, no front-end framework.
 
-## Seven sources
+## Eight sources
 
 | Source | Covers | Notes |
 | :--- | :--- | :--- |
@@ -51,6 +51,9 @@ No `npm install`. Node 22+, no build step, no front-end framework.
 | Xiaohongshu | Campus + intern | Detail pages are **real routes** — links open |
 | Bilibili | Campus + intern | Needs csrf + lunar-id headers; `workTypeList` splits channels |
 | Shixiseng | Internships | HTML + PUA glyph decoding, font parsed on every run |
+| Zhilian (Zhaopin) | Campus + intern + entry-level | Embedded `__INITIAL_STATE__` in the search page; roles asking 3+ years are dropped locally |
+
+Platform aggregators (BOSS Zhipin / Liepin / 51job / Nowcoder) cannot be fetched without logging in — evidence and the fallback are in [docs/PLATFORMS.md](v2/docs/PLATFORMS.md). Use `jobdesk import` for those.
 
 Adding a source = one module exporting `fetchAll()` plus one line in `registry.mjs`. Adding a company = JSON only.
 
@@ -131,7 +134,7 @@ Every item has a cost; none of these are "best practice".
 npm test          # = node --test "test/*.test.mjs"
 ```
 
-**122 tests, 12 files, ~0.5 s.** No mocking framework, just `node:test`.
+**140 tests, 14 files, ~0.5 s.** No mocking framework, just `node:test`.
 
 They cover the places where a bug is silent:
 

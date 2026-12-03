@@ -12,8 +12,9 @@ import * as kuaishou from './kuaishou.mjs';
 import * as xiaohongshu from './xiaohongshu.mjs';
 import * as bilibili from './bilibili.mjs';
 import * as shixiseng from './shixiseng.mjs';
+import * as zhaopin from './zhaopin.mjs';
 
-export const SOURCES = [meituan, beisen, moka, kuaishou, xiaohongshu, bilibili, shixiseng];
+export const SOURCES = [meituan, beisen, moka, kuaishou, xiaohongshu, bilibili, shixiseng, zhaopin];
 
 export function sourceById(id) {
   return SOURCES.find((source) => source.id === id) ?? null;

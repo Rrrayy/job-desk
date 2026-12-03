@@ -103,6 +103,21 @@ test('恢复：--force 会先给自己再做一份安全备份', () => {
   }
 });
 
+test('空目录也能备份 —— 刚 init 或数据被清空时不该 ENOENT', () => {
+  const root = mkdtempSync(join(tmpdir(), 'jobdesk-empty-'));
+  const dataDir = join(root, 'data');
+  try {
+    const result = createBackup({ dataDir });
+    assert.equal(result.files, 0);
+    const manifest = JSON.parse(readFileSync(join(result.dir, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.files.length, 0);
+    assert.equal(manifest.counts.events, 0);
+    assert.deepEqual(verifyBackup(result.dir), []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('列表：新备份排前面', () => {
   const { dataDir, cleanup } = seed();
   try {

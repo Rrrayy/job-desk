@@ -126,5 +126,13 @@ export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), 
   // 「每轮扫描都要留痕」这件事，最可靠的实现是放进「每轮扫描都必然经过的那个函数」。
   appendHealth(dataDir, report, { at: now });
 
-  return { total: leads.length, added, generatedAt: now, jd: jdAdded };
+  return {
+    // 本轮真正抓到的条数（去重后、只含本次扫的源）
+    scanned: rawLeads.length,
+    // 合并之后池子的总条数
+    total: leads.length,
+    added,
+    generatedAt: now,
+    jd: jdAdded,
+  };
 }

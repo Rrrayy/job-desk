@@ -159,6 +159,7 @@ export function startServer({ port = 5178, logFile, dataDir }) {
       if (req.method === 'POST' && url.pathname === '/api/scan') {
         const { leads, report } = await scanAll({});
         const result = commitScan(dataDir, leads, { report });
+        // scanned = 本轮抓到；total = 合并后池子总量。两个数都要给，前端才不会把池子说成本轮
         json(res, 200, { ...result, report });
         return;
       }

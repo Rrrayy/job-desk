@@ -63,6 +63,10 @@ export function createBackup({ dataDir, outDir, now = new Date() }) {
   const entries = [];
   let bytes = 0;
 
+  // 先建目录：数据目录可能是空的（刚 init、或者全被清空），
+  // 那种情况下循环一次都不进，目录就永远不存在，写 manifest 会 ENOENT。
+  mkdirSync(target, { recursive: true });
+
   for (const rel of files) {
     const source = join(dataDir, rel);
     const destination = join(target, rel);
