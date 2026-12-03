@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [七个源](#七个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-117%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-122%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -142,7 +142,7 @@ inbox → shortlisted → applied → screening → interviewing → offer → a
 npm test          # = node --test "test/*.test.mjs"
 ```
 
-**117 条，11 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**122 条，12 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 

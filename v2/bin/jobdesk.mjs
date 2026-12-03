@@ -84,11 +84,21 @@ function loadState() {
 
 /* ------------------------------ 输出helpers ------------------------------ */
 
-const dim = (s) => `\x1b[2m${s}\x1b[0m`;
-const bold = (s) => `\x1b[1m${s}\x1b[0m`;
-const green = (s) => `\x1b[32m${s}\x1b[0m`;
-const yellow = (s) => `\x1b[33m${s}\x1b[0m`;
-const red = (s) => `\x1b[31m${s}\x1b[0m`;
+/**
+ * 颜色：只在真终端里出。
+ *
+ * 重定向到文件（计划任务、CI、`> log.txt`）时，ANSI 转义会变成一堆 `[1m` 垃圾 ——
+ * 而计划任务的输出正好是最需要人读的那种日志。
+ * `NO_COLOR` 是跨工具的事实标准（no-color.org），顺手支持。
+ */
+const useColor = !process.env.NO_COLOR && Boolean(process.stdout.isTTY);
+const paint = (code) => (text) => (useColor ? `\x1b[${code}m${text}\x1b[0m` : String(text));
+
+const dim = paint(2);
+const bold = paint(1);
+const green = paint(32);
+const yellow = paint(33);
+const red = paint(31);
 
 function pad(text, width) {
   // 中文按 2 个宽度算，避免表格塌掉
