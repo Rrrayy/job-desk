@@ -1067,7 +1067,10 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(red(String(error?.stack ?? error)));
+  // 「预期内的失败」（端口被占、文件读不到）只打一行原因，不打栈 ——
+  // 栈是给写代码的人看的，而这些错误是给用的人看的。
+  const message = error?.expected ? String(error.message) : String(error?.stack ?? error);
+  console.error(red(message));
   process.exit(1);
 });
 

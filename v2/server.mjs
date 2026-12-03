@@ -255,7 +255,30 @@ export function startServer({ port = 5178, logFile, dataDir }) {
     }
   });
 
-  return new Promise((resolvePromise) => {
+  return new Promise((resolvePromise, reject) => {
+    // 端口被占是最常见的一种「起不来」：上一次的 serve 还开着。
+    // 默认的未处理 'error' 事件会打一整页栈，让人以为是代码坏了 ——
+    // 这里换成一句能直接照做的话。
+    server.on('error', (error) => {
+      if (error?.code === 'EADDRINUSE') {
+        console.error(`\n  端口 ${port} 已被占用。`);
+        console.error(`  · 可能是上一次的 jobdesk serve 还开着，先关掉它；`);
+        console.error(`  · 或者换一个端口：jobdesk serve --port ${port + 1}\n`);
+        const friendly = new Error(`端口 ${port} 已被占用`);
+        friendly.expected = true;
+        reject(friendly);
+        return;
+      }
+      if (error?.code === 'EACCES') {
+        console.error(`\n  没有权限绑定端口 ${port}（1024 以下的端口需要管理员）。换一个：--port ${port + 1}\n`);
+        const friendly = new Error(`没有权限绑定端口 ${port}`);
+        friendly.expected = true;
+        reject(friendly);
+        return;
+      }
+      reject(error);
+    });
+
     server.listen(port, '127.0.0.1', () => {
       const address = `http://127.0.0.1:${port}`;
       console.log(`\n  jobdesk 已启动  ${address}`);
