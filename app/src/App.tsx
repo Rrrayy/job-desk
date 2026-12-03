@@ -306,8 +306,12 @@ export default function App() {
   /** ＋记一家 的初始状态（看板某列里点「＋」时带入该列状态） */
   const [quickAddStatus, setQuickAddStatus] = useState<Status>('applied');
   /* ---- v1.0.0：4 个面板的开关（D-03：开合在 App，面板内部草稿留在组件） ---- */
-  /** 列表页第二个页签（沉默待办 = 模块四的入口） */
-  const [listTab, setListTabState] = useState<'all' | 'silence'>('all');
+  /**
+   * 列表页二级 tab（v2.3）：默认「职位消息」= 岗位情报（JobsView）；
+   * 另两个是「全部投递」表格与「沉默待办」（模块四入口）。
+   * 用户清明示过分工：列表看职位消息，看板记自己要投的。
+   */
+  const [listTab, setListTabState] = useState<'jobs' | 'all' | 'silence'>('jobs');
   /** 题库的公司筛选集合（COM-3 从公司档案跳过来时带一批名字）；null = 用下拉单选 */
   const [interviewCompanyFilter, setInterviewCompanyFilterState] = useState<string[] | null>(null);
   const [offerOpen, setOfferOpen] = useState(false);

@@ -57,6 +57,20 @@ window.__clickText = (selector, text) => {
 };
 window.__db = () => JSON.parse(localStorage.getItem('jobdesk.v1') || '{}');`;
 
+/**
+ * 进入「全部投递」表格（v2.3 列表页三级页签适配）。
+ *
+ * 列表默认页签是用户裁决的「职位消息」（岗位情报 JobsView，没有 .table）——
+ * 本门禁要用真实投递表格验证简历绑定，所以每次按 3 进列表后都**主动**切到
+ * 「全部投递」再等表格。不依赖 localStorage 里可能残留的旧页签状态。
+ */
+async function enterApplicationsTable() {
+  await waitFor(page.page, `!!document.querySelector('.list-tabs .list-tab')`, { label: '列表页签就绪' });
+  const switched = await page.page.eval(`window.__clickText('.list-tab', '全部投递')`);
+  if (!switched) throw new Error('找不到「全部投递」页签');
+  await waitFor(page.page, `!!document.querySelector('.table tbody tr')`, { label: '全部投递就绪' });
+}
+
 try {
   await page.page.send('Page.enable');
   await page.page.send('Runtime.enable');
@@ -137,7 +151,7 @@ try {
   /* ---------------- C. 绑定：真实投递 × 真实版本 ---------------- */
 
   await page.page.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '3' }))`);
-  await waitFor(page.page, `!!document.querySelector('.table tbody tr')`, { label: '列表就绪' });
+  await enterApplicationsTable();
   // 记下所有投递的活跃度基准：绑定后逐一比对，谁都不能被改
   const activityBefore = await page.page.eval(`(() => {
     const map = {};
@@ -200,7 +214,7 @@ try {
   check('确认删除 → 版本列表清空（进回收站）', verCount === 0, `条数=${verCount}`);
 
   await page.page.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '3' }))`);
-  await waitFor(page.page, `!!document.querySelector('.table tbody tr')`, { label: '回列表' });
+  await enterApplicationsTable();
   await page.page.eval(`document.querySelector('.table tbody tr').click()`);
   await waitFor(page.page, `!!document.querySelector('select[aria-label="绑定的简历版本"]')`, { label: '重新打开抽屉' });
   const dangling = await page.page.eval(`(() => {

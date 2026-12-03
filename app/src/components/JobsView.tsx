@@ -182,6 +182,18 @@ export function JobsView({ api }: { api: AppApi }) {
             {lead.city ? ` · ${lead.city}` : ''}
             {lead.salary ? ` · ${lead.salary}` : ''}
           </span>
+          {/* v2.3：投递地址明文可见（完整文本在 DOM 里，可复制；视觉过长才省略号截断） */}
+          {lead.url ? (
+            <a
+              className={cx(CLS.d, 'jobfeed-url')}
+              href={lead.url}
+              target="_blank"
+              rel="noreferrer"
+              title={lead.url}
+            >
+              {lead.url}
+            </a>
+          ) : null}
         </div>
         <div className={CLS.r}>
           {applied ? <span className="jobfeed-badge">已投</span> : null}

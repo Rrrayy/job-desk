@@ -1,8 +1,10 @@
 /**
  * 列表视图。
  *
- * v1.0 起这里是**两个页签**：`全部投递`（表格，本文下面那个）与 `沉默待办`（模块四）。
- * 页签放在页面里而不是导航里 —— PRD §E.1 的约定是「不加导航项」。
+ * v2.3 起这里是**三个页签**：`职位消息`（默认，岗位情报 JobsView）、
+ * `全部投递`（表格，本文下面那个）与 `沉默待办`（模块四）。
+ * 用户裁决的分工：列表看职位消息，看板记自己要投的 —— 清掉误导入的假投递后，
+ * 列表不该跟着空掉。页签放在页面里而不是导航里（PRD §E.1：不加导航项）。
  * 表格部分：可排序、可筛选，重点突出沉默天数，stale 行整行浅红底。
  */
 
@@ -29,6 +31,7 @@ import { CLS } from '../lib/classTokens';
 import { silenceRowsOf } from '../lib/silence/list';
 import { LegacyBindPanel } from './resume/LegacyBindPanel';
 import { SilenceList } from './list/SilenceList';
+import { JobsView } from './JobsView';
 
 /**
  * 列表行高（px）。固定值 —— 虚拟滚动靠它算区间，改 CSS 必须同步改这里。
@@ -481,18 +484,30 @@ function ApplicationsTable({ api }: { api: AppApi }) {
 }
 
 /**
- * 列表页外壳：两个页签 + 页签对应的内容。
+ * 列表页外壳：三个页签 + 页签对应的内容。
  *
- * `api.listTab` 读不到时按「全部投递」处理 —— 默认视图不该因为少一个字段就变成空白页。
+ * `api.listTab` 读不到（老测试桩 / 旧 UI 缓存）时按「职位消息」处理 —— 这是新的默认值。
+ * JobsView 与 ApplicationsTable 各自带 `.page` 外壳，这里**不再额外包一层**，
+ * 避免双重 page 边距；两个页签内容互斥，切走即卸载，切回来重新加载本地 job-feed.js。
  */
 export function ListView({ api }: { api: AppApi }) {
-  const tab = api.listTab === 'silence' ? 'silence' : 'all';
+  const tab = api.listTab === 'silence' || api.listTab === 'all' ? api.listTab : 'jobs';
   /** 徽标数字与清单同源（silenceRowsOf），两处算法一致才不会「说 7 条只显示 6 条」 */
   const silenceCount = useMemo(() => silenceRowsOf(api.db, api.now).length, [api.db, api.now]);
 
   return (
     <div className="list-shell">
       <div className="list-tabs" role="tablist" aria-label="列表视图">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'jobs'}
+          className={cx('list-tab', tab === 'jobs' && 'is-active')}
+          data-testid="list-tab-jobs"
+          onClick={() => api.setListTab('jobs')}
+        >
+          职位消息
+        </button>
         <button
           type="button"
           role="tab"
@@ -517,7 +532,10 @@ export function ListView({ api }: { api: AppApi }) {
         </button>
       </div>
 
-      {tab === 'silence' ? (
+      {tab === 'jobs' ? (
+        // 岗位情报自己就是一整页（含 .page 外壳与四维分类），不套额外容器
+        <JobsView api={api} />
+      ) : tab === 'silence' ? (
         <div className="page">
           <SilenceList api={api} />
         </div>

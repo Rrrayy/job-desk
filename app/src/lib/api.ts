@@ -408,9 +408,9 @@ export interface AppApi {
   company: CompanyApi;
   capture: CaptureApi;
   silence: SilenceApi;
-  /** 'all' = 全部投递，'silence' = 沉默待办（列表二级 tab） */
-  listTab: 'all' | 'silence';
-  setListTab: (tab: 'all' | 'silence') => void;
+  /** 列表页二级 tab：'jobs' = 职位消息（默认，岗位情报），'all' = 全部投递，'silence' = 沉默待办 */
+  listTab: 'jobs' | 'all' | 'silence';
+  setListTab: (tab: 'jobs' | 'all' | 'silence') => void;
   /** COM-3：题库的公司筛选集合；null = 用下拉单选（既有行为） */
   interviewCompanyFilter: string[] | null;
   setInterviewCompanyFilter: (names: string[] | null) => void;
