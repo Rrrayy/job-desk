@@ -147,7 +147,7 @@ They cover the places where a bug is silent:
 | MCP protocol | notifications get no reply; `id` is echoed; unknown method → `-32601` |
 | Backups | tampering and deletion are detected; restore backs up the current state first |
 
-`npm run test:inline` runs without spawning subprocesses (`--test-isolation=none`) — in sandboxes that block `spawn` the default runner fails with `EPERM`, which is an environment limit, not a broken test.
+`npm test` runs with `--test-isolation=none` (everything in one process, ~0.5 s). That also works in sandboxes that block `spawn` — the default command should be the one that works right after cloning. `npm run test:isolated` gives each file its own process, which catches cross-file contamination; CI runs both.
 
 ## Architecture
 

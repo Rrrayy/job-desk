@@ -9,8 +9,8 @@
   },
   "scripts": {
     "start": "node bin/jobdesk.mjs serve",
-    "test": "node --test \"test/*.test.mjs\"",
-    "test:inline": "node --test --test-isolation=none \"test/*.test.mjs\"",
+    "test": "node --test --test-isolation=none \"test/*.test.mjs\"",
+    "test:isolated": "node --test \"test/*.test.mjs\"",
     "demo": "node bin/jobdesk.mjs demo",
     "daily": "node bin/jobdesk.mjs daily"
   },

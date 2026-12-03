@@ -158,7 +158,7 @@ npm test          # = node --test "test/*.test.mjs"
 | MCP 协议 | 通知不回复；`id` 原样回传；未知方法走 `-32601` |
 | 备份 | 篡改与缺失都能发现；恢复前先给自己再做一份 |
 
-`npm run test:inline` 是不起子进程的版本（`--test-isolation=none`）。在限制 `spawn` 的沙箱里，默认 runner 会以 `EPERM` 失败——那是环境限制，不是测试坏了。
+`npm test` 默认用 `--test-isolation=none`（同一进程跑完，0.5 秒）。这在限制 `spawn` 的沙箱里也能过——默认命令应该是「刚克隆下来就能跑」的那个。`npm run test:isolated` 会为每个文件各起一个进程，能抓出「A 文件污染 B 文件」这类看不见的问题，代价几秒；CI 两种都跑。
 
 ## 架构
 

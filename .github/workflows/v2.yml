@@ -70,8 +70,13 @@ jobs:
           done
           exit $fail
 
-      - name: ③ 单元测试
+      - name: ③ 单元测试（同一进程）
         run: npm test
+
+      # 隔离模式会让每个测试文件各起一个进程：它能抓出「A 文件污染了 B 文件」这类问题，
+      # 而 inline 模式（默认）抓不出来。两种都跑，代价只有几秒。
+      - name: ③b 单元测试（文件间隔离）
+        run: npm run test:isolated
 
       - name: ④ 冒烟（空库能起来）
         run: |
