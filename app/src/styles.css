@@ -7462,3 +7462,9 @@ button.chip:hover {
   color: var(--indigo-dark);
   font-size: 12px;
 }
+/* v2.1 岗位情报：招聘信息流（不是投递记录） */
+.jobfeed-list { list-style: none; margin: 12px 0 0; padding: 0; }
+.jobfeed-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.jobfeed-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.jobfeed-title { font-size: 14px; font-weight: 500; }
+.jobfeed-badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-3); }

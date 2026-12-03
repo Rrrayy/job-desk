@@ -40,7 +40,7 @@ import type { BulkAdoptInput, BulkAdoptResult } from '../ai/experienceBulk';
 import type { AiRunInput, AiRunOutcome } from '../ai/types';
 import type { SaveVersionResult } from '../resume/versions';
 
-export type ViewKey = 'today' | 'board' | 'list' | 'calendar' | 'insights' | 'resume';
+export type ViewKey = 'today' | 'jobs' | 'board' | 'list' | 'calendar' | 'insights' | 'resume';
 
 export const VIEWS: Array<{ key: ViewKey; label: string; hint: string }> = [
   { key: 'today', label: '今日', hint: '1' },
@@ -48,9 +48,10 @@ export const VIEWS: Array<{ key: ViewKey; label: string; hint: string }> = [
   { key: 'list', label: '列表', hint: '3' },
   { key: 'calendar', label: '日历', hint: '4' },
   { key: 'insights', label: '复盘', hint: '5' },
-  // v0.9：简历排在复盘之后 —— 前面五个是「看进度」，简历是「准备材料」，
-  // 而材料是给复盘之后的动作用的。TopBar 直接遍历 VIEWS，这里加一条就长出第 6 个导航项。
   { key: 'resume', label: '简历', hint: '6' },
+  // v2.1：「岗位」= 招聘信息流。放在最后是刻意的：1-6 是既有快捷键
+  // （ARCHITECTURE-v1.0.0 §6.8 已文档化），新视图不抢占既有键位。
+  { key: 'jobs', label: '岗位', hint: '7' },
 ];
 
 /** 复盘内的二级 tab（PRD §E.1：不新增一级 tab） */

@@ -245,7 +245,7 @@ export function BoardView({ api }: { api: AppApi }) {
 
   return (
     <div className="page page--board">
-      <div className="board-head">
+      <div className={CLS.ao}>
         <h2 className={CLS.am}>看板</h2>
         <span className={CLS.ad}>
           共 {totalActive} 条在推进 · {endedCount} 条已结束 · 拖卡片到别的列就能改状态

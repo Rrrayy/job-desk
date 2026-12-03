@@ -86,3 +86,44 @@ export function appendCsv(dir, dateIso, records) {
   if (lines.length) appendText(file, `${lines.join('\n')}\n`);
   return { file, appended: lines.length };
 }
+
+/**
+ * 写「岗位情报」数据文件，供网页用 `<script src>` 直接加载（v2.1）。
+ *
+ * 为什么是独立 `.js` 而不是 JSON：`file://` 下 `fetch('job-feed.json')` 会被
+ * CORS/同源策略拦掉，而 `<script src>` 不会 —— 这是「网页零网络 + 自动看到岗位」
+ * 能同时成立的唯一路子（2026-12-03 实测：静态与动态注入均能读到数据）。
+ *
+ * 为什么是**全量快照**而不是追加：岗位池是"此刻在招的有什么"，过期岗要消失；
+ * CSV 那份是"我发现了哪些新岗位"（只追加、去重基线在 seen.json），两者语义不同。
+ *
+ * 字段用定长数组而不是对象：2,000+ 条时对象键名会白占几十 KB。
+ * 顺序与 `JOB_FEED_FIELDS` 一致，网页侧按同一张表还原。
+ *
+ * @param {string} dir 目标目录（通常是 `app/dist`，与 index.html 同目录）
+ * @param {Array<object>} records 本轮全部岗位记录（不是仅新增）
+ * @param {{ generatedAt: string, sources?: Array<string> }} meta
+ * @returns {{ file: string, count: number, bytes: number }}
+ */
+export function writeJobFeed(dir, records, meta = {}) {
+  const list = Array.isArray(records) ? records : [];
+  const jobs = list.map((record) => JOB_FEED_FIELDS.map((field) => {
+    const value = record?.[field];
+    return value === null || value === undefined ? '' : String(value);
+  }));
+  const payload = {
+    generatedAt: typeof meta.generatedAt === 'string' ? meta.generatedAt : '',
+    sources: Array.isArray(meta.sources) ? meta.sources : [],
+    fields: JOB_FEED_FIELDS,
+    total: jobs.length,
+    jobs,
+  };
+  const body = `window.__JOB_FEED__=${JSON.stringify(payload)};\n`;
+  const file = joinPath(dir, 'job-feed.js');
+  ensureDir(dir);
+  writeTextAtomic(file, body);
+  return { file, count: jobs.length, bytes: body.length };
+}
+
+/** `job-feed.js` 里每条岗位的字段顺序，网页 `lib/jobFeed.ts` 必须与此一致。 */
+export const JOB_FEED_FIELDS = ['company', 'jobTitle', 'city', 'salary', 'url', 'channel', 'appliedAt'];

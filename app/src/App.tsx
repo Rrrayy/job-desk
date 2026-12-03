@@ -209,6 +209,7 @@ import { mergeImport, type MergePlan as ImportPlan } from './lib/merge';
 import { TopBar, type SearchHit } from './components/TopBar';
 import { TodoBar } from './components/TodoBar';
 import { TodayView } from './components/TodayView';
+import { JobsView } from './components/JobsView';
 import { BoardView } from './components/BoardView';
 import { ListView } from './components/ListView';
 import { CalendarView } from './components/CalendarView';
@@ -237,7 +238,9 @@ import { CLS } from './lib/classTokens';
  * 这里少一条就是「导航上有、按 6 没反应」；多一条就是按了跳到不存在的视图。
  * 不在 lib/api 里放 VIEW_KEYS 是因为那个文件只该有类型与常量，不该知道「键盘」。
  */
-const VIEW_KEYS: ViewKey[] = ['today', 'board', 'list', 'calendar', 'insights', 'resume'];
+// v2.1：顺序必须与 lib/api.ts 的 VIEWS 完全一致——数字键 n 走 VIEW_KEYS[n-1]，
+// jobs 放最后（不抢占文档化的 1-6 既有键位，ARCHITECTURE-v1.0.0 §6.8）。
+const VIEW_KEYS: ViewKey[] = ['today', 'board', 'list', 'calendar', 'insights', 'resume', 'jobs'];
 
 /** 一次可撤销的操作形状、栈格与深度都住在 store/undo.ts（与 performUndo 的 switch 必须同处） */
 
@@ -3499,6 +3502,7 @@ export default function App() {
 
       <main className="main">
         {view === 'today' ? <TodayView api={api} /> : null}
+        {view === 'jobs' ? <JobsView api={api} /> : null}
         {view === 'board' ? <BoardView api={api} /> : null}
         {view === 'list' ? <ListView api={api} /> : null}
         {view === 'calendar' ? <CalendarView api={api} /> : null}

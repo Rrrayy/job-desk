@@ -791,6 +791,8 @@ export function weeklyAppliedCount(apps: Application[], now: Date = new Date()):
   const start = startOfWeek(now).getTime();
   const end = startOfWeek(now).getTime() + 7 * 24 * 60 * 60 * 1000;
   return apps.filter((app) => {
+    // v2.1：「想投」不是投递 —— 心愿单/岗位情报不能算进本周投递进度。
+    if (app.status === 'wishlist') return false;
     const raw = app.appliedAt || app.createdAt;
     const ms = parseFlexible(raw).getTime();
     return Number.isFinite(ms) && ms >= start && ms < end;

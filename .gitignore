@@ -95,3 +95,5 @@ app/smoke-tqb/
 # 全是本机产物：CSV 是给你导入 app 的、seen.json 是幂等基线、health/heartbeat/STATUS 是运行状态。
 # 刻意不放在 app/ 下 —— check:bundle 会把 app/ 里的文件算进单文件产物体积。
 feed-out/
+# v2.1：岗位情报数据文件由 feed 每天生成（全量快照，几百 KB），不入库
+app/dist/job-feed.js

@@ -20,8 +20,8 @@
  * 那样一个源抛错会把另一个源已经拿到的成果一起丢掉。
  */
 
-import { ensureDir, isMainModule, joinPath, nowIso, readJson, resolveOut, todayLocal, writeJsonAtomic, writeTextAtomic } from './io.mjs';
-import { appendCsv, toCsvRow } from './emit.mjs';
+import { ensureDir, isMainModule, joinPath, nowIso, readJson, repoRoot, resolveOut, todayLocal, writeJsonAtomic, writeTextAtomic } from './io.mjs';
+import { appendCsv, toCsvRow, writeJobFeed } from './emit.mjs';
 import { FeedError } from './net.mjs';
 import { applyFilters, guardBatch, jobKey, toRecord } from './normalize.mjs';
 import { getSource, SOURCES } from './sources/index.mjs';
@@ -446,6 +446,9 @@ async function main(argv) {
   const filterSuspects = [];
   const mismatches = [];
   const plannedRows = [];
+  // v2.1：本轮全部岗位（不是仅新增），末尾写成 job-feed.js 供网页直接加载
+  const allMatched = [];
+  const okSources = [];
 
   for (const source of targets) {
     if (!source) continue;
@@ -515,6 +518,8 @@ async function main(argv) {
       });
       okCount += 1;
       totalNew += newRecords.length;
+      allMatched.push(...matchedRecords);
+      okSources.push(source.id);
       console.log(`[${source.id}] due  ok    ${formatResult(result)}  (${seconds(Date.now() - startedAt)})`);
       if (options.verbose) {
         console.log(
@@ -561,6 +566,18 @@ async function main(argv) {
       console.log(`→ 写 ${outLabel}/jobs-${today}.csv（新增 ${totalNew} 行）`);
     } else {
       console.log(`→ 没有新增，${outLabel}/jobs-${today}.csv 未改动`);
+    }
+
+    // v2.1：把本轮全部岗位写成网页可直接加载的数据文件（与 index.html 同目录）。
+    // 只写 feed-out 也写 app/dist：前者是产物留档，后者是网页真正读的那份。
+    // 全源都失败时不写 —— 否则会拿一份空快照覆盖掉上一次的好数据。
+    if (okCount > 0) {
+      const meta = { generatedAt: nowIso(), sources: okSources };
+      const webDir = joinPath(repoRoot(), 'app', 'dist');
+      const localDir = joinPath(outDir);
+      const webOut = writeJobFeed(webDir, allMatched, meta);
+      writeJobFeed(localDir, allMatched, meta);
+      console.log(`→ 写 岗位情报：${webOut.count} 条 → app/dist/job-feed.js（${Math.round(webOut.bytes / 1024)} KB，网页打开即见）`);
     }
   } else {
     console.log('');

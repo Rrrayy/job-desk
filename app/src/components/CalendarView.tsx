@@ -138,7 +138,7 @@ export function CalendarView({ api }: { api: AppApi }) {
 
   return (
     <div className="page">
-      <div className="board-head">
+      <div className={CLS.ao}>
         <h2 className={CLS.am}>面试日历</h2>
         <span className={CLS.ad}>
           {db.interviews.length} 场面试 · {db.events.length} 条日程
