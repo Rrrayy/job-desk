@@ -26,6 +26,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "postbuild": "node scripts/copy-job-feed.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/run-tests.mjs",
