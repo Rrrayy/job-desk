@@ -1,0 +1,281 @@
+# jobdesk v2
+
+**求职管线：把投递当事件流管。** 零依赖、零构建、一条命令启动。
+
+```bash
+node bin/jobdesk.mjs demo      # 灌一批演示数据（进 demo-data/，不碰真实库）
+node bin/jobdesk.mjs serve     # 打开 http://127.0.0.1:5178
+```
+
+不需要 `npm install`，不需要打包，不需要浏览器扩展。数据是 `data/events.jsonl`，能直接打开、能 `git diff`、能给 AI 读。
+
+> 位置：`job-desk/v2/`。旧的 React 单文件 SPA 仍在 `job-desk/app/`，原地保留作参照，等 v2 追平能力后再决定是否删除。
+
+---
+
+## 为什么是事件流
+
+旧版的教训：**状态存字段，历史就丢了。**
+
+一旦 `status` 是可覆盖的字段，就会长出一串必然的 bug：
+
+- 「投递日期」变成独立字段 → 想看却没投的岗位也会被写上日期 → 统计把「看到」当成「投了」
+- 「沉默几天」要单独维护 `lastActivityAt` → 和真实状态对不上
+- 「漏斗」只能按当前状态算 → 中途被覆盖的轨迹永远丢失
+- 「面试第几轮」要手填 → 和实际发生的事脱节
+
+v2 只存三样：**发生了什么**（事件）、**什么时候**（时间戳）、**是哪一条投递**（appId）。
+当前状态、投递日期、沉默天数、漏斗、面试轮次，全部现算。
+
+所以有一条不变量，写死在模型里、测试里、网页体检里：
+
+> **投递日期只可能由「进入 applied」这一件事产生。** 没有第二个入口。
+
+## 用法
+
+```bash
+node bin/jobdesk.mjs add --company 字节跳动 --title "后端开发实习生" --city 上海 --channel 内推
+node bin/jobdesk.mjs move <id> shortlisted
+node bin/jobdesk.mjs move <id> applied --note "官网投的，v3 简历"
+node bin/jobdesk.mjs move <id> interviewing
+node bin/jobdesk.mjs schedule <id> --at 2026-12-10 --what 一面
+
+node bin/jobdesk.mjs list
+node bin/jobdesk.mjs today      # 该干什么：快到点 / 该跟进 / 沉默
+node bin/jobdesk.mjs report     # 漏斗 + 不变量体检
+node bin/jobdesk.mjs check      # CI 用：违规退出码 1
+
+# 岗位池：抓一轮各厂官网
+node bin/jobdesk.mjs scan
+node bin/jobdesk.mjs jobs --new --limit 20
+
+# 模型：任选一个 OpenAI 兼容端点
+node bin/jobdesk.mjs ai --preset deepseek --key sk-xxxx
+node bin/jobdesk.mjs score 3     # 序号来自 jobs，判断这条值不值得投
+```
+
+## 两条打分路径
+
+**不用模型也能给结论**——`match` 是本地关键词匹配，几十毫秒、可复现：
+
+```bash
+node bin/jobdesk.mjs profile init        # 生成 data/profile.json（技能 / 项目栈 / 约束）
+node bin/jobdesk.mjs jd 3 jd.txt         # 把招聘页 JD 正文存下来
+node bin/jobdesk.mjs match 3             # 覆盖 7/8（88%）；缺 消息队列
+```
+
+**要判断（值不值得投、为什么）才用模型**：
+
+```bash
+node bin/jobdesk.mjs score 3 --jd jd.txt
+```
+
+两者分工：`match` 给**事实**（缺哪几项），`score` 给**判断**（该不该投）。
+`score` 会先跑一遍 `match`，把覆盖率作为上下文喂给模型，避免它凭空发挥。
+
+> 为什么要有 `match`：模型要 key、要网络、每次几秒，而且同样的输入可能给不同的答案。
+> 「JD 要求 8 项技术我覆盖 7 项」是个确定性问题，本地算就够了。
+
+## 从「看到」到「投出去」
+
+```bash
+jobdesk scan                 # 1. 抓一轮各厂官网
+jobdesk jobs --new           # 2. 只看新增的
+jobdesk jd 3 jd.txt          # 3. 把这条的 JD 正文存下来
+jobdesk match 3              # 4. 本地算覆盖率：缺哪几项
+jobdesk score 3              # 5. 模型判断该不该投（会带上第 4 步的结果）
+jobdesk resume 3 --max 4     # 6. 按 JD 挑证据，出定向简历（md + 可打印 html）
+jobdesk apply 3 --resume out/xxx.pdf   # 7. 记为已投，同时记下用了哪版简历
+jobdesk follow <id>          # 8. 一周没动静，生成追问话术
+```
+
+第 6 步的取舍：**只重组，不编造**。
+
+- 技能按 JD 提到的顺序重排（HR 从上往下看，前三行决定印象）
+- 每个项目只保留与 JD 最相关的 N 条 bullet
+- 被折叠的内容**不删除**，单独列出来让你核对
+- 一条都不相关的项目**不进正文**——留个空标题只会招来「这个项目你做了什么」
+
+文件落在 `data/resumes/`：`.md` 能贴进任何文档，`.html` 打开就能打印成 PDF。
+
+## 每天自动跑
+
+```bash
+node bin/jobdesk.mjs daily          # 扫一轮 + 写日报到 data/digests/
+node bin/jobdesk.mjs health         # 各源历史：成功率、连续失败、平均耗时
+```
+
+挂计划任务的写法见 [docs/DAILY.md](docs/DAILY.md)。
+
+## 源健康
+
+每轮扫描都会往 `data/health.jsonl` 追加一条记录。为什么要历史而不只看最新一轮：
+
+**偶尔失败一次是正常的（限流、502、对方抽风），连续失败才是真坏了** ——
+这两件事的处置完全不同，而只看最新快照你分不清。
+连续失败 3 次才标红，1–2 次只提示「本轮失败」。
+
+## JD 自动捕获
+
+快手和 Moka 的接口直接给 JD 正文，扫描时会顺手存进 `data/leads/jd.json`——
+**不用再打开页面全选复制**。北森和页面类源不给，那部分仍然要手贴（`jobdesk jd <序号> <文件>`）。
+
+实测七个源 1974 条岗位里，**1048 条**带自动 JD。
+
+## 跨源去重
+
+七个源跑一轮会出现同一个岗位在多个渠道发布（实测 2074 → 1974，合并 100 条）。
+去重键是「公司 + 岗位 + 城市」归一化后比较，括号全半角、空格、`-` 都算同一个字；
+合并时保留**更具体的链接**（详情页 > 主页），并且用另一条补上缺失的薪资与 JD。
+
+## 数据安全
+
+```bash
+node bin/jobdesk.mjs backup              # 整目录备份（每个文件带 sha256）
+node bin/jobdesk.mjs backups             # 列出所有备份 + 完好性校验
+node bin/jobdesk.mjs restore <目录> --force
+```
+
+恢复默认拒绝覆盖已有数据；加 `--force` 时，**会先把当前状态再备份一份**——
+因为「恢复」本身也可能是个错误操作。
+
+## MCP：让 AI 直接调用
+
+```bash
+node bin/jobdesk.mjs mcp        # stdio，JSON-RPC 2.0
+```
+
+八个工具：`scan / jobs / match / score / resume / apply / today / add`。
+走 stdio，所以 Claude Code、Codex、Cursor、Cline、Windsurf 以及任何 MCP 客户端都能接，
+不存在厂商绑定。接入配置见 [docs/MCP.md](docs/MCP.md)。
+
+接上之后可以直接说：「抓一轮岗位，把新增里后端方向的挑出来，算匹配度」——
+模型会自己排 `scan → jobs → match`。
+
+## 跟 GitHub 上高星项目的对比
+见 [docs/GITHUB-COMPARE.md](docs/GITHUB-COMPARE.md)：career-ops / AIHawk / JobSpy / job-ops / careerweaver / ApplyPilot / BossHunter，
+抄了哪些结构、为什么不做自动投递。
+
+## 岗位源
+
+| 源 | 覆盖 | 说明 |
+|---|---|---|
+| 美团招聘官网 | 美团实习岗 | 公开 JSON 接口；`jobType=2` 只要实习 |
+| 北森 SaaS | 多家公司的校招页 | 加公司只改 `sources/tenants.json` |
+| Moka SaaS | 多家公司的校招页 | 同上；Moka 没有实习通道，只有校招 |
+| 快手招聘 | 快手校招 + 实习 | 同一个接口，按 `positionNatureCode` 分通道 |
+| 小红书招聘 | 小红书校招 + 实习 | 双通道；详情页是**真路由**，链接能直接打开 |
+| B站招聘 | B站校招 + 实习 | 需要 csrf + lunar-id 三个头；`workTypeList` 分通道 |
+| 实习僧 | 实习岗 | HTML + **PUA 字形解码**；字体表每次运行现场解（见下） |
+
+### 实习僧的字形表为什么不能烤进代码
+
+站点把数字、大写字母和约 30 个高频汉字换成了 PUA 码位，靠 `@font-face` 渲染。
+直觉做法是把「码位 → 字符」的对照表签进仓库，但**实测这条路是错的**：
+
+字体 URL 带随机参数（`?rand=0.948…`），**每次请求的码位分配都不一样** ——
+同一批 98 个字符映射到 98 个不同的位置。签入的表只对生成它那一次有效，
+拿它硬解得到的是**稳定的乱码**（而且程序不报错）。
+
+所以 `sources/shixiseng.mjs` 每次运行都现场拉字体、现场解表；
+签入的 `shixiseng-glyphs.json` 只是「字体拉不到时的兜底」，并在日志里明说退回了兜底。
+解不出码位时会给警告，而不是把私用字符混进岗位名。
+
+六个源里，**北森和 Moka 是 SaaS 多租户**——加一家公司不改代码，只改 `sources/tenants.json` 的一行。
+
+三种链接质量的差别（这点很容易踩）：
+
+| 情况 | 例子 | 我们的处理 |
+|---|---|---|
+| 详情页真能打开 | 小红书（`/campus/position/<id>` 在路由表里）、B站 | 给岗位详情页 |
+| SPA 空壳，真 id 与瞎编 id 返回字节相同 | 快手、北森 | **给公司校招主页，不给假入口** |
+| 接口压根不给岗位级 URL | Moka | 同上看主页 |
+
+**加一家公司不改代码**：北森填 `{subdomain, portalId, homeUrl}`，Moka 填 `{orgId, label, homeUrl}`。
+
+三个源共用的清洗规则（都在 `sources/common.mjs`，纯函数可测）：
+
+- 届别过滤：标题里写 `2026届` 的校招岗一律丢（当前在招的是明年那届）
+- 陈旧过滤：最后更新超过 270 天丢；`0001-01-01` 这种占位符当「没有时间」处理
+- 方向过滤：实习/校招里只要后端/基础架构/AI 相关，产品、销售、设计不进池
+
+## AI 打分
+
+不输出裸分数。输出三样东西：
+
+```
+投   方向对口，RPC + epoll 的经历直接对得上
+为什么
+  · JD 要求「熟悉 TCP/IP 与多路复用」——你写过 epoll LT/ET
+  · 要求「有分布式项目」——RPC 双节点压测 16623 QPS
+差在哪
+  · 岗位写「熟悉 Go」——简历里没有，但这是加分项不是硬门槛
+```
+
+模型配置只写在 `data/ai.json`，只在点「打分」时把这一条岗位的文本发到你配置的地址。
+没有配置时，打分按钮会明确告诉你缺什么，不会静默失败。
+
+状态机：
+
+```
+收件箱 → 想投 → 已投 → 笔试/测评 → 面试中 → Offer → 归档
+                              ↘ 已挂 / 已放弃 ↗
+```
+
+非法迁移在**数据层**被拒绝（CLI 与网页走同一个校验），不靠按钮隐藏。
+
+## 结构
+
+```
+core/model.mjs    状态机 + fold + 不变量        纯函数，零 IO
+core/views.mjs    今天 / 漏斗 / 沉默            纯函数，零 IO
+store/log.mjs     append-only JSONL             唯一落盘层
+bin/jobdesk.mjs   唯一写入口（CLI）
+server.mjs        本地 HTTP，只监听 127.0.0.1
+web/              只读视图，不写业务逻辑
+test/             node:test，零依赖
+```
+
+规则三条：
+
+1. `web/` 不许有业务逻辑，不许写库。
+2. `cli` 是唯一写入口，所有写操作都变成一条事件。
+3. `core/` 不许 import 任何 IO —— 所以它能用纯函数穷举测试。
+
+## 数据
+
+`./data/events.jsonl`（`JOBDESK_DATA` 可改目录）。一行一个事件：
+
+```json
+{"at":"2026-12-03T13:00:00.000Z","type":"capture","appId":"a_x1","data":{"company":"字节跳动","title":"后端开发实习生"}}
+{"at":"2026-12-03T13:05:00.000Z","type":"transition","appId":"a_x1","from":"inbox","to":"applied"}
+```
+
+备份 = 复制这一个文件。
+
+## 测试
+
+```bash
+npm test       # node --test --test-isolation=none "test/*.test.mjs"
+```
+
+15 条，覆盖：状态机完整性、非法迁移、appliedAt 的产生条件与不可覆盖性、事件乱序、缺字段容错、悬空事件、沉默天数、漏斗口径。
+
+## 路线
+
+- [x] P0 事件溯源骨架：状态机 / fold / 不变量 / CLI / 只读网页
+- [x] P1 岗位源：美团 + 北森 + Moka 多租户，统一 `Source` 接口，产物只进岗位池
+- [x] P2 打分：JD + 画像 → 投/不投 + 理由 + 缺口（不输出裸分）
+- [ ] P3 简历：fact graph + persona 选词
+- [ ] P4 MCP server：让 Claude Code 直接调 `scan` / `score`
+- [ ] P5 更多源：字节 / 腾讯 / 快手 / 小红书（都在旧 `feed/sources/` 里，可平移到 `sources/`）
+
+## 环境备注（重要）
+
+`job-desk/` 根目录曾被标成 **Medium 完整性级别**，导致 Low IL 的进程（我们的 AI 会话）写入被 No-Write-Up 拒绝，只剩「读」和「新建不了」。
+
+`v2/` 已经调到 Low，可正常写。如果其它子目录也要恢复可写，用同一条命令：
+
+```powershell
+icacls "F:\学习\06-求职\简历\求职工具\job-desk" /setintegritylevel '(OI)(CI)Low' /T
+```

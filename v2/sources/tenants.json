@@ -1,0 +1,82 @@
+{
+  "$comment": [
+    "招聘 SaaS 多租户清单。每加一家公司 = 在这里加一行，不改解析器。",
+    "URL 全部来自 2026-11/12 高校就业网公告或站点实测，不是猜的。",
+    "homeUrl 是该公司校招主页（降级为情报源的投递入口）——两家接口都不给岗位级详情页 URL：",
+    "  · Moka 需要 siteId 才能拼 #/job/<uuid>，siteId 无公开接口、且部分租户要登录态；",
+    "  · 北森 /campus/position/<JobAdId> 是 SPA 空壳（真 ID 与瞎编 ID 返回字节完全相同）。",
+    "所以链接列写主页，用户在站内找岗位投递。这是有意的能力降级，见 ARCH §1.1。"
+  ],
+  "moka": [
+    {
+      "orgId": "transwarp",
+      "label": "星环科技",
+      "homeUrl": "https://app.mokahr.com/campus_apply/transwarp",
+      "source": "清华/北大/川大/吉大 2027 届校招简章（四所一致）"
+    },
+    {
+      "orgId": "kehua",
+      "label": "科华集团",
+      "homeUrl": "https://app.mokahr.com/campus_apply/kehua/92510#/jobs",
+      "source": "山东大学生就业平台/矿大(北京)/地大 2027 届校招公告（三所一致）"
+    },
+    {
+      "orgId": "quectel",
+      "label": "移远通信",
+      "homeUrl": "https://app.mokahr.com/campus_apply/quectel",
+      "source": "Moka 校招首页实测 200（2026-12-01）；2027 届秋招面向全球应届生"
+    },
+    {
+      "orgId": "tuyoogame",
+      "label": "途游游戏",
+      "homeUrl": "https://app.mokahr.com/campus_apply/tuyoogame/146219",
+      "source": "安徽艺术学院就业网 2027 届校招公告（网申链接实测 200）"
+    },
+    {
+      "orgId": "zuoyebang",
+      "label": "作业帮",
+      "homeUrl": "https://app.mokahr.com/campus_apply/zuoyebang/144908",
+      "source": "上海交大就业网 2027 届秋招公告（网申链接实测 200）"
+    },
+    {
+      "orgId": "tuhu",
+      "label": "途虎养车",
+      "homeUrl": "https://app.mokahr.com/campus_apply/tuhu/28398",
+      "source": "Moka 在招职位页实测（后端开发-数据方向 2027 届校招）"
+    },
+    {
+      "orgId": "smartmore",
+      "label": "思谋科技",
+      "homeUrl": "https://app.mokahr.com/campus_apply/smartmore/40506",
+      "source": "矿大(北京)/地大就业网 2027 校招简章（工业 AI 智能体）"
+    },
+    {
+      "orgId": "weilandalu",
+      "label": "未岚大陆",
+      "homeUrl": "https://app.mokahr.com/campus_apply/weilandalu",
+      "source": "华南理工就业网 2027 届岗位（AI 原生后端 / C++ / 算法，80 人）"
+    },
+    {
+      "orgId": "bsfit",
+      "label": "邦盛科技",
+      "homeUrl": "https://app.mokahr.com/campus_apply/bsfit/1076",
+      "source": "邦盛科技校招官网 2027 届 Q&A 页（算法/技术类）"
+    }
+  ],
+  "beisen": [
+    {
+      "subdomain": "beisen",
+      "label": "北森（自招）",
+      "homeUrl": "https://beisen.zhiye.com/campus",
+      "portalId": "3721f8ce-6338-4330-95ab-546375f803e6",
+      "source": "站点页面 HTML 实测"
+    },
+    {
+      "subdomain": "yafex",
+      "label": "亚飞电子",
+      "homeUrl": "https://yafex.zhiye.com/campus",
+      "portalId": "759a6015-f2a5-4d0a-96ce-fa3bec94d85e",
+      "source": "站点页面 HTML 实测"
+    }
+  ]
+}

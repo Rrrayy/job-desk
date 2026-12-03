@@ -1,0 +1,35 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "list": [
+      {
+        "campusProjectId": 0,
+        "hotRecruit": 1,
+        "id": 29586,
+        "positionDescription": "负责强化学习训练算法的设计与落地（JD 截短，档 1 不落库）",
+        "positionName": "【B-UP】强化学习训练算法工程师（校招）",
+        "positionTypeName": "算法工程师",
+        "postCodeName": "技术类",
+        "pushTime": "2026-11-09 10:49:06",
+        "recruitType": 1,
+        "workLocation": "北京/上海"
+      },
+      {
+        "campusProjectId": 0,
+        "hotRecruit": 0,
+        "id": 29587,
+        "positionDescription": "参与游戏客户端功能开发与性能优化（JD 截短，档 1 不落库）",
+        "positionName": "  游戏客户端开发实习生（实习）  ",
+        "positionTypeName": "客户端开发工程师",
+        "postCodeName": "游戏类",
+        "pushTime": "2026-11-08 09:30:00",
+        "recruitType": 1,
+        "workLocation": "上海"
+      }
+    ],
+    "pages": 1,
+    "size": 100,
+    "total": 83
+  }
+}

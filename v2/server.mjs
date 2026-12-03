@@ -1,0 +1,297 @@
+/**
+ * server.mjs —— 本地 HTTP 服务。零依赖，只用 node:http。
+ *
+ * 网页是只读视图：它只发两类请求 —— GET /api/state 和 POST /api/events。
+ * 所有写入都还原成一条事件，跟 CLI 走同一个 appendEvent。
+ *
+ * 只监听 127.0.0.1，不接受外部连接。
+ */
+
+import { createServer } from 'node:http';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { appendEvent, newId, readEvents } from './store/log.mjs';
+import { commitScan, readLeads } from './store/leads.mjs';
+import { scanAll } from './sources/registry.mjs';
+import { AiError, chat, loadAiConfig } from './core/ai.mjs';
+import { buildScoreMessages, parseScore } from './core/score.mjs';
+import { fold, canTransition, LABEL, STATES, nextStates, checkInvariants } from './core/model.mjs';
+import { snapshot } from './core/views.mjs';
+import { buildDigest } from './core/digest.mjs';
+import { describeHealth, readHealth, summarizeHealth } from './store/health.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const WEB = join(HERE, 'web');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+};
+
+/** 只允许这几个文件被静态读取，杜绝路径穿越。 */
+const STATIC = new Map([
+  ['/', 'index.html'],
+  ['/index.html', 'index.html'],
+  ['/app.js', 'app.js'],
+  ['/styles.css', 'styles.css'],
+]);
+
+function json(res, status, body) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  });
+  res.end(text);
+}
+
+function readBody(req) {
+  return new Promise((resolvePromise, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > 256 * 1024) {
+        reject(new Error('请求体过大'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolvePromise(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+export function buildState(logFile, silenceDays = 7) {
+  const { events, bad } = readEvents(logFile);
+  const apps = fold(events);
+  const data = snapshot(events, apps, { now: new Date().toISOString(), silenceDays });
+  return { ...data, bad, states: STATES, labels: LABEL, edges: Object.fromEntries(STATES.map((s) => [s, nextStates(s)])), invariants: checkInvariants(apps) };
+}
+
+function readScores(dataDir) {
+  const file = join(dataDir, 'leads', 'scores.json');
+  if (!existsSync(file)) return {};
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function writeScores(dataDir, value) {
+  const file = join(dataDir, 'leads', 'scores.json');
+  mkdirSync(join(dataDir, 'leads'), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+}
+
+/** 日报落盘，和 CLI 的 daily 写在同一个位置 —— 两边跑的应该是同一份文件。 */
+function writeDigest(dataDir, day, markdown) {
+  const dir = join(dataDir, 'digests');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${day}.md`), markdown, 'utf8');
+}
+
+function buildLeads(dataDir) {
+  const { generatedAt, sources, total, leads } = readLeads(dataDir);
+  return { generatedAt, sources, total: total ?? leads.length, leads, scores: readScores(dataDir) };
+}
+
+/** 画像：优先 data/profile.md，否则用一句话兜底。 */
+function profileText(dataDir) {
+  const file = join(dataDir, 'profile.md');
+  if (existsSync(file)) return readFileSync(file, 'utf8');
+  return '南京邮电大学计算机科学与技术本科，2028 届；C++17/20、Linux、epoll、多线程、RPC；Python/FastAPI；PostgreSQL/Redis。可 2027-01 起连续实习 6 个月。';
+}
+
+export function startServer({ port = 5178, logFile, dataDir }) {
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+
+      if (req.method === 'GET' && url.pathname === '/api/state') {
+        json(res, 200, buildState(logFile));
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/leads') {
+        json(res, 200, buildLeads(dataDir));
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/health') {
+        const rounds = readHealth(dataDir);
+        const summary = summarizeHealth(rounds);
+        const entries = Object.values(summary).map((entry) => ({ ...entry, health: describeHealth(entry) }));
+        json(res, 200, { rounds: rounds.length, from: rounds[0]?.at ?? null, to: rounds.at(-1)?.at ?? null, sources: entries });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/daily') {
+        const { leads, report } = await scanAll({});
+        commitScan(dataDir, leads, { report });
+        const { leads: pool } = readLeads(dataDir);
+        const { events } = readEvents(logFile);
+        const { markdown, stats } = buildDigest({ apps: fold(events), leads: pool, report, now: new Date() });
+        writeDigest(dataDir, stats.day, markdown);
+        json(res, 200, { markdown, stats });
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/digest') {
+        const { leads } = readLeads(dataDir);
+        const { events } = readEvents(logFile);
+        const { markdown, stats } = buildDigest({
+          apps: fold(events),
+          leads,
+          now: new Date(),
+          scanNote: '（现算的，不含抓取明细；点「跑一次」会连抓取一起做）',
+        });
+        json(res, 200, { markdown, stats });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/scan') {
+        const { leads, report } = await scanAll({});
+        const result = commitScan(dataDir, leads, { report });
+        json(res, 200, { ...result, report });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/apply') {
+        const raw = await readBody(req);
+        let body;
+        try {
+          body = JSON.parse(raw);
+        } catch {
+          json(res, 400, { error: '不是合法 JSON' });
+          return;
+        }
+        const { leads } = readLeads(dataDir);
+        const lead = leads.find((item) => item.key === body?.key);
+        if (!lead) {
+          json(res, 404, { error: '岗位池里没有这条' });
+          return;
+        }
+        const appId = newId();
+        appendEvent(logFile, {
+          type: 'capture',
+          appId,
+          data: { company: lead.company, title: lead.title, city: lead.city, url: lead.url, channel: lead.channel, kind: lead.kind },
+        });
+        appendEvent(logFile, { type: 'transition', appId, from: 'inbox', to: 'applied' });
+        json(res, 200, buildState(logFile));
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/score') {
+        const raw = await readBody(req);
+        let body;
+        try {
+          body = JSON.parse(raw);
+        } catch {
+          json(res, 400, { error: '不是合法 JSON' });
+          return;
+        }
+        const { leads } = readLeads(dataDir);
+        const lead = leads.find((item) => item.key === body?.key);
+        if (!lead) {
+          json(res, 404, { error: '岗位池里没有这条' });
+          return;
+        }
+        const config = loadAiConfig(dataDir);
+        if (!config) {
+          json(res, 400, { error: '还没配置模型：终端里跑 jobdesk ai --preset deepseek --key sk-xxx' });
+          return;
+        }
+        try {
+          const content = await chat(config, buildScoreMessages(lead, profileText(dataDir)), { json: true });
+          const score = parseScore(content);
+          const scores = readScores(dataDir);
+          scores[lead.key] = { ...score, at: new Date().toISOString(), model: config.model };
+          writeScores(dataDir, scores);
+          json(res, 200, { key: lead.key, score });
+        } catch (error) {
+          json(res, 400, { error: error instanceof AiError ? error.message : String(error?.message ?? error) });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/events') {
+        const raw = await readBody(req);
+        let body;
+        try {
+          body = JSON.parse(raw);
+        } catch {
+          json(res, 400, { error: '不是合法 JSON' });
+          return;
+        }
+        const error = validateEvent(body, logFile);
+        if (error) {
+          json(res, 400, { error });
+          return;
+        }
+        appendEvent(logFile, body);
+        json(res, 200, buildState(logFile));
+        return;
+      }
+
+      const file = STATIC.get(url.pathname);
+      if (req.method === 'GET' && file) {
+        const content = readFileSync(join(WEB, file));
+        res.writeHead(200, { 'content-type': MIME[file.slice(file.lastIndexOf('.'))] ?? 'application/octet-stream', 'cache-control': 'no-store' });
+        res.end(content);
+        return;
+      }
+
+      json(res, 404, { error: '没有这个路径' });
+    } catch (error) {
+      json(res, 500, { error: String(error?.message ?? error) });
+    }
+  });
+
+  return new Promise((resolvePromise) => {
+    server.listen(port, '127.0.0.1', () => {
+      const address = `http://127.0.0.1:${port}`;
+      console.log(`\n  jobdesk 已启动  ${address}`);
+      console.log(`  数据：${dataDir ?? logFile}`);
+      console.log('  Ctrl+C 停止\n');
+      resolvePromise({ server, address });
+    });
+  });
+}
+
+/** 写入前的校验：只信任事件，不信任网页传来的状态。 */
+export function validateEvent(body, logFile) {
+  if (!body || typeof body !== 'object') return '事件必须是对象';
+  if (body.type === 'capture') {
+    const company = String(body.data?.company ?? '').trim();
+    const title = String(body.data?.title ?? '').trim();
+    if (!company || !title) return '公司名和岗位名不能都空';
+    if (!body.appId) return 'capture 需要 appId';
+    return null;
+  }
+  if (body.type === 'transition') {
+    if (!body.appId) return 'transition 需要 appId';
+    if (!STATES.includes(body.to)) return `未知状态：${body.to}`;
+    const { events } = readEvents(logFile);
+    const app = fold(events).find((item) => item.id === body.appId);
+    if (!app) return '找不到这条投递';
+    if (!canTransition(app.status, body.to)) return `不允许 ${app.status} → ${body.to}`;
+    return null;
+  }
+  if (body.type === 'note') {
+    if (!body.appId || !String(body.data?.text ?? '').trim()) return 'note 需要 appId 和内容';
+    return null;
+  }
+  if (body.type === 'schedule') {
+    if (!body.appId || !/^\d{4}-\d{2}-\d{2}/.test(String(body.data?.at ?? ''))) return 'schedule 需要合法日期';
+    return null;
+  }
+  return `未知事件类型：${body.type}`;
+}

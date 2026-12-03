@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>jobdesk · 求职管线</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="rail">
+        <div class="brand">
+          <span class="mark"></span>
+          <div>
+            <b>jobdesk</b>
+            <em>job pipeline</em>
+          </div>
+        </div>
+
+        <nav class="nav" id="tabs">
+          <button class="nav-item is-active" data-view="today">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.2" /><path d="M8 1.2v2M8 12.8v2M1.2 8h2M12.8 8h2" /></svg>
+            <span>今天</span>
+            <i data-badge="today"></i>
+          </button>
+          <button class="nav-item" data-view="board">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="3.4" height="10" rx="1" /><rect x="6.3" y="3" width="3.4" height="6.5" rx="1" /><rect x="10.6" y="3" width="3.4" height="8.5" rx="1" /></svg>
+            <span>看板</span>
+            <i data-badge="board"></i>
+          </button>
+          <button class="nav-item" data-view="jobs">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h6" /></svg>
+            <span>岗位池</span>
+            <i data-badge="jobs"></i>
+          </button>
+          <button class="nav-item" data-view="funnel">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 3h11.2L9.4 8.6V13l-2.8-1.6V8.6z" /></svg>
+            <span>漏斗</span>
+          </button>
+          <button class="nav-item" data-view="daily">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2.4" width="10" height="11.2" rx="1.4" /><path d="M5.4 6h5.2M5.4 8.6h5.2M5.4 11.2h3" /></svg>
+            <span>日报</span>
+          </button>
+        </nav>
+
+        <div class="rail-foot" id="rail-foot"></div>
+      </aside>
+
+      <main class="main">
+        <header class="page-head">
+          <div class="page-title">
+            <h1 id="page-title">今天</h1>
+            <p id="page-sub"></p>
+          </div>
+          <button class="btn primary" id="open-add">
+            记一条
+            <kbd>⌘K</kbd>
+          </button>
+        </header>
+        <div id="app"></div>
+      </main>
+    </div>
+
+    <dialog id="add-dialog">
+      <form id="add-form">
+        <h2>记一条岗位</h2>
+        <p class="hint">先进「收件箱」。真正投出去的时候再点「已投」——投递日期只能由那一步产生。</p>
+        <label>公司<input name="company" required placeholder="字节跳动" autocomplete="off" /></label>
+        <label>岗位<input name="title" required placeholder="后端开发实习生（基础架构）" autocomplete="off" /></label>
+        <div class="grid-2">
+          <label>城市<input name="city" placeholder="上海" autocomplete="off" /></label>
+          <label>渠道<input name="channel" placeholder="内推 / 官网" autocomplete="off" /></label>
+        </div>
+        <label>链接<input name="url" placeholder="https://…" autocomplete="off" /></label>
+        <menu>
+          <button type="button" class="btn ghost" id="add-cancel">取消</button>
+          <button type="button" class="btn primary" id="add-submit">保存</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

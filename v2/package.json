@@ -1,0 +1,19 @@
+{
+  "name": "jobdesk",
+  "version": "2.0.0",
+  "private": true,
+  "description": "求职管线：把投递当事件流管。零依赖、零构建、一条命令启动。",
+  "type": "module",
+  "bin": {
+    "jobdesk": "bin/jobdesk.mjs"
+  },
+  "scripts": {
+    "start": "node bin/jobdesk.mjs serve",
+    "test": "node --test --test-isolation=none \"test/*.test.mjs\"",
+    "demo": "node bin/jobdesk.mjs demo"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

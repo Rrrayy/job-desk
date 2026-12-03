@@ -1,0 +1,707 @@
+/**
+ * web/app.js —— 只读视图。不写业务逻辑，不存状态。
+ *
+ * 所有数据来自 /api/state 与 /api/leads；所有写入都是一条事件，走 /api/events。
+ * 这里只有渲染和交互，业务规则（状态机、不变量、打分口径）都在 core/。
+ */
+
+const appEl = document.getElementById('app');
+const tabsEl = document.getElementById('tabs');
+const dialog = document.getElementById('add-dialog');
+const form = document.getElementById('add-form');
+const titleEl = document.getElementById('page-title');
+const subEl = document.getElementById('page-sub');
+const footEl = document.getElementById('rail-foot');
+
+const TITLES = {
+  today: ['今天', '只显示该动手的事'],
+  board: ['看板', '每条投递走到哪一步了'],
+  jobs: ['岗位池', '各厂官网抓来的在招岗位'],
+  funnel: ['漏斗', '转化率与口径是否自洽'],
+  daily: ['日报', '这一轮抓到了什么、今天该做什么'],
+};
+
+let current = 'today';
+let state = null;
+let leadsState = null;
+let dailyState = null;
+let healthState = null;
+let query = '';
+let jobFilter = 'all';
+
+/** 一次把四份数据都刷新。避免「点了按钮之后有的地方更新了、有的还是旧的」。 */
+async function refreshAll() {
+  const [nextState, nextLeads, nextDaily, nextHealth] = await Promise.all([
+    api('/api/state'),
+    api('/api/leads').catch(() => null),
+    api('/api/digest').catch(() => null),
+    api('/api/health').catch(() => null),
+  ]);
+  state = nextState;
+  leadsState = nextLeads;
+  dailyState = nextDaily;
+  healthState = nextHealth;
+  render();
+}
+
+/* ------------------------------ 基础工具 ------------------------------ */
+
+function el(tag, props = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = value;
+    else if (key === 'style') node.setAttribute('style', value);
+    else if (key.startsWith('on')) node.addEventListener(key.slice(2).toLowerCase(), value);
+    else node.setAttribute(key, value);
+  }
+  for (const child of [].concat(children)) if (child) node.append(child);
+  return node;
+}
+
+function toast(message, bad = false) {
+  document.querySelectorAll('.toast').forEach((node) => node.remove());
+  const node = el('div', { class: `toast${bad ? ' bad' : ''}`, text: message });
+  document.body.append(node);
+  setTimeout(() => node.remove(), 2800);
+}
+
+async function api(path, init) {
+  const res = await fetch(path, init);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
+  return body;
+}
+
+function postJson(path, payload) {
+  return api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+}
+
+/** 公司名 → 稳定的色相。同一家公司每次都是同一个颜色。 */
+function hue(text) {
+  let h = 0;
+  for (const ch of String(text)) h = (h * 31 + ch.codePointAt(0)) % 360;
+  return h;
+}
+
+function avatar(name, size = 34) {
+  const text = String(name ?? '?').trim().slice(0, 1) || '?';
+  const h = hue(name);
+  return el('div', {
+    class: 'avatar',
+    text,
+    style: `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.4)}px;border-radius:${Math.round(size * 0.27)}px;background:hsl(${h} 42% 38%)`,
+  });
+}
+
+const LABEL = () => state?.labels ?? {};
+const EDGES = (status) => state?.edges?.[status] ?? [];
+
+/* ------------------------------ 今天 ------------------------------ */
+
+function daysSince(iso) {
+  const a = Date.parse(iso);
+  if (Number.isNaN(a)) return 0;
+  return Math.floor((Date.now() - a) / 86400000);
+}
+
+function scriptPanel(app) {
+  return el('div', { class: 'score-panel warn' }, [
+    el('div', { class: 'line' }, [
+      el('span', { class: 'pill warn', text: '追问话术' }),
+      el('span', { class: 'sum', text: '复制后改两句就能发' }),
+      el('div', { class: 'spacer' }),
+      el('button', {
+        class: 'mini',
+        text: '复制',
+        onclick: async () => {
+          try {
+            await navigator.clipboard.writeText(app.script);
+            toast('已复制');
+          } catch {
+            toast('浏览器不让复制，手动选中吧', true);
+          }
+        },
+      }),
+    ]),
+    el('pre', { class: 'script', text: app.script }),
+  ]);
+}
+
+function rowFor(app, pill, actions) {
+  const acts = el('div', { class: 'acts' });
+  for (const next of actions) {
+    acts.append(
+      el('button', {
+        class: `mini${next === 'rejected' || next === 'withdrawn' ? ' danger' : ''}`,
+        text: LABEL()[next] ?? next,
+        onclick: () => move(app.id, next),
+      }),
+    );
+  }
+
+  const row = el('div', { class: 'row' }, [
+    avatar(app.company),
+    el('div', { class: 'who' }, [el('b', { text: app.company }), el('span', { text: app.title })]),
+    el('div', { class: 'spacer' }),
+    pill,
+    acts,
+  ]);
+
+  if (app.script) {
+    acts.append(
+      el('button', {
+        class: 'mini',
+        text: '话术',
+        onclick: (event) => {
+          const existing = row.querySelector('.score-panel');
+          if (existing) {
+            existing.remove();
+            event.target.textContent = '话术';
+            return;
+          }
+          row.append(scriptPanel(app));
+          event.target.textContent = '收起';
+        },
+      }),
+    );
+  }
+
+  return row;
+}
+
+function renderToday() {
+  const { due, follow, silence } = state.today;
+  const wrap = el('div');
+  const total = due.length + follow.length + silence.length;
+
+  if (!total) {
+    return el('div', { class: 'empty' }, [
+      el('b', { text: '今天没有待办' }),
+      el('span', { text: '要么去岗位池记一条新的，要么去追问一家沉默的。' }),
+      el('button', { class: 'btn', text: '打开岗位池', onclick: () => switchView('jobs') }),
+    ]);
+  }
+
+  const groups = [
+    ['快到点', 'bad', due, (app) => el('span', { class: `pill ${app.daysLeft < 0 ? 'bad' : 'warn'}`, text: app.daysLeft < 0 ? `已过 ${-app.daysLeft} 天` : `还剩 ${app.daysLeft} 天` }), ['interviewing', 'rejected']],
+    ['面试中 · 该跟进', 'warn', follow, (app) => el('span', { class: 'pill warn', text: `${app.quiet} 天没动` }), ['offer', 'rejected']],
+    ['投出去没动静', '', silence, (app) => el('span', { class: 'pill', text: `沉默 ${app.quiet} 天` }), ['interviewing', 'rejected']],
+  ];
+
+  for (const [name, tone, list, pillOf, actions] of groups) {
+    if (!list.length) continue;
+    const rows = el('div', { class: 'list' });
+    for (const app of list) rows.append(rowFor(app, pillOf(app), actions));
+    wrap.append(
+      el('section', { class: 'section' }, [
+        el('h2', { class: 'section-head' }, [el('i', { class: `dot ${tone}` }), name, el('span', { class: 'n', text: String(list.length) })]),
+        rows,
+      ]),
+    );
+  }
+  return wrap;
+}
+
+/* ------------------------------ 看板 ------------------------------ */
+
+function boardCard(app) {
+  const quiet = daysSince(app.lastEventAt);
+  const meta = el('div', { class: 'meta' });
+  if (app.city) meta.append(el('span', { class: 'pill', text: app.city }));
+  if (app.appliedAt) meta.append(el('span', { class: 'pill', text: `投 ${app.appliedAt.slice(5, 10)}` }));
+  if (app.rounds) meta.append(el('span', { class: 'pill warn', text: `第 ${app.rounds} 轮` }));
+  if (quiet >= 7 && app.status !== 'archived') meta.append(el('span', { class: 'pill', text: `静 ${quiet}d` }));
+
+  const acts = el('div', { class: 'acts' });
+  for (const next of EDGES(app.status)) {
+    acts.append(
+      el('button', {
+        class: `mini${next === 'rejected' || next === 'withdrawn' ? ' danger' : ''}`,
+        text: LABEL()[next] ?? next,
+        onclick: () => move(app.id, next),
+      }),
+    );
+  }
+
+  return el('article', { class: 'card' }, [
+    el('div', { class: 'top' }, [avatar(app.company, 22), el('h3', { text: app.company })]) ,
+    el('div', { class: 'sub', text: app.title }),
+    meta.children.length ? meta : null,
+    acts,
+  ]);
+}
+
+function renderBoard() {
+  const board = el('div', { class: 'board' });
+  for (const status of state.states) {
+    const list = state.apps.filter((app) => app.status === status);
+    if (!list.length && status !== 'inbox') continue;
+
+    const body = el('div', { class: 'col-body' });
+    if (!list.length) body.append(el('div', { class: 'empty', text: '空' }));
+    for (const app of list) body.append(boardCard(app));
+
+    board.append(
+      el('section', { class: 'col' }, [
+        el('div', { class: 'col-head' }, [el('span', { text: LABEL()[status] }), el('span', { class: 'count', text: String(list.length) })]),
+        body,
+      ]),
+    );
+  }
+  return board;
+}
+
+/* ------------------------------ 岗位池 ------------------------------ */
+
+function filteredLeads() {
+  const all = leadsState?.leads ?? [];
+  return all.filter((lead) => {
+    if (jobFilter === 'new' && !lead.isNew) return false;
+    if (jobFilter === 'intern' && lead.kind !== 'intern') return false;
+    if (jobFilter === 'campus' && lead.kind !== 'campus') return false;
+    if (query) {
+      const text = `${lead.company}${lead.title}${lead.city}`.toLowerCase();
+      if (!text.includes(query.toLowerCase())) return false;
+    }
+    return true;
+  });
+}
+
+function scorePanel(key) {
+  const score = leadsState?.scores?.[key];
+  if (!score) return null;
+  const tone = score.verdict === '投' ? 'ok' : score.verdict === '不投' ? 'bad' : 'warn';
+  return el('div', { class: `score-panel ${tone}` }, [
+    el('div', { class: 'line' }, [el('span', { class: `pill ${tone}`, text: score.verdict }), el('span', { class: 'sum', text: score.summary || '' })]),
+    score.why?.length ? el('ul', {}, score.why.map((line) => el('li', { text: line }))) : null,
+    score.gaps?.length ? el('ul', { class: 'gaps' }, score.gaps.map((line) => el('li', { text: `缺口 · ${line}` }))) : null,
+  ]);
+}
+
+function isApplied(lead) {
+  const key = `${lead.company}|${lead.title}`.toLowerCase().trim();
+  return (state?.apps ?? []).some((app) => `${app.company}|${app.title}`.toLowerCase().trim() === key);
+}
+
+function jobRow(lead) {
+  const already = isApplied(lead);
+  const acts = el('div', { class: 'acts', style: 'opacity:1' }, [
+    el('button', {
+      class: 'mini',
+      text: leadsState?.scores?.[lead.key] ? '重新打分' : '打分',
+      onclick: async (event) => {
+        const btn = event.target;
+        btn.disabled = true;
+        btn.textContent = '问模型中…';
+        try {
+          await postJson('/api/score', { key: lead.key });
+          leadsState = await api('/api/leads');
+          render();
+        } catch (error) {
+          toast(error.message, true);
+          btn.disabled = false;
+          btn.textContent = '打分';
+        }
+      },
+    }),
+    already
+      ? el('span', { class: 'pill ok', text: '已投' })
+      : el('button', {
+          class: 'mini',
+          text: '投了',
+          onclick: async () => {
+            try {
+              state = await postJson('/api/apply', { key: lead.key });
+              render();
+              toast(`已记为已投：${lead.company}`);
+            } catch (error) {
+              toast(error.message, true);
+            }
+          },
+        }),
+    already
+      ? null
+      : el('button', {
+          class: 'mini',
+          text: '先记着',
+          onclick: async () => {
+            try {
+              const appId = `a_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+              await postJson('/api/events', {
+                type: 'capture',
+                appId,
+                data: { company: lead.company, title: lead.title, city: lead.city, url: lead.url, channel: lead.channel },
+              });
+              await postJson('/api/events', { type: 'transition', appId, to: 'shortlisted' });
+              state = await api('/api/state');
+              render();
+              toast(`已加入想投：${lead.company}`);
+            } catch (error) {
+              toast(error.message, true);
+            }
+          },
+        }),
+    lead.url ? el('a', { class: 'mini', href: lead.url, target: '_blank', rel: 'noreferrer', text: '打开' }) : null,
+  ]);
+
+  return el('div', { class: 'row job-row' }, [
+    avatar(lead.company),
+    el('div', { class: 'who' }, [
+      el('b', { text: lead.company }),
+      el('span', { text: [lead.title, lead.city, lead.salary].filter(Boolean).join(' · ') }),
+    ]),
+    lead.isNew ? el('span', { class: 'pill ok', text: 'NEW' }) : null,
+    el('span', { class: 'pill', text: lead.kind === 'intern' ? '实习' : lead.kind === 'campus' ? '校招' : '—' }),
+    el('div', { class: 'spacer' }),
+    acts,
+    scorePanel(lead.key),
+  ]);
+}
+
+function renderJobs() {
+  if (!leadsState) {
+    return el('div', { class: 'skeleton' }, [el('i'), el('i'), el('i'), el('i')]);
+  }
+
+  const list = filteredLeads();
+  const toolbar = el('div', { class: 'toolbar' }, [
+    el('div', { class: 'search' }, [
+      el('span', { class: 'dot' }),
+      el('input', {
+        placeholder: '搜公司 / 岗位 / 城市',
+        value: query,
+        oninput: (event) => {
+          query = event.target.value;
+          const rows = document.getElementById('job-list');
+          if (rows) rows.replaceWith(renderJobList());
+        },
+      }),
+    ]),
+    ['all', 'new', 'intern', 'campus'].map((key, index) =>
+      el('button', {
+        class: `chip${jobFilter === key ? ' on' : ''}`,
+        text: ['全部', '新增', '实习', '校招'][index],
+        onclick: () => {
+          jobFilter = key;
+          render();
+        },
+      }),
+    ),
+    el('div', { class: 'spacer' }),
+    el('button', {
+      class: 'btn',
+      text: '重新抓取',
+      onclick: async (event) => {
+        const btn = event.target;
+        btn.disabled = true;
+        btn.textContent = '抓取中…';
+        try {
+          const result = await postJson('/api/scan', {});
+          leadsState = await api('/api/leads');
+          toast(`抓取完成：${result.total} 条，新增 ${result.added}`);
+          render();
+        } catch (error) {
+          toast(error.message, true);
+          btn.disabled = false;
+          btn.textContent = '重新抓取';
+        }
+      },
+    }),
+  ]);
+
+  return el('div', {}, [
+    toolbar,
+    leadsState.generatedAt
+      ? el('p', { class: 'page-sub', style: 'margin:0 0 12px;color:var(--text-3);font-size:12px' }, [
+          `上次抓取 ${leadsState.generatedAt.slice(0, 16).replace('T', ' ')} · 共 ${leadsState.total ?? list.length} 条 · 当前显示 ${list.length} 条`,
+        ])
+      : null,
+    renderJobList(),
+  ]);
+}
+
+function renderJobList() {
+  const list = filteredLeads();
+  const wrap = el('div', { class: 'list', id: 'job-list' });
+  if (!list.length) {
+    wrap.append(
+      el('div', { class: 'empty' }, [
+        el('b', { text: leadsState?.leads?.length ? '没有符合条件的岗位' : '岗位池是空的' }),
+        el('span', { text: leadsState?.leads?.length ? '换个筛选或清空搜索词。' : '点「重新抓取」，或者终端跑 jobdesk scan。' }),
+      ]),
+    );
+    return wrap;
+  }
+  for (const lead of list) wrap.append(jobRow(lead));
+  return wrap;
+}
+
+/* ------------------------------ 漏斗 ------------------------------ */
+
+function renderFunnel() {
+  const { counts, total, applied, interviewed, offered, interviewRate } = state.funnel;
+  const max = Math.max(1, ...Object.values(counts));
+
+  const kpis = el('div', { class: 'kpis' }, [
+    el('div', { class: 'kpi' }, [el('b', { text: String(total) }), el('span', { text: '总记入' })]),
+    el('div', { class: 'kpi' }, [el('b', { text: String(applied) }), el('span', { text: '已投' })]),
+    el('div', { class: 'kpi' }, [el('b', { text: String(interviewed) }), el('span', { text: '进面' })]),
+    el('div', { class: 'kpi' }, [el('b', { text: `${Math.round(interviewRate * 100)}%` }), el('span', { text: '简历 → 面试' })]),
+  ]);
+
+  const bars = el('div', { class: 'bars' });
+  for (const status of state.states) {
+    if (!counts[status]) continue;
+    bars.append(
+      el('div', { class: 'bar' }, [
+        el('span', { class: 'label', text: LABEL()[status] }),
+        el('div', { class: 'track' }, [el('div', { class: 'fill', style: `width:${(counts[status] / max) * 100}%` })]),
+        el('span', { class: 'num', text: String(counts[status]) }),
+      ]),
+    );
+  }
+
+  const health = el('div', { class: 'health' }, [
+    el('i', { class: `dot ${state.invariants.length ? 'bad' : 'ok'}` }),
+    state.invariants.length
+      ? el('span', { text: `不变量违规 ${state.invariants.length} 条：${state.invariants[0]}` })
+      : el('span', { text: '不变量全部成立 —— 投递日期只可能由「已投」这一步产生' }),
+  ]);
+
+  return el('div', {}, [kpis, bars, health, offered ? el('p', { class: 'page-sub', text: `已有 ${offered} 个 Offer` }) : null]);
+}
+
+/* ------------------------------ 日报 ------------------------------ */
+
+/**
+ * 极简 markdown 渲染：只认这次真正会用到的四种语法（标题 / 列表 / 粗体 / 段落）。
+ *
+ * 不引 markdown 库有两个理由：一是这个项目零依赖；二是**渲染别人写的 markdown 是 XSS 入口**。
+ * 这里全部走 textContent，一个 innerHTML 都没有 —— 岗位名里出现 `<script>` 也只是文本。
+ */
+function renderMarkdown(markdown) {
+  const wrap = el('div', { class: 'md' });
+  let list = null;
+
+  for (const raw of String(markdown ?? '').split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    if (!line.trim()) {
+      list = null;
+      continue;
+    }
+    if (line.startsWith('### ')) {
+      list = null;
+      wrap.append(el('h3', { text: line.slice(4) }));
+    } else if (line.startsWith('## ')) {
+      list = null;
+      wrap.append(el('h2', { text: line.slice(3) }));
+    } else if (line.startsWith('# ')) {
+      list = null;
+      wrap.append(el('h1', { text: line.slice(2) }));
+    } else if (line.startsWith('- ')) {
+      if (!list) {
+        list = el('ul');
+        wrap.append(list);
+      }
+      list.append(el('li', { text: line.slice(2) }));
+    } else {
+      list = null;
+      wrap.append(el('p', { text: line }));
+    }
+  }
+  return wrap;
+}
+
+function sourceCard(item) {
+  const ok = item.ok !== false;
+  const health = item.health ?? null;
+  const level = ok ? (item.warning ? 'warn' : 'ok') : 'bad';
+  const streak = health?.consecutiveFailures;
+
+  return el('div', { class: `src ${level}` }, [
+    el('div', { class: 'src-top' }, [
+      el('i', { class: `dot ${level}` }),
+      el('b', { text: item.label }),
+      el('span', { class: 'n', text: ok ? String(item.count ?? 0) : '失败' }),
+    ]),
+    el('div', { class: 'src-sub', text: ok ? `${item.ms ?? 0}ms${item.stale ? ` · 剔除陈旧 ${item.stale}` : ''}` : item.error ?? '' }),
+    health && streak > 0 ? el('div', { class: 'src-warn', text: `连续失败 ${streak} 次` }) : null,
+    item.warning ? el('div', { class: 'src-warn', text: `⚠ ${item.warning}` }) : null,
+    health && streak === 0 ? el('div', { class: 'src-sub', text: `近 ${health.runs} 轮成功率 ${Math.round((health.okRate ?? 0) * 100)}%` }) : null,
+  ]);
+}
+
+function renderDaily() {
+  if (!dailyState) return el('div', { class: 'skeleton' }, [el('i'), el('i'), el('i')]);
+
+  // 健康历史按 id 索引，贴到本轮报告上 —— 这样每张卡既能看「这轮怎样」，也能看「这阵子怎样」
+  const healthById = new Map((healthState?.sources ?? []).map((entry) => [entry.id, entry]));
+  const report = (dailyState.stats?.sources ?? []).map((item) => ({ ...item, health: healthById.get(item.id) ?? null }));
+
+  const toolbar = el('div', { class: 'toolbar' }, [
+    el('button', {
+      class: 'btn',
+      text: '跑一次（抓取 + 出简报）',
+      onclick: async (event) => {
+        const btn = event.target;
+        btn.disabled = true;
+        btn.textContent = '抓取中…';
+        try {
+          await postJson('/api/daily', {});
+          await refreshAll();
+          toast('简报已更新');
+        } catch (error) {
+          toast(error.message, true);
+          btn.disabled = false;
+          btn.textContent = '跑一次（抓取 + 出简报）';
+        }
+      },
+    }),
+    el('div', { class: 'spacer' }),
+    el('span', { class: 'pill', text: `${dailyState.stats?.todo ?? 0} 件待办` }),
+    el('span', { class: 'pill ok', text: `新岗位 ${dailyState.stats?.newLeads ?? 0}` }),
+    healthState?.rounds ? el('span', { class: 'pill', text: `${healthState.rounds} 轮记录` }) : null,
+  ]);
+
+  const sources = report.length
+    ? el('section', { class: 'section' }, [
+        el('h2', { class: 'section-head' }, ['源状态', el('span', { class: 'n', text: String(report.length) })]),
+        el('div', { class: 'src-grid' }, report.map(sourceCard)),
+      ])
+    : null;
+
+  return el('div', {}, [toolbar, sources, el('section', { class: 'section' }, [renderMarkdown(dailyState.markdown)])]);
+}
+
+/* ------------------------------ 渲染 ------------------------------ */
+
+function renderChrome() {
+  const [title, sub] = TITLES[current] ?? TITLES.today;
+  titleEl.textContent = title;
+  subEl.textContent = sub;
+
+  for (const item of tabsEl.querySelectorAll('.nav-item')) {
+    item.classList.toggle('is-active', item.dataset.view === current);
+  }
+
+  const todayCount = state ? state.today.due.length + state.today.follow.length + state.today.silence.length : 0;
+  const badges = { today: todayCount, board: state?.apps.length ?? 0, jobs: leadsState ? (leadsState.total ?? leadsState.leads.length) : 0 };
+  for (const node of tabsEl.querySelectorAll('[data-badge]')) {
+    const value = badges[node.dataset.badge];
+    node.textContent = value ? String(value) : '';
+  }
+
+  if (state) {
+    footEl.replaceChildren(
+      el('div', { text: `${state.apps.length} 条投递 · ${state.events} 条事件` }),
+      el('div', { text: '数据只在本地 · data/events.jsonl' }),
+    );
+  }
+}
+
+async function render() {
+  if (!state) return;
+  if (current === 'jobs' && !leadsState) {
+    appEl.replaceChildren(el('div', { class: 'skeleton' }, [el('i'), el('i'), el('i')]));
+    try {
+      leadsState = await api('/api/leads');
+    } catch (error) {
+      appEl.replaceChildren(el('div', { class: 'empty', text: `读不到岗位池：${error.message}` }));
+      return;
+    }
+  }
+  if (current === 'daily' && !dailyState) {
+    appEl.replaceChildren(el('div', { class: 'skeleton' }, [el('i'), el('i'), el('i')]));
+    try {
+      [dailyState, healthState] = await Promise.all([api('/api/digest'), api('/api/health').catch(() => null)]);
+    } catch (error) {
+      appEl.replaceChildren(el('div', { class: 'empty', text: `读不到简报：${error.message}` }));
+      return;
+    }
+  }
+
+  const view =
+    current === 'today'
+      ? renderToday()
+      : current === 'board'
+        ? renderBoard()
+        : current === 'jobs'
+          ? renderJobs()
+          : current === 'daily'
+            ? renderDaily()
+            : renderFunnel();
+
+  appEl.replaceChildren(view);
+  renderChrome();
+}
+
+/* ------------------------------ 动作 ------------------------------ */
+
+async function move(id, to) {
+  try {
+    state = await postJson('/api/events', { type: 'transition', appId: id, to });
+    render();
+    toast(`已更新为「${LABEL()[to] ?? to}」`);
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+function switchView(view) {
+  current = view;
+  render();
+}
+
+tabsEl.addEventListener('click', (event) => {
+  const item = event.target.closest('[data-view]');
+  if (item) switchView(item.dataset.view);
+});
+
+document.getElementById('open-add').addEventListener('click', () => {
+  form.reset();
+  dialog.showModal();
+  setTimeout(() => form.querySelector('[name=company]')?.focus(), 30);
+});
+
+document.getElementById('add-cancel').addEventListener('click', () => dialog.close());
+
+document.getElementById('add-submit').addEventListener('click', async () => {
+  if (!form.reportValidity()) return;
+  const data = Object.fromEntries(new FormData(form).entries());
+  try {
+    await postJson('/api/events', {
+      type: 'capture',
+      appId: `a_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      data,
+    });
+    state = await api('/api/state');
+    dialog.close();
+    render();
+    toast(`已记入收件箱：${data.company}`);
+  } catch (error) {
+    toast(error.message, true);
+  }
+});
+
+document.addEventListener('keydown', (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    if (!dialog.open) document.getElementById('open-add').click();
+  }
+  if (event.key === 'Escape' && dialog.open) dialog.close();
+});
+
+async function boot() {
+  try {
+    state = await api('/api/state');
+    leadsState = await api('/api/leads').catch(() => null);
+  } catch (error) {
+    appEl.replaceChildren(el('div', { class: 'empty', text: `读不到数据：${error.message}` }));
+    return;
+  }
+  render();
+}
+
+boot();

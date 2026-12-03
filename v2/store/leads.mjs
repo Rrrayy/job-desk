@@ -1,0 +1,122 @@
+/**
+ * store/leads.mjs —— 岗位池的落盘层。
+ *
+ * 两个文件，两个语义，不混：
+ *   leads/latest.json —— 此刻在招什么（全量覆盖，过期岗自然消失）
+ *   leads/seen.json   —— 我第一次见到它是什么时候（只增不减，用来算「新增」）
+ *
+ * 岗位池**不进事件流**：那是「我看到的」，不是「我做的」。
+ * 每天几千条机器数据混进投递事件里，这条时间线就没人看得懂了。
+ */
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { dedupeLeads } from '../sources/common.mjs';
+import { appendHealth } from './health.mjs';
+
+const DIR = 'leads';
+
+function paths(dataDir) {
+  const dir = join(dataDir, DIR);
+  return { dir, latest: join(dir, 'latest.json'), seen: join(dir, 'seen.json') };
+}
+
+function readJson(file, fallback) {
+  try {
+    if (!existsSync(file)) return fallback;
+    // 容忍 BOM：用户在记事本里手改过的文件几乎都带 BOM
+    return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(file, value) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+}
+
+export function readLeads(dataDir) {
+  const { latest } = paths(dataDir);
+  const payload = readJson(latest, null);
+  if (!payload || !Array.isArray(payload.leads)) {
+    return { generatedAt: null, sources: [], leads: [] };
+  }
+  return payload;
+}
+
+export function readSeen(dataDir) {
+  const { seen } = paths(dataDir);
+  const value = readJson(seen, null);
+  return value && typeof value === 'object' ? value : {};
+}
+
+/**
+ * 岗位池的**唯一排序**：新增优先，其次按首次发现时间倒序。
+ * CLI 的「序号」和「打分」必须共用这一个排序，否则 `jobs` 里看到第 3 条、
+ * `score 3` 打的却是另一条 —— 这种错不会报错，只会让人以为自己点错了。
+ */
+export function sortLeads(leads) {
+  return leads
+    .slice()
+    .sort((a, b) => {
+      if (a.isNew !== b.isNew) return a.isNew ? -1 : 1;
+      return a.firstSeenAt < b.firstSeenAt ? 1 : -1;
+    });
+}
+
+/**
+ * 把一轮扫描结果落盘，并标出「这一轮新出现的」。
+ *
+ * @param {string} dataDir
+ * @param {Array<object>} rawLeads
+ * @param {{ now?: string, report?: Array<object> }} opts
+ * @returns {{ total: number, added: number, dropped: number, generatedAt: string }}
+ */
+export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), report = [] } = {}) {
+  const { latest, seen: seenFile } = paths(dataDir);
+  const leads = dedupeLeads(rawLeads);
+  const seen = readSeen(dataDir);
+
+  // JD 单独存一份：有的源（快手、Moka）接口直接给正文，别的源不给。
+  // 混在 latest.json 里会让那份文件从几百 KB 涨到几 MB，而且每次全量重写。
+  const jdFile = join(dataDir, 'leads', 'jd.json');
+  const jdMap = readJson(jdFile, {});
+  let jdAdded = 0;
+  for (const lead of leads) {
+    const body = String(lead.jd ?? '').trim();
+    delete lead.jd;
+    if (body && !(jdMap[lead.key]?.length >= body.length)) {
+      jdMap[lead.key] = body.slice(0, 20000);
+      jdAdded += 1;
+    }
+  }
+  if (jdAdded) writeJson(jdFile, jdMap);
+
+  let added = 0;
+  for (const lead of leads) {
+    if (!seen[lead.key]) {
+      seen[lead.key] = now;
+      added += 1;
+    }
+    lead.firstSeenAt = seen[lead.key];
+    lead.isNew = seen[lead.key] === now;
+  }
+
+  // seen 只增不减，但也要防止无限膨胀：超过 20 万条时按时间砍掉最老的一半
+  const entries = Object.entries(seen);
+  let trimmed = seen;
+  if (entries.length > 200000) {
+    entries.sort((a, b) => (a[1] < b[1] ? -1 : 1));
+    trimmed = Object.fromEntries(entries.slice(Math.floor(entries.length / 2)));
+  }
+
+  writeJson(latest, { generatedAt: now, sources: report, total: leads.length, leads });
+  writeJson(seenFile, trimmed);
+
+  // 健康历史在这里记，而不是让三个调用方（CLI / 服务端 / MCP）各自记得记一次。
+  // 「每轮扫描都要留痕」这件事，最可靠的实现是放进「每轮扫描都必然经过的那个函数」。
+  appendHealth(dataDir, report, { at: now });
+
+  return { total: leads.length, added, generatedAt: now, jd: jdAdded };
+}

@@ -1,0 +1,1064 @@
+#!/usr/bin/env node
+/**
+ * bin/jobdesk.mjs —— 唯一写入口。所有能力先有命令，网页只是它的视图。
+ *
+ * 用法：
+ *   jobdesk init
+ *   jobdesk add --company 字节跳动 --title "后端开发实习生" --city 上海 --channel 内推
+ *   jobdesk move <id> applied --note "官网投的，简历版本 v3"
+ *   jobdesk list [--status applied]
+ *   jobdesk today
+ *   jobdesk report
+ *   jobdesk serve [--port 5178]
+ */
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { parseList as parseMeituanFixture } from '../sources/meituan.mjs';
+import { parseList as parseBeisenFixture } from '../sources/beisen.mjs';
+import { parseList as parseMokaFixture } from '../sources/moka.mjs';
+import { PROFILE_TEMPLATE, isTemplate, profileToText } from '../core/profile.mjs';
+import { describeMatch, matchJd } from '../core/match.mjs';
+import { buildResume, toHtml, toMarkdown } from '../core/resume.mjs';
+import { createBackup, listBackups, restoreBackup, verifyBackup } from '../store/backup.mjs';
+import { buildDigest } from '../core/digest.mjs';
+import { describeHealth, readHealth, summarizeHealth } from '../store/health.mjs';
+import { appendEvent, newId, readEvents } from '../store/log.mjs';
+import { commitScan, readLeads, sortLeads } from '../store/leads.mjs';
+import { scanAll } from '../sources/registry.mjs';
+import { AiError, PRESETS, chat, loadAiConfig, saveAiConfig } from '../core/ai.mjs';
+import { buildScoreMessages, parseScore } from '../core/score.mjs';
+import { APPLIED_GATE, LABEL, STATES, canTransition, checkInvariants, fold, nextStates } from '../core/model.mjs';
+import { daysBetween, followUpScript, funnel, snapshot, todayView } from '../core/views.mjs';
+
+const DATA_DIR = process.env.JOBDESK_DATA ?? resolve(process.cwd(), 'data');
+const LOG_FILE = join(DATA_DIR, 'events.jsonl');
+
+/* ------------------------------ 参数解析 ------------------------------ */
+
+function parseArgs(argv) {
+  const positional = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg.startsWith('--')) {
+      const [key, inline] = arg.slice(2).split('=');
+      if (inline !== undefined) {
+        flags[key] = inline;
+      } else if (argv[i + 1] && !argv[i + 1].startsWith('--')) {
+        flags[key] = argv[i + 1];
+        i += 1;
+      } else {
+        flags[key] = true;
+      }
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { positional, flags };
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+/**
+ * 读 JSON，容忍 BOM。
+ * Windows 记事本、PowerShell 的 `utf8`、部分编辑器都会偷偷加 BOM，
+ * 而 `JSON.parse` 见到 BOM 直接抛 —— 用户不会知道是编码问题，只会觉得「文件打不开」。
+ */
+function readJsonLoose(file, fallback = null) {
+  if (!existsSync(file)) return fallback;
+  try {
+    return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return fallback;
+  }
+}
+
+function loadState() {
+  const { events, bad } = readEvents(LOG_FILE);
+  const apps = fold(events);
+  return { events, apps, bad };
+}
+
+/* ------------------------------ 输出helpers ------------------------------ */
+
+const dim = (s) => `\x1b[2m${s}\x1b[0m`;
+const bold = (s) => `\x1b[1m${s}\x1b[0m`;
+const green = (s) => `\x1b[32m${s}\x1b[0m`;
+const yellow = (s) => `\x1b[33m${s}\x1b[0m`;
+const red = (s) => `\x1b[31m${s}\x1b[0m`;
+
+function pad(text, width) {
+  // 中文按 2 个宽度算，避免表格塌掉
+  let w = 0;
+  for (const ch of String(text)) w += /[\u4e00-\u9fa5]/.test(ch) ? 2 : 1;
+  return String(text) + ' '.repeat(Math.max(0, width - w));
+}
+
+function statusColor(status) {
+  if (status === 'offer') return green(LABEL[status]);
+  if (status === 'rejected' || status === 'withdrawn') return red(LABEL[status]);
+  if (status === 'interviewing' || status === 'screening') return yellow(LABEL[status]);
+  return LABEL[status];
+}
+
+function printApps(apps) {
+  if (!apps.length) {
+    console.log(dim('（空）'));
+    return;
+  }
+  console.log(dim(`${pad('ID', 16)}${pad('公司', 16)}${pad('岗位', 26)}${pad('状态', 12)}${pad('投递', 12)}最后活动`));
+  for (const app of apps) {
+    console.log(
+      `${pad(app.id, 16)}${pad(app.company, 16)}${pad(app.title.slice(0, 24), 26)}` +
+        `${pad(LABEL[app.status] ?? app.status, 12)}${pad(app.appliedAt ? app.appliedAt.slice(0, 10) : '—', 12)}` +
+        `${dim(app.lastEventAt.slice(0, 10))}`,
+    );
+  }
+}
+
+/* ------------------------------ 命令 ------------------------------ */
+
+function cmdInit() {
+  const { events } = loadState();
+  console.log(`数据目录：${DATA_DIR}`);
+  console.log(`事件文件：${LOG_FILE} ${existsSync(LOG_FILE) ? dim('(已存在)') : green('(已创建)')}`);
+  console.log(`当前事件：${events.length} 条`);
+}
+
+function cmdAdd({ flags }) {
+  const company = String(flags.company ?? '').trim();
+  const title = String(flags.title ?? '').trim();
+  if (!company || !title) {
+    console.error(red('需要 --company 与 --title'));
+    process.exit(1);
+  }
+  const appId = newId();
+  const record = appendEvent(LOG_FILE, {
+    type: 'capture',
+    appId,
+    data: {
+      company,
+      title,
+      city: String(flags.city ?? ''),
+      salary: String(flags.salary ?? ''),
+      url: String(flags.url ?? ''),
+      channel: String(flags.channel ?? ''),
+      kind: String(flags.kind ?? ''),
+    },
+  }, nowIso());
+
+  console.log(`${green('已记入收件箱')} ${bold(company)} · ${title}`);
+  console.log(dim(`id = ${appId}   下一步：jobdesk move ${appId} shortlisted`));
+
+  if (flags.status) {
+    cmdMove({ positional: [appId, String(flags.status)], flags: {} });
+  }
+  if (flags.start) {
+    cmdMove({ positional: [appId, 'applied'], flags: {} });
+  }
+  return record;
+}
+
+function cmdMove({ positional, flags }) {
+  const id = positional[0];
+  const to = positional[1];
+  if (!id || !to) {
+    console.error(red('用法：jobdesk move <id> <状态> [--note "..."]'));
+    process.exit(1);
+  }
+  if (!STATES.includes(to)) {
+    console.error(red(`未知状态：${to}（可用：${STATES.join(' / ')}）`));
+    process.exit(1);
+  }
+  const { apps } = loadState();
+  const app = apps.find((item) => item.id === id || item.id.startsWith(id));
+  if (!app) {
+    console.error(red(`找不到投递：${id}`));
+    process.exit(1);
+  }
+  if (!canTransition(app.status, to)) {
+    console.error(red(`不允许 ${LABEL[app.status]} → ${LABEL[to]}`));
+    console.error(dim(`可去：${nextStates(app.status).map((s) => LABEL[s]).join(' / ') || '（终态）'}`));
+    process.exit(1);
+  }
+
+  appendEvent(LOG_FILE, { type: 'transition', appId: app.id, from: app.status, to }, nowIso());
+  if (flags.note) {
+    appendEvent(LOG_FILE, { type: 'note', appId: app.id, data: { text: String(flags.note) } }, nowIso());
+  }
+  if (to === 'applied') {
+    console.log(`${green('已标记投递')} ${bold(app.company)} · ${app.title} —— 投递日期已自动记为今天`);
+  } else {
+    console.log(`${green('已更新')} ${bold(app.company)} · ${app.title}：${LABEL[app.status]} → ${LABEL[to]}`);
+  }
+}
+
+function cmdNote({ positional, flags }) {
+  const id = positional[0];
+  const text = String(flags.text ?? positional.slice(1).join(' ')).trim();
+  if (!id || !text) {
+    console.error(red('用法：jobdesk note <id> <内容>'));
+    process.exit(1);
+  }
+  const { apps } = loadState();
+  const app = apps.find((item) => item.id === id || item.id.startsWith(id));
+  if (!app) {
+    console.error(red(`找不到投递：${id}`));
+    process.exit(1);
+  }
+  appendEvent(LOG_FILE, { type: 'note', appId: app.id, data: { text } }, nowIso());
+  console.log(green('已记一条'));
+}
+
+function cmdSchedule({ positional, flags }) {
+  const id = positional[0];
+  const at = String(flags.at ?? positional[1] ?? '');
+  if (!id || !/^\d{4}-\d{2}-\d{2}/.test(at)) {
+    console.error(red('用法：jobdesk schedule <id> --at 2026-12-10 [--what "一面"]'));
+    process.exit(1);
+  }
+  const { apps } = loadState();
+  const app = apps.find((item) => item.id === id || item.id.startsWith(id));
+  if (!app) {
+    console.error(red(`找不到投递：${id}`));
+    process.exit(1);
+  }
+  appendEvent(LOG_FILE, { type: 'schedule', appId: app.id, data: { at, what: String(flags.what ?? '') } }, nowIso());
+  console.log(green(`已排期 ${at.slice(0, 10)}`) + dim(` ${app.company} · ${app.title}`));
+}
+
+function cmdList({ flags }) {
+  const { apps, bad } = loadState();
+  const filtered = flags.status ? apps.filter((app) => app.status === flags.status) : apps;
+  printApps(filtered);
+  if (bad) console.log(dim(`\n（跳过 ${bad} 行坏数据）`));
+}
+
+function cmdToday() {
+  const { apps } = loadState();
+  const now = nowIso();
+  const view = todayView(apps, { now, silenceDays: Number(process.env.JOBDESK_SILENCE ?? 7) });
+
+  console.log(bold(`\n今天 · ${now.slice(0, 10)}\n`));
+
+  if (view.due.length) {
+    console.log(bold('快到点'));
+    for (const app of view.due) {
+      const warn = app.daysLeft < 0 ? red(`已过 ${-app.daysLeft} 天`) : yellow(`${app.daysLeft} 天内`);
+      console.log(`  ${pad(app.company, 14)}${pad(app.title.slice(0, 20), 22)}${warn}`);
+    }
+    console.log('');
+  }
+
+  if (view.follow.length) {
+    console.log(bold('面试中，该跟进'));
+    for (const app of view.follow) {
+      console.log(`  ${pad(app.company, 14)}${pad(app.title.slice(0, 20), 22)}${dim(`${app.quiet} 天没动`)}`);
+    }
+    console.log('');
+  }
+
+  if (view.silence.length) {
+    console.log(bold('投出去没动静'));
+    for (const app of view.silence) {
+      console.log(`  ${pad(app.company, 14)}${pad(app.title.slice(0, 20), 22)}${dim(`沉默 ${app.quiet} 天`)}`);
+    }
+    console.log('');
+  }
+
+  if (!view.due.length && !view.follow.length && !view.silence.length) {
+    console.log(dim('没有待办。要么去投新的，要么去追问。'));
+  }
+}
+
+function cmdReport() {
+  const { apps } = loadState();
+  const f = funnel(apps);
+  const problems = checkInvariants(apps);
+  const now = nowIso();
+  const view = snapshot([], apps, { now });
+
+  console.log(bold('\n漏斗\n'));
+  for (const state of STATES) {
+    if (!f.counts[state]) continue;
+    console.log(`  ${pad(LABEL[state], 10)}${String(f.counts[state]).padStart(3)}  ${'█'.repeat(f.counts[state])}`);
+  }
+  console.log('');
+  console.log(`  总投递 ${bold(String(f.total))}   已投 ${bold(String(f.applied))}   进面 ${bold(String(f.interviewed))}   Offer ${bold(String(f.offered))}`);
+  console.log(dim(`  投递率 ${(f.total ? f.applied / f.total * 100 : 0).toFixed(0)}%   简历→面试 ${(f.interviewRate * 100).toFixed(0)}%`));
+
+  if (view.silence.length) {
+    console.log(yellow(`\n  沉默待办 ${view.silence.length} 条`));
+  }
+  if (problems.length) {
+    console.log(red(`\n  不变量违规 ${problems.length} 条`));
+    for (const problem of problems) console.log(red(`    ${problem}`));
+  } else {
+    console.log(green('\n  不变量全部成立'));
+  }
+}
+
+function cmdCheck() {
+  const { apps, bad } = loadState();
+  const problems = checkInvariants(apps);
+  console.log(`事件 ${readEvents(LOG_FILE).events.length} 条，投递 ${apps.length} 条，坏行 ${bad}`);
+  if (problems.length) {
+    for (const problem of problems) console.log(red(`  ${problem}`));
+    process.exit(1);
+  }
+  console.log(green('不变量全部成立'));
+}
+
+async function cmdServe({ flags }) {
+  const { startServer } = await import('../server.mjs');
+  await startServer({
+    port: Number(flags.port ?? process.env.JOBDESK_PORT ?? 5178),
+    logFile: LOG_FILE,
+    dataDir: DATA_DIR,
+  });
+}
+
+/**
+ * demo：往一个独立的演示目录里灌一批带历史的样本，让你一眼看到界面长什么样。
+ * 演示目录与真实数据分开，不会污染你的库。
+ */
+function cmdDemo() {
+  const dir = join(process.cwd(), 'demo-data');
+  const file = join(dir, 'events.jsonl');
+  if (existsSync(file)) {
+    console.log(yellow(`演示数据已存在：${file}`));
+    console.log(dim(`想重来就先删掉这个目录`));
+    return;
+  }
+
+  const day = (offset) => new Date(Date.now() - offset * 86400000).toISOString();
+  const seeds = [
+    { company: '云栖数据', title: '后端开发实习生（基础架构）', city: '杭州', channel: '内推', path: ['shortlisted', 'applied', 'screening'], age: 21 },
+    { company: '北辰科技', title: '服务端开发实习生', city: '上海', channel: '官网', path: ['shortlisted', 'applied'], age: 15 },
+    { company: '青禾网络', title: 'C++ 研发实习生', city: '南京', channel: '官网', path: ['applied', 'interviewing'], age: 12 },
+    { company: '星野智能', title: '中间件研发实习生', city: '北京', channel: '内推', path: ['shortlisted'], age: 9 },
+    { company: '南风软件', title: '通用软件开发', city: '南京', channel: '官网', path: ['applied', 'rejected'], age: 30 },
+    { company: '渡鸦数据', title: '分布式存储实习生', city: '深圳', channel: '内推', path: ['shortlisted', 'applied', 'screening', 'interviewing', 'offer'], age: 40 },
+    { company: '墨白科技', title: 'Agent 平台实习生', city: '上海', channel: '官网', path: [], age: 3 },
+    { company: '霜降科技', title: '编译器工具链实习生', city: '北京', channel: '内推', path: [], age: 1 },
+  ];
+
+  seeds.forEach((seed, index) => {
+    const appId = `a_demo${String(index + 1).padStart(2, '0')}`;
+    appendEvent(file, {
+      type: 'capture',
+      appId,
+      data: { company: seed.company, title: seed.title, city: seed.city, channel: seed.channel },
+    }, day(seed.age));
+
+    seed.path.forEach((to, step) => {
+      appendEvent(file, { type: 'transition', appId, to }, day(seed.age - 1 - step));
+    });
+  });
+
+  // 岗位池：全部虚构，不掺任何真实公司。演示要能看出结构，但不能让人误以为是真的在招。
+  const demoLeads = [
+    { company: '云栖数据', title: '后端开发实习生（基础架构）', city: '杭州', salary: '300-400/天', kind: 'intern' },
+    { company: '北辰科技', title: 'C++ 服务端实习生', city: '上海', salary: '250-350/天', kind: 'intern' },
+    { company: '青禾网络', title: '高性能计算实习生', city: '南京', salary: '200/天', kind: 'intern' },
+    { company: '星野智能', title: '推理引擎实习生', city: '北京', salary: '', kind: 'intern' },
+    { company: '南风软件', title: '中间件研发（2028 届校招）', city: '南京', salary: '18-25K/月', kind: 'campus' },
+    { company: '渡鸦数据', title: '分布式存储校招（2028 届）', city: '深圳', salary: '20-30K/月', kind: 'campus' },
+    { company: '墨白科技', title: 'Agent 平台校招（2028 届）', city: '上海', salary: '22-28K/月', kind: 'campus' },
+    { company: '霜降科技', title: '编译器工具链校招（2028 届）', city: '北京', salary: '', kind: 'campus' },
+  ].map((item, index) => ({
+    key: `demo:${index + 1}`,
+    sourceId: 'demo',
+    channel: '官网',
+    url: '',
+    postedAt: null,
+    ...item,
+  }));
+  commitScan(dir, demoLeads, { now: new Date().toISOString() });
+  console.log(dim(`演示岗位池 ${demoLeads.length} 条（全部虚构，不是真实在招岗位）`));
+
+  console.log(green(`\n演示数据已写入 ${file}`));
+  console.log(dim(`\n看界面：\n  $env:JOBDESK_DATA="${dir}"\n  node bin/jobdesk.mjs serve\n`));
+}
+
+/* ------------------------------ 岗位池 ------------------------------ */
+
+/** 没有 profile.json 时的占位画像。**故意全是占位符**：宁可打分难看，也不替你编经历。 */
+const DEFAULT_PROFILE = `【这是占位画像，请替换】
+先跑 \`jobdesk profile init\` 生成 data/profile.json，把技能与项目填进去；
+填完再打分，结论才有意义。`;
+
+function loadProfile() {
+  const file = join(DATA_DIR, 'profile.md');
+  if (existsSync(file)) return readFileSync(file, 'utf8');
+  return DEFAULT_PROFILE;
+}
+
+async function cmdScan({ flags }) {
+  const only = flags.only ? String(flags.only).split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+  console.log(dim(`扫描 ${only ? only.join(' / ') : '全部源'} …\n`));
+
+  const { leads, report } = await scanAll({ only });
+  for (const item of report) {
+    const mark = item.ok ? green('✔') : red('✖');
+    const extra = item.ok
+      ? dim(`原 ${item.cards ?? 0} 条${item.stale ? `，剔除陈旧 ${item.stale}` : ''}，${item.ms}ms`)
+      : red(item.error ?? '');
+    console.log(`  ${mark} ${pad(item.label, 22)}${pad(String(item.count), 6)}条  ${extra}`);
+    if (item.warning) console.log(`    ${yellow(`⚠ ${item.warning}`)}`);
+  }
+
+  const result = commitScan(DATA_DIR, leads, { report });
+  console.log('');
+  console.log(`  本轮 ${bold(String(result.total))} 条，新增 ${green(String(result.added))}`);
+  console.log(dim(`  已写入 ${join(DATA_DIR, 'leads', 'latest.json')}`));
+  if (result.total) console.log(dim(`\n  看：jobdesk jobs --new`));
+}
+
+function cmdJobs({ flags }) {
+  const { leads, generatedAt } = readLeads(DATA_DIR);
+  if (!leads.length) {
+    console.log(dim('岗位池是空的。先跑 jobdesk scan'));
+    return;
+  }
+
+  // 序号必须是**全局**的：过滤只决定显示哪些，不改变它们的编号。
+  // 否则 `jobs --q 快手` 里看到的第 1 条，和 `score 1` 打的那条不是同一个 ——
+  // 这种错不会报错，只会让你以为点错了人。
+  const ordered = sortLeads(leads).map((lead, index) => ({ lead, index: index + 1 }));
+
+  let list = ordered;
+  if (flags.new) list = list.filter((item) => item.lead.isNew);
+  if (flags.q) {
+    const q = String(flags.q).toLowerCase();
+    list = list.filter((item) => `${item.lead.company}${item.lead.title}${item.lead.city}`.toLowerCase().includes(q));
+  }
+
+  const limit = Number(flags.limit ?? 40);
+  console.log(dim(`${generatedAt ?? '?'} 抓取 · 共 ${leads.length} 条${flags.new ? ` · 新增 ${list.length}` : ''}${flags.q ? ` · 匹配「${flags.q}」${list.length}` : ''}\n`));
+  console.log(dim(`${pad('#', 6)}${pad('公司', 16)}${pad('岗位', 34)}${pad('城市', 10)}${pad('薪资', 12)}新增`));
+
+  for (const { lead, index } of list.slice(0, limit)) {
+    console.log(
+      `${pad(String(index), 6)}${pad(lead.company, 16)}${pad(lead.title.slice(0, 32), 34)}` +
+        `${pad(lead.city || '—', 10)}${pad(lead.salary || '—', 12)}${lead.isNew ? green('NEW') : ''}`,
+    );
+  }
+  if (list.length > limit) console.log(dim(`\n  ……还有 ${list.length - limit} 条，用 --limit 调`));
+  console.log(dim(`\n  看详情：jobdesk score <序号>   投它：jobdesk apply <序号>`));
+}
+
+/* ------------------------------ AI ------------------------------ */
+
+function cmdAi({ flags }) {
+  if (!flags.base && !flags.preset) {
+    const config = loadAiConfig(DATA_DIR);
+    if (!config) {
+      console.log('还没配置模型。');
+      console.log(dim(`\n  jobdesk ai --preset deepseek --key sk-xxx`));
+      console.log(dim(`  可选 preset：${Object.keys(PRESETS).join(' / ')}`));
+      return;
+    }
+    const masked = config.apiKey ? `${config.apiKey.slice(0, 4)}…${config.apiKey.slice(-4)}` : '（无）';
+    console.log(`  地址 ${config.baseUrl}`);
+    console.log(`  模型 ${config.model}`);
+    console.log(`  密钥 ${masked}`);
+    return;
+  }
+
+  const preset = flags.preset ? PRESETS[String(flags.preset)] : null;
+  if (flags.preset && !preset) {
+    console.error(red(`没有这个预设：${flags.preset}（可选：${Object.keys(PRESETS).join(' / ')}）`));
+    process.exit(1);
+  }
+
+  const config = {
+    baseUrl: String(flags.base ?? preset?.baseUrl ?? '').replace(/\/+$/, ''),
+    model: String(flags.model ?? preset?.model ?? ''),
+    apiKey: flags.key ? String(flags.key) : loadAiConfig(DATA_DIR)?.apiKey ?? '',
+  };
+  if (!config.baseUrl || !config.model) {
+    console.error(red('需要 --base 与 --model（或者 --preset）'));
+    process.exit(1);
+  }
+  saveAiConfig(DATA_DIR, config);
+  console.log(green(`已保存模型配置：${config.model} @ ${config.baseUrl}`));
+  console.log(dim('  密钥只写在本机 data/ai.json，不会上传到任何地方'));
+}
+
+function ensureConfig() {
+  const config = loadAiConfig(DATA_DIR);
+  if (!config) {
+    console.error(red('还没配置模型：jobdesk ai --preset deepseek --key sk-xxx'));
+    process.exit(1);
+  }
+  return config;
+}
+
+function readScores() {
+  return readJsonLoose(join(DATA_DIR, 'leads', 'scores.json'), {});
+}
+
+async function cmdScore({ positional, flags }) {
+  const { leads } = readLeads(DATA_DIR);
+  if (!leads.length) {
+    console.error(red('岗位池是空的。先跑 jobdesk scan'));
+    process.exit(1);
+  }
+
+  const arg = positional[0];
+  if (!arg) {
+    console.error(red('用法：jobdesk score <序号>   （序号来自 jobdesk jobs）'));
+    process.exit(1);
+  }
+
+  const index = Number(arg);
+  const ordered = sortLeads(leads);
+  const lead = Number.isInteger(index) && index > 0 ? ordered[index - 1] : leads.find((item) => item.key === arg || item.key.endsWith(`:${arg}`));
+  if (!lead) {
+    console.error(red(`找不到岗位：${arg}`));
+    process.exit(1);
+  }
+
+  const config = loadAiConfig(DATA_DIR);
+  if (!config) {
+    console.error(red(`不能给「${lead.company} · ${lead.title}」打分：还没配置模型`));
+    console.error(dim('  jobdesk ai --preset deepseek --key sk-xxx'));
+    process.exit(1);
+  }
+  const profileJson = loadProfileJson();
+  const fallbackProfile = profileJson ? profileToText(profileJson) : loadProfile();
+  const jd = flags.jd && existsSync(String(flags.jd)) ? readFileSync(String(flags.jd), 'utf8') : readJdMap()[lead.key] ?? '';
+
+  console.log(dim(`问模型中…（${lead.company} · ${lead.title}）\n`));
+  if (profileJson && isTemplate(profileJson)) {
+    console.log(yellow('画像还是模板里的占位符，结论仅供参考。先跑 jobdesk profile init。\n'));
+  }
+  if (jd) console.log(dim(`本地匹配：${describeMatch(matchJd(jd, profileJson ?? {}))}\n`));
+
+  let result;
+  try {
+    const content = await chat(config, buildScoreMessages(lead, fallbackProfile, jd), { json: true });
+    result = parseScore(content);
+  } catch (error) {
+    console.error(red(error instanceof AiError ? error.message : String(error?.message ?? error)));
+    process.exit(1);
+  }
+
+  const color = result.verdict === '投' ? green : result.verdict === '不投' ? red : yellow;
+  console.log(`${bold(lead.company)} · ${lead.title}`);
+  console.log(`${color(bold(result.verdict))}  ${result.summary}\n`);
+  if (result.why.length) {
+    console.log(bold('为什么'));
+    for (const line of result.why) console.log(`  · ${line}`);
+    console.log('');
+  }
+  if (result.gaps.length) {
+    console.log(bold('差在哪'));
+    for (const line of result.gaps) console.log(`  · ${line}`);
+  }
+
+  const scores = readScores();
+  scores[lead.key] = { ...result, at: nowIso(), model: config.model };
+  writeJsonSafe(join(DATA_DIR, 'leads', 'scores.json'), scores);
+}
+
+function writeJsonSafe(file, value) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+}
+
+/* ------------------------------ 画像 / JD / 匹配 ------------------------------ */
+
+function profileFile() {
+  return join(DATA_DIR, 'profile.json');
+}
+
+function loadProfileJson() {
+  return readJsonLoose(profileFile());
+}
+
+function cmdProfile({ positional }) {
+  const sub = positional[0] ?? 'show';
+  const file = profileFile();
+
+  if (sub === 'init') {
+    if (existsSync(file)) {
+      console.log(yellow(`已经存在：${file}`));
+      console.log(dim('  想重来就先备份再删掉它'));
+      return;
+    }
+    mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(file, `${JSON.stringify(PROFILE_TEMPLATE, null, 2)}\n`, 'utf8');
+    console.log(green(`已生成画像模板：${file}`));
+    console.log(dim('  填完技能和项目，再跑 jobdesk match / score'));
+    return;
+  }
+
+  const profile = loadProfileJson();
+  if (!profile) {
+    console.log('还没有画像。');
+    console.log(dim('  jobdesk profile init'));
+    return;
+  }
+
+  console.log(bold(profile.headline ?? '（没写方向）'));
+  if (profile.skills?.length) console.log(`技能：${profile.skills.join('、')}`);
+  for (const project of profile.projects ?? []) {
+    console.log(`项目：${project.name}${project.stack?.length ? dim(`（${project.stack.join(' / ')}）`) : ''}`);
+    for (const bullet of project.bullets ?? []) console.log(dim(`  · ${bullet}`));
+  }
+  if (isTemplate(profile)) {
+    console.log(yellow('\n这还是模板：里面是占位符，match / score 的结论不会准。'));
+  }
+}
+
+function jdFile() {
+  return join(DATA_DIR, 'leads', 'jd.json');
+}
+
+function readJdMap() {
+  return readJsonLoose(jdFile(), {});
+}
+
+function cmdJd({ positional }) {
+  const arg = positional[0];
+  const path = positional[1];
+  if (!arg || !path) {
+    console.error(red('用法：jobdesk jd <序号> <jd.txt>   （把招聘页 JD 正文存下来）'));
+    process.exit(1);
+  }
+  const { leads } = readLeads(DATA_DIR);
+  const index = Number(arg);
+  const lead = Number.isInteger(index) && index > 0 ? sortLeads(leads)[index - 1] : leads.find((item) => item.key === arg);
+  if (!lead) {
+    console.error(red(`找不到岗位：${arg}`));
+    process.exit(1);
+  }
+  if (!existsSync(path)) {
+    console.error(red(`读不到文件：${path}`));
+    process.exit(1);
+  }
+  const text = readFileSync(path, 'utf8');
+  const map = readJdMap();
+  map[lead.key] = text.slice(0, 20000);
+  writeJsonSafe(jdFile(), map);
+  console.log(green(`已保存 JD（${text.length} 字）：${lead.company} · ${lead.title}`));
+  console.log(dim(`  下一步：jobdesk match ${arg}`));
+}
+
+function resolveLead(arg) {
+  const { leads } = readLeads(DATA_DIR);
+  if (!leads.length) return null;
+  const index = Number(arg);
+  if (Number.isInteger(index) && index > 0) return sortLeads(leads)[index - 1] ?? null;
+  return leads.find((item) => item.key === arg || item.key.endsWith(`:${arg}`)) ?? null;
+}
+
+function cmdMatch({ positional, flags }) {
+  const lead = resolveLead(positional[0]);
+  if (!lead) {
+    console.error(red('用法：jobdesk match <序号>   （先用 jobdesk jd <序号> <文件> 存 JD）'));
+    process.exit(1);
+  }
+  const profile = loadProfileJson();
+  if (!profile) {
+    console.error(red('还没有画像：jobdesk profile init'));
+    process.exit(1);
+  }
+
+  let jd = readJdMap()[lead.key] ?? '';
+  if (flags.jd) {
+    if (!existsSync(String(flags.jd))) {
+      console.error(red(`读不到文件：${flags.jd}`));
+      process.exit(1);
+    }
+    jd = readFileSync(String(flags.jd), 'utf8');
+  }
+
+  if (!jd) {
+    console.error(red('这条岗位还没有 JD 正文。'));
+    console.error(dim('  快手 / Moka 的岗位扫描时会自动存 JD；其它源要自己贴：'));
+    console.error(dim(`  jobdesk jd ${positional[0]} jd.txt`));
+    console.error(dim('  只拿岗位标题做关键词匹配没有意义，我宁可不给你一个假数字。'));
+    process.exit(1);
+  }
+
+  const result = matchJd(jd, profile);
+  console.log(bold(`${lead.company} · ${lead.title}`));
+  console.log(`${describeMatch(result)}\n`);
+
+  if (result.required.length) {
+    console.log(dim('JD 要求'));
+    console.log(`  ${result.required.map((k) => (result.covered.includes(k) ? green(`✓${k}`) : red(`✗${k}`))).join('  ')}`);
+  }
+  if (isTemplate(profile)) console.log(yellow('\n画像还是模板，覆盖率仅供参考。'));
+}
+
+/* ------------------------------ 导出 / 跟进 ------------------------------ */
+
+function cmdExport({ flags }) {
+  const { apps } = loadState();
+  const header = ['公司', '岗位', '城市', '状态', '投递日期', '轮次', '链接'];
+  const lines = [header.join(',')];
+  const escape = (value) => {
+    const text = String(value ?? '');
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  for (const app of apps) {
+    lines.push([app.company, app.title, app.city, LABEL[app.status], app.appliedAt.slice(0, 10), app.rounds || '', app.url].map(escape).join(','));
+  }
+  const body = `\uFEFF${lines.join('\n')}\n`;
+  if (flags.out) {
+    writeFileSync(String(flags.out), body, 'utf8');
+    console.log(green(`已导出 ${apps.length} 条：${flags.out}`));
+  } else {
+    process.stdout.write(body);
+  }
+}
+
+function cmdFollow({ positional }) {
+  const app = loadState().apps.find((item) => item.id === positional[0] || item.id.startsWith(String(positional[0] ?? '#')));
+  if (!app) {
+    console.error(red('用法：jobdesk follow <id>'));
+    process.exit(1);
+  }
+  const now = nowIso();
+  const quiet = daysBetween(app.lastEventAt, now);
+  console.log(bold(`${app.company} · ${app.title}`));
+  console.log(dim(`最后活动：${app.lastEventAt.slice(0, 10)}（已 ${quiet} 天）\n`));
+  console.log('—— 追问模板（改两句就能发）——\n');
+  console.log(followUpScript(app, now));
+}
+
+/** 一眼看完今天：几件事、漏斗什么样、先干哪件。 */
+function cmdDigest() {
+  const { apps } = loadState();
+  const now = nowIso();
+  const view = todayView(apps, { now, silenceDays: Number(process.env.JOBDESK_SILENCE ?? 7) });
+  const f = funnel(apps);
+  const total = view.due.length + view.follow.length + view.silence.length;
+
+  console.log(bold(`\n${now.slice(0, 10)}  ·  ${total ? `${total} 件事` : '没有待办'}\n`));
+
+  const parts = [
+    view.due.length ? yellow(`${view.due.length} 快到点`) : '',
+    view.follow.length ? yellow(`${view.follow.length} 该跟进`) : '',
+    view.silence.length ? `${view.silence.length} 沉默` : '',
+  ].filter(Boolean);
+  if (parts.length) console.log(`  ${parts.join(' · ')}`);
+
+  console.log(dim(`  漏斗：总 ${f.total} · 已投 ${f.applied} · 进面 ${f.interviewed} · Offer ${f.offered}`));
+
+  const first = view.due[0] ?? view.silence[0] ?? view.follow[0];
+  if (first) {
+    console.log(`\n  先做这件：${bold(first.company)} · ${first.title}`);
+    console.log(dim(`  jobdesk follow ${first.id}`));
+  } else if (f.applied === 0) {
+    console.log(`\n  还没投过。jobdesk scan → jobdesk jobs → jobdesk apply <序号>`);
+  } else {
+    console.log(dim('\n  没有待办。要么去投新的，要么歇着。'));
+  }
+  console.log('');
+}
+
+/* ------------------------------ 定向简历 / 一键投递 ------------------------------ */
+
+function safeName(text) {
+  return String(text ?? '').replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 40) || 'untitled';
+}
+
+function cmdResume({ positional, flags }) {
+  const lead = resolveLead(positional[0]);
+  if (!lead) {
+    console.error(red('用法：jobdesk resume <序号> [--jd 文件]'));
+    process.exit(1);
+  }
+  const profile = loadProfileJson();
+  if (!profile) {
+    console.error(red('还没有画像：jobdesk profile init'));
+    process.exit(1);
+  }
+
+  let jd = readJdMap()[lead.key] ?? '';
+  if (flags.jd) {
+    if (!existsSync(String(flags.jd))) {
+      console.error(red(`读不到文件：${flags.jd}`));
+      process.exit(1);
+    }
+    jd = readFileSync(String(flags.jd), 'utf8');
+  }
+  if (!jd) {
+    console.error(red('这条岗位还没有 JD 正文。先跑：jobdesk jd <序号> <文件>'));
+    process.exit(1);
+  }
+
+  const resume = buildResume({ profile, lead, jd, maxBullets: Number(flags.max ?? 6) });
+  const dir = flags.out ? String(flags.out) : join(DATA_DIR, 'resumes');
+  mkdirSync(dir, { recursive: true });
+
+  const base = `${new Date().toISOString().slice(0, 10)}-${safeName(lead.company)}-${safeName(lead.title)}`;
+  const mdPath = join(dir, `${base}.md`);
+  const htmlPath = join(dir, `${base}.html`);
+  writeFileSync(mdPath, toMarkdown(resume), 'utf8');
+  writeFileSync(htmlPath, toHtml(resume), 'utf8');
+
+  const kept = resume.projects.reduce((sum, project) => sum + project.bullets.length, 0);
+  console.log(bold(`${lead.company} · ${lead.title}`));
+  console.log(`保留 ${kept} 条证据，折叠 ${resume.dropped.length} 条；技能按 JD 重排。\n`);
+  console.log(green(`  ${mdPath}`));
+  console.log(green(`  ${htmlPath}`));
+  console.log(dim(`\n  HTML 用浏览器打开 → 打印 → 存成 PDF。折叠的内容没删，自己去核对。`));
+  if (resume.dropped.length) {
+    console.log(dim('\n  被折叠：'));
+    for (const item of resume.dropped.slice(0, 6)) console.log(dim(`    · ${item}`));
+  }
+}
+
+function cmdApply({ positional, flags }) {
+  const lead = resolveLead(positional[0]);
+  if (!lead) {
+    console.error(red('用法：jobdesk apply <序号> [--resume 路径]'));
+    process.exit(1);
+  }
+
+  const appId = newId();
+  appendEvent(LOG_FILE, {
+    type: 'capture',
+    appId,
+    data: { company: lead.company, title: lead.title, city: lead.city, url: lead.url, channel: lead.channel, kind: lead.kind },
+  }, nowIso());
+  appendEvent(LOG_FILE, { type: 'transition', appId, from: 'inbox', to: 'applied' }, nowIso());
+  if (flags.resume) {
+    appendEvent(LOG_FILE, { type: 'note', appId, data: { text: `简历：${flags.resume}` } }, nowIso());
+  }
+  if (flags.note) {
+    appendEvent(LOG_FILE, { type: 'note', appId, data: { text: String(flags.note) } }, nowIso());
+  }
+
+  console.log(green('已记为已投：') + `${bold(lead.company)} · ${lead.title}`);
+  console.log(dim(`  id = ${appId}   投递日期 = 今天（由状态迁移产生）`));
+  if (flags.resume) console.log(dim(`  简历：${flags.resume}`));
+}
+
+/* ------------------------------ 源健康 ------------------------------ */
+
+function cmdHealth() {
+  const rounds = readHealth(DATA_DIR);
+  if (!rounds.length) {
+    console.log(dim('还没有扫描记录。jobdesk scan 或 jobdesk daily'));
+    return;
+  }
+  const summary = summarizeHealth(rounds);
+  const entries = Object.values(summary).sort((a, b) => b.consecutiveFailures - a.consecutiveFailures);
+
+  console.log(dim(`${rounds.length} 轮记录 · ${rounds[0].at.slice(0, 16).replace('T', ' ')} → ${rounds.at(-1).at.slice(0, 16).replace('T', ' ')}\n`));
+  console.log(dim(`${pad('源', 22)}${pad('成功率', 9)}${pad('连续失败', 10)}${pad('平均', 8)}状态`));
+  for (const entry of entries) {
+    const health = describeHealth(entry);
+    const color = health.level === 'bad' ? red : health.level === 'warn' ? yellow : green;
+    console.log(
+      `${pad(entry.label, 22)}${pad(`${Math.round(entry.okRate * 100)}%`, 9)}` +
+        `${pad(String(entry.consecutiveFailures), 10)}${pad(`${entry.avgMs}ms`, 8)}${color(health.text)}`,
+    );
+  }
+
+  const broken = entries.filter((entry) => entry.consecutiveFailures >= 3);
+  if (broken.length) {
+    console.log(red(`\n  ${broken.length} 个源已经连续失败 3 次以上：${broken.map((entry) => entry.label).join('、')}`));
+    console.log(dim('  先单独跑：jobdesk scan --only <id>  看具体报错'));
+  }
+}
+
+/* ------------------------------ 每日简报 ------------------------------ */
+
+/**
+ * 一键跑完「扫 + 出简报」，适合挂到系统计划任务里每天自动跑。
+ *
+ * 为什么写成文件而不是只打印：计划任务跑出来的终端输出没人看。
+ * 落成 markdown，你每天打开一个文件就知道今天该干什么，而且能翻历史。
+ *
+ * @param {{ doScan: boolean }} opts
+ */
+async function cmdDaily({ flags }) {
+  const now = new Date();
+  let report = null;
+
+  if (!flags['no-scan']) {
+    const scanned = await scanAll({});
+    commitScan(DATA_DIR, scanned.leads, { report: scanned.report });
+    report = scanned.report;
+  }
+
+  const { apps } = loadState();
+  const { leads } = readLeads(DATA_DIR);
+  const { markdown, stats } = buildDigest({
+    apps,
+    leads,
+    report,
+    now,
+    silenceDays: Number(process.env.JOBDESK_SILENCE ?? 7),
+  });
+
+  const dir = join(DATA_DIR, 'digests');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${stats.day}.md`);
+  writeFileSync(file, markdown, 'utf8');
+
+  const failed = report?.filter((item) => !item.ok) ?? [];
+  const warned = report?.filter((item) => item.ok && item.warning) ?? [];
+
+  console.log(bold(`\n${stats.day} 简报`));
+  if (report) console.log(dim(`  抓取 ${report.length} 个源，新增 ${stats.newLeads} 条`));
+  console.log(`  待办 ${stats.todo} 件（快到点 ${stats.due} · 该跟进 ${stats.follow} · 沉默 ${stats.silence}）`);
+  if (failed.length) console.log(red(`  ${failed.length} 个源失败：${failed.map((item) => item.label).join('、')}`));
+  if (warned.length) console.log(yellow(`  ${warned.length} 个源有警告`));
+  console.log(green(`  ${file}`));
+}
+
+/* ------------------------------ 备份 / 恢复 ------------------------------ */
+
+function cmdBackup() {
+  const result = createBackup({ dataDir: DATA_DIR });
+  const c = result.manifest.counts;
+  console.log(green(`已备份 ${result.files} 个文件（${(result.bytes / 1024).toFixed(1)} KB）`));
+  console.log(dim(`  ${result.dir}`));
+  console.log(dim(`  含 ${c.events} 条事件 · 画像 ${c.profile} · 打分 ${c.scores}`));
+}
+
+function cmdBackups() {
+  const list = listBackups(DATA_DIR);
+  if (!list.length) {
+    console.log(dim('还没有备份。jobdesk backup'));
+    return;
+  }
+  console.log(dim(`${pad('时间', 22)}${pad('文件', 8)}${pad('事件', 8)}校验`));
+  for (const item of list) {
+    const problems = verifyBackup(item.dir);
+    const mark = problems.length ? red(`坏（${problems.length}）`) : green('完好');
+    console.log(
+      `${pad(item.manifest?.createdAt?.slice(0, 19).replace('T', ' ') ?? item.name, 22)}` +
+        `${pad(String(item.manifest?.files?.length ?? '?'), 8)}` +
+        `${pad(String(item.manifest?.counts?.events ?? '?'), 8)}${mark}`,
+    );
+  }
+}
+
+function cmdRestore({ positional, flags }) {
+  const dir = positional[0] ? resolve(String(positional[0])) : listBackups(DATA_DIR)[0]?.dir;
+  if (!dir || !existsSync(dir)) {
+    console.error(red('找不到这份备份。jobdesk backups 看看有哪些'));
+    process.exit(1);
+  }
+  try {
+    const result = restoreBackup({ backupDir: dir, dataDir: DATA_DIR, force: Boolean(flags.force) });
+    console.log(green(`已恢复 ${result.restored} 个文件`));
+    if (result.safety) console.log(dim(`覆盖前的状态已另存：${result.safety}`));
+  } catch (error) {
+    console.error(red(String(error.message ?? error)));
+    process.exit(1);
+  }
+}
+
+/** MCP：把同一套能力暴露给任何 MCP 客户端（Claude Code / Codex / Cursor / Cline …）。 */
+async function cmdMcp() {
+  const { runStdio } = await import('../mcp/server.mjs');
+  await runStdio({ dataDir: DATA_DIR, logFile: LOG_FILE });
+}
+
+/* ------------------------------ 入口 ------------------------------ */
+
+const COMMANDS = {
+  init: cmdInit,
+  add: cmdAdd,
+  move: cmdMove,
+  note: cmdNote,
+  schedule: cmdSchedule,
+  list: cmdList,
+  today: cmdToday,
+  report: cmdReport,
+  check: cmdCheck,
+  demo: cmdDemo,
+  scan: cmdScan,
+  jobs: cmdJobs,
+  ai: cmdAi,
+  score: cmdScore,
+  profile: cmdProfile,
+  jd: cmdJd,
+  match: cmdMatch,
+  resume: cmdResume,
+  apply: cmdApply,
+  export: cmdExport,
+  follow: cmdFollow,
+  digest: cmdDigest,
+  health: cmdHealth,
+  daily: cmdDaily,
+  backup: cmdBackup,
+  backups: cmdBackups,
+  restore: cmdRestore,
+  mcp: cmdMcp,
+  serve: cmdServe,
+};
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const command = argv[0];
+
+  if (!command || command === '--help' || command === '-h') {
+    console.log(`jobdesk —— 把投递当事件流管
+
+  init                              初始化数据目录
+  add --company X --title Y         记一条岗位（进收件箱）
+      [--city] [--salary] [--url] [--channel] [--kind] [--start]
+  move <id> <状态> [--note "…"]      迁移状态（applied 会自动记投递日期）
+  note <id> <内容>                   记一条备注
+  schedule <id> --at YYYY-MM-DD     排一个截止/面试
+  list [--status applied]           列表
+  today                             今天该干什么
+  report                            漏斗 + 不变量体检
+  scan [--only meituan,kuaishou]    抓一轮岗位（美团 / 北森 / Moka / 快手 / 小红书 / B站）
+  jobs [--new] [--q 词] [--limit N] 看岗位池
+  ai --preset deepseek --key sk-xx  配置模型（OpenAI 兼容）
+  score <序号> [--jd 文件]          让模型判断这条值不值得投
+  profile [init]                    我的事实库（技能 / 项目 / 约束）
+  jd <序号> <文件>                  存下这条岗位的 JD 正文
+  match <序号>                      本地区配：覆盖几项、缺哪几项（不用模型）
+  resume <序号> [--jd 文件]          按 JD 挑证据，生成一版定向简历（md + 可打印 html）
+  apply <序号> [--resume 路径]       一键记为已投（投递日期自动产生）
+  export [--out x.csv]              导出投递表
+  follow <id>                       生成追问话术
+  digest                            一眼看完今天：几件、漏斗、先干哪件
+  health                            各源历史：成功率、连续失败、平均耗时
+  daily [--no-scan]                 扫一轮 + 生成日报（data/digests/日期.md），适合挂计划任务
+  backup                            整目录备份（带 sha256 校验）
+  backups                           列出所有备份及完好性
+  restore [目录] [--force]          恢复；默认拒绝覆盖已有数据
+  mcp                               以 MCP stdio 服务运行（Claude Code / Codex / Cursor / Cline …）
+  demo                              灌一批演示数据（全部虚构）
+  serve [--port 5178]               打开网页
+
+状态：${Object.values(LABEL).join(' / ')}
+数据目录：${DATA_DIR}（用 JOBDESK_DATA 覆盖）`);
+    return;
+  }
+
+  const handler = COMMANDS[command];
+  if (!handler) {
+    console.error(red(`未知命令：${command}`));
+    console.error(dim('jobdesk --help'));
+    process.exit(1);
+  }
+
+  const { positional, flags } = parseArgs(argv.slice(1));
+  await handler({ positional, flags });
+}
+
+main().catch((error) => {
+  console.error(red(String(error?.stack ?? error)));
+  process.exit(1);
+});
+
+export { APPLIED_GATE };
