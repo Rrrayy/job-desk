@@ -12,7 +12,19 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-export const EVENT_TYPES = new Set(['capture', 'transition', 'note', 'schedule']);
+/**
+ * 认得的事件类型。
+ *
+ * 白名单是必要的（坏行不该让整库打不开），但**新增类型必须加到这里**——
+ * 我加待办时忘了加，结果 4 条 todo 全被当成坏行丢掉，命令却显示「已记下」。
+ * 这种「写成功、读不到」最误导人，所以 readEvents 会把暂不认识的类型单独计数。
+ */
+export const EVENT_TYPES = new Set(['capture', 'transition', 'note', 'schedule', 'todo', 'todoDone', 'todoDrop', 'todoEdit']);
+
+/** 事件是否合法（类型在白名单内、有 at）。 */
+export function isKnownEvent(value) {
+  return Boolean(value) && typeof value === 'object' && EVENT_TYPES.has(value.type);
+}
 
 export function ensureLog(file) {
   const dir = dirname(file);
@@ -25,17 +37,24 @@ export function ensureLog(file) {
  * @returns {{ events: Array<object>, bad: number }}
  */
 export function readEvents(file) {
-  if (!existsSync(file)) return { events: [], bad: 0 };
+  if (!existsSync(file)) return { events: [], bad: 0, unknown: 0 };
   const text = readFileSync(file, 'utf8');
   const events = [];
   let bad = 0;
+  let unknown = 0;
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
       const value = JSON.parse(trimmed);
-      if (!value || typeof value !== 'object' || !EVENT_TYPES.has(value.type)) {
+      if (!value || typeof value !== 'object') {
         bad += 1;
+        continue;
+      }
+      if (!EVENT_TYPES.has(value.type)) {
+        // 能解析、类型不认识：多半是新版本写的事件被旧代码读。
+        // 不静默当作坏行 —— 那会让人以为「写了但丢了」。
+        unknown += 1;
         continue;
       }
       events.push(value);
@@ -44,7 +63,7 @@ export function readEvents(file) {
     }
   }
   events.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-  return { events, bad };
+  return { events, bad, unknown };
 }
 
 /** 追加一条事件。返回写入的那条（已补 at）。 */

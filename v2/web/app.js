@@ -8,6 +8,8 @@
 const appEl = document.getElementById('app');
 const tabsEl = document.getElementById('tabs');
 const dialog = document.getElementById('add-dialog');
+const todoDialog = document.getElementById('todo-dialog');
+const todoForm = document.getElementById('todo-form');
 const form = document.getElementById('add-form');
 const titleEl = document.getElementById('page-title');
 const subEl = document.getElementById('page-sub');
@@ -16,6 +18,7 @@ const footEl = document.getElementById('rail-foot');
 const TITLES = {
   today: ['今天', '只显示该动手的事'],
   board: ['看板', '每条投递走到哪一步了'],
+  calendar: ['日历', '自己记的事和面试排期，都在这一页'],
   jobs: ['岗位池', '各厂官网抓来的在招岗位'],
   funnel: ['漏斗', '转化率与口径是否自洽'],
   daily: ['日报', '这一轮抓到了什么、今天该做什么'],
@@ -283,6 +286,146 @@ function legendItem(tone, name, explain) {
     el('b', { text: name }),
     el('span', { text: explain }),
   ]);
+}
+
+/* ------------------------------ 日历 ------------------------------ */
+
+/** 日历当前显示的月份（1–12）。默认本月。 */
+let calendarCursor = null;
+/** 选中的那一天。 */
+let calendarSelected = null;
+
+const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
+
+function todayISO() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/** 与服务端 core/todo.mjs 的 monthGrid 同构：6 行 × 7 列，周一开头。 */
+function monthCells(year, month) {
+  const first = new Date(year, month - 1, 1);
+  const offset = (first.getDay() + 6) % 7;
+  const cells = [];
+  for (let index = 0; index < 42; index += 1) {
+    const date = new Date(year, month - 1, 1 - offset + index);
+    const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    cells.push({ date: iso, inMonth: date.getMonth() === month - 1, day: date.getDate() });
+  }
+  return cells;
+}
+
+function openTasks(date) {
+  return (state.todos ?? []).filter((todo) => !todo.doneAt && !todo.droppedAt && todo.date === date);
+}
+
+function renderCalendar() {
+  const today = todayISO();
+  if (!calendarCursor) {
+    const now = new Date();
+    calendarCursor = { year: now.getFullYear(), month: now.getMonth() + 1 };
+  }
+  if (!calendarSelected) calendarSelected = today;
+
+  const { year, month } = calendarCursor;
+  // 每月有事项的日子先算出来，格子上点一下就能看到有几件
+  const byDate = new Map();
+  for (const todo of state.todos ?? []) {
+    if (todo.doneAt || todo.droppedAt) continue;
+    if (!byDate.has(todo.date)) byDate.set(todo.date, []);
+    byDate.get(todo.date).push(todo);
+  }
+  // 面试排期也算进来：它挂在投递上（app.due），但日历上应该和其它事一起看
+  for (const app of state.apps ?? []) {
+    if (!app.due) continue;
+    if (!byDate.has(app.due)) byDate.set(app.due, []);
+    byDate.get(app.due).push({ id: `due:${app.id}`, title: `${app.company} · ${app.title}`, date: app.due, time: '', fromApp: true });
+  }
+
+  const head = el('div', { class: 'cal-head' }, [
+    el('button', { class: 'btn ghost', text: '‹', onclick: () => shiftMonth(-1) }),
+    el('b', { text: `${year} 年 ${month} 月` }),
+    el('button', { class: 'btn ghost', text: '›', onclick: () => shiftMonth(1) }),
+    el('div', { class: 'spacer' }),
+    el('button', { class: 'btn', text: '回到今天', onclick: () => { const n = new Date(); calendarCursor = { year: n.getFullYear(), month: n.getMonth() + 1 }; calendarSelected = today; render(); } }),
+    el('button', { class: 'btn primary', text: '记一件事', onclick: () => openTodoDialog(calendarSelected) }),
+  ]);
+
+  const grid = el('div', { class: 'cal-grid' });
+  for (const label of WEEKDAYS) grid.append(el('div', { class: 'cal-wd', text: label }));
+
+  for (const cell of monthCells(year, month)) {
+    const items = byDate.get(cell.date) ?? [];
+    const classes = ['cal-cell'];
+    if (!cell.inMonth) classes.push('dim');
+    if (cell.date === today) classes.push('today');
+    if (cell.date === calendarSelected) classes.push('selected');
+    grid.append(
+      el('button', { class: classes.join(' '), onclick: () => { calendarSelected = cell.date; render(); } }, [
+        el('span', { class: 'cal-day', text: String(cell.day) }),
+        items.length ? el('span', { class: 'cal-count', text: String(items.length) }) : null,
+        items.slice(0, 2).map((item) => el('span', { class: 'cal-dot', title: item.title })),
+      ]),
+    );
+  }
+
+  const dayItems = byDate.get(calendarSelected) ?? [];
+  const dayList = el('div', { class: 'cal-day-panel' }, [
+    el('div', { class: 'cal-day-head' }, [
+      el('b', { text: `${calendarSelected.slice(5).replace('-', ' 月 ')} 日` }),
+      el('span', { class: 'hint-line', text: `${dayItems.length} 件` }),
+    ]),
+    dayItems.length
+      ? el('div', { class: 'list' }, dayItems.map((item) =>
+          el('div', { class: 'row' }, [
+            el('div', { class: 'who' }, [
+              el('b', { text: item.title }),
+              el('span', { text: [item.time, item.note, item.fromApp ? '来自投递' : ''].filter(Boolean).join(' · ') }),
+            ]),
+            el('div', { class: 'spacer' }),
+            item.fromApp
+              ? el('span', { class: 'pill', text: '排期' })
+              : el('button', { class: 'mini', text: '完成', onclick: () => todoDone(item.id) }),
+            item.fromApp ? null : el('button', { class: 'mini danger', text: '删', onclick: () => todoDrop(item.id) }),
+          ]),
+        ))
+      : el('p', { class: 'hint-line', text: '这一天没有安排。' }),
+    el('button', { class: 'btn', text: `在 ${calendarSelected.slice(5)} 加一件事`, onclick: () => openTodoDialog(calendarSelected) }),
+  ]);
+
+  return el('div', {}, [head, grid, dayList]);
+}
+
+function shiftMonth(delta) {
+  const next = new Date(calendarCursor.year, calendarCursor.month - 1 + delta, 1);
+  calendarCursor = { year: next.getFullYear(), month: next.getMonth() + 1 };
+  render();
+}
+
+function openTodoDialog(date) {
+  const form = document.getElementById('todo-form');
+  form.reset();
+  form.elements.date.value = date || todayISO();
+  todoDialog.showModal();
+}
+
+async function todoDone(id) {
+  try {
+    state = await postJson('/api/events', { type: 'todoDone', todoId: id });
+    render();
+    toast('已完成');
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+async function todoDrop(id) {
+  try {
+    state = await postJson('/api/events', { type: 'todoDrop', todoId: id });
+    render();
+    toast('已删掉');
+  } catch (error) {
+    toast(error.message, true);
+  }
 }
 
 /* ------------------------------ 看板 ------------------------------ */
@@ -905,8 +1048,16 @@ function renderChrome() {
     item.classList.toggle('is-active', item.dataset.view === current);
   }
 
-  const todayCount = state ? state.today.due.length + state.today.follow.length + state.today.silence.length : 0;
-  const badges = { today: todayCount, board: state?.apps.length ?? 0, jobs: leadsState ? (leadsState.total ?? leadsState.leads.length) : 0 };
+  // 「今天」的角标要把自己记的待办也算上 —— 只算系统推算的三类会漏掉用户主动记的事
+  const todoCount = state?.todoDigest ? state.todoDigest.today.length + state.todoDigest.overdue.length : 0;
+  const derivedCount = state ? state.today.due.length + state.today.follow.length + state.today.silence.length : 0;
+  const openTodoTotal = (state?.todos ?? []).filter((todo) => !todo.doneAt && !todo.droppedAt).length;
+  const badges = {
+    today: derivedCount + todoCount,
+    board: state?.apps.length ?? 0,
+    jobs: leadsState ? (leadsState.total ?? leadsState.leads.length) : 0,
+    calendar: openTodoTotal,
+  };
   for (const node of tabsEl.querySelectorAll('[data-badge]')) {
     const value = badges[node.dataset.badge];
     node.textContent = value ? String(value) : '';
@@ -941,16 +1092,27 @@ async function render() {
     }
   }
 
-  const view =
-    current === 'today'
-      ? renderToday()
-      : current === 'board'
-        ? renderBoard()
-        : current === 'jobs'
-          ? renderJobs()
-          : current === 'daily'
-            ? renderDaily()
-            : renderFunnel();
+  // 用 switch 而不是嵌套三元：视图一多，嵌套三元会很快看不懂
+  let view;
+  switch (current) {
+    case 'board':
+      view = renderBoard();
+      break;
+    case 'calendar':
+      view = renderCalendar();
+      break;
+    case 'jobs':
+      view = renderJobs();
+      break;
+    case 'daily':
+      view = renderDaily();
+      break;
+    case 'funnel':
+      view = renderFunnel();
+      break;
+    default:
+      view = renderToday();
+  }
 
   appEl.replaceChildren(view);
   renderChrome();
@@ -985,6 +1147,24 @@ document.getElementById('open-add').addEventListener('click', () => {
 });
 
 document.getElementById('add-cancel').addEventListener('click', () => dialog.close());
+document.getElementById('todo-cancel').addEventListener('click', () => todoDialog.close());
+document.getElementById('todo-submit').addEventListener('click', async () => {
+  if (!todoForm.reportValidity()) return;
+  const data = Object.fromEntries(new FormData(todoForm).entries());
+  try {
+    state = await postJson('/api/events', {
+      type: 'todo',
+      todoId: `t_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+      data,
+    });
+    todoDialog.close();
+    calendarSelected = data.date;
+    render();
+    toast(`已记下：${data.title}`);
+  } catch (error) {
+    toast(error.message, true);
+  }
+});
 
 document.getElementById('add-submit').addEventListener('click', async () => {
   if (!form.reportValidity()) return;

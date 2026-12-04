@@ -23,6 +23,7 @@ import { describeHealth, readHealth, summarizeHealth } from './store/health.mjs'
 import { readGone } from './store/lifecycle.mjs';
 import { nextWindow, recruitPhase } from './core/timeline.mjs';
 import { DIRECTIONS } from './core/direction.mjs';
+import { foldTodos, parseTodo, todoDigest } from './core/todo.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = join(HERE, 'web');
@@ -71,17 +72,23 @@ function readBody(req) {
 }
 
 export function buildState(logFile, silenceDays = 7) {
-  const { events, bad } = readEvents(logFile);
+  const { events, bad, unknown } = readEvents(logFile);
   const apps = fold(events);
   const data = snapshot(events, apps, { now: new Date().toISOString(), silenceDays });
+  const todos = foldTodos(events);
+  const today = new Date().toISOString().slice(0, 10);
   return {
     ...data,
     bad,
+    unknown: unknown ?? 0,
     states: STATES,
     labels: LABEL,
     edges: Object.fromEntries(STATES.map((s) => [s, nextStates(s)])),
     invariants: checkInvariants(apps),
     directions: [...DIRECTIONS.map(({ key, label }) => ({ key, label })), { key: 'other', label: '其他' }],
+    // 自己记的待办与日程：独立于投递，今天页和日历都用这一份
+    todos,
+    todoDigest: todoDigest(todos, today),
     // 把「沉默几天算该催」告诉前端：空状态要说清「还差几天才会出现在这里」，
     // 否则用户看到「没有待办」会以为这一页坏了。
     settings: { silenceDays },
@@ -343,6 +350,19 @@ export function startServer({ port = 5178, logFile, dataDir }) {
 /** 写入前的校验：只信任事件，不信任网页传来的状态。 */
 export function validateEvent(body, logFile) {
   if (!body || typeof body !== 'object') return '事件必须是对象';
+
+  // 待办：独立于投递，只校验自身字段
+  if (body.type === 'todo') {
+    if (!body.todoId) return 'todo 需要 todoId';
+    const parsed = parseTodo(body.data ?? {});
+    if (parsed.error) return parsed.error;
+    return null;
+  }
+  if (body.type === 'todoDone' || body.type === 'todoDrop' || body.type === 'todoEdit') {
+    if (!body.todoId) return `${body.type} 需要 todoId`;
+    return null;
+  }
+
   if (body.type === 'capture') {
     const company = String(body.data?.company ?? '').trim();
     const title = String(body.data?.title ?? '').trim();

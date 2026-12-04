@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-270%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-281%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -78,7 +78,34 @@ jobdesk import jobs.tsv
 - **陈旧**：最后更新时间超 270 天丢；`0001-01-01` 这类占位日期当「没有时间信号」，不当两千年前。
 - **链接**：见下。
 
-### 别处投的岗位也能进来
+### 自己的待办与日历
+
+岗位池是「有哪些岗位」，看板是「投了哪些」，**待办是「我自己要做什么」**——三者互不替代。
+
+```bash
+jobdesk todo add 改简历 --date 明天
+jobdesk todo add 一面前复习八股 --date 周三 --time 14:00
+jobdesk todo add 交材料 --date 12-20
+jobdesk todo                      # 列出未完成
+jobdesk todo done <id>
+jobdesk todo rm <id>
+```
+
+日期写法认得这几种（命令行里没人愿意每次都敲年份）：
+
+| 写法 | 含义 |
+| :--- | :--- |
+| `今天` `明天` `后天` | 相对天数 |
+| `周三` / `本周五` | 本周那一天；**已经过了就顺延到下周** |
+| `12-06` | 当前年份 |
+| `2026-12-06` | 完整日期 |
+
+网页上有**日历**页：月视图 + 点某天看当天安排，点格子就能加一件事。
+面试排期（`jobdesk schedule`）也会显示在日历上，和其它事一起看。
+
+待办和投递**是两回事**，不互相依赖：改简历不需要先有投递，一面可以挂在某条投递上，也可以不挂。
+
+## 别处投的岗位也能进来
 
 岗位池只收抓得到的那些。你在 BOSS 上聊的、内推的、群里看到的，同一条看板里也要有：
 
@@ -353,7 +380,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**270 条，28 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**281 条，29 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 

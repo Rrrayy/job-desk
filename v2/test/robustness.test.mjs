@@ -86,15 +86,31 @@ test('事件文件里混入坏行：跳过坏行，其余照常', () => {
   }
 });
 
-test('未知事件类型被丢掉，不参与 fold', () => {
+test('未知事件类型被丢掉，不参与 fold —— 但要和「坏行」分开计数', () => {
   const { dir, cleanup } = temp();
   try {
     const file = join(dir, 'events.jsonl');
     appendEvent(file, { type: 'capture', appId: 'a1', data: { company: '甲', title: '后端' } });
     writeFileSync(file, `${readFileSync(file, 'utf8')}${JSON.stringify({ at: 'now', type: '神秘事件', appId: 'a1' })}\n`, 'utf8');
-    const { events, bad } = readEvents(file);
+    const { events, bad, unknown } = readEvents(file);
+    assert.equal(events.length, 1);
+    assert.equal(bad, 0, '能解析、只是类型不认识 —— 不算坏行');
+    assert.equal(unknown, 1, '单独计数：否则「写了但读不到」会被当成数据丢失');
+  } finally {
+    cleanup();
+  }
+});
+
+test('真正的坏行（不是 JSON）仍算 bad', () => {
+  const { dir, cleanup } = temp();
+  try {
+    const file = join(dir, 'events.jsonl');
+    appendEvent(file, { type: 'capture', appId: 'a1', data: { company: '甲', title: '后端' } });
+    writeFileSync(file, `${readFileSync(file, 'utf8')}{这不是 JSON\n`, 'utf8');
+    const { events, bad, unknown } = readEvents(file);
     assert.equal(events.length, 1);
     assert.equal(bad, 1);
+    assert.equal(unknown, 0);
   } finally {
     cleanup();
   }

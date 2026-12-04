@@ -27,6 +27,7 @@ import { describeHealth, readHealth, summarizeHealth } from '../store/health.mjs
 import { appendEvent, newId, readEvents } from '../store/log.mjs';
 import { commitScan, readLeads, saveJd, sortLeads } from '../store/leads.mjs';
 import { readGone, readLongRunning } from '../store/lifecycle.mjs';
+import { foldTodos, openTodos, parseTodo, shiftDay, todoDigest } from '../core/todo.mjs';
 import { channelAdvice, nextWindow, phaseFocus, recruitPhase } from '../core/timeline.mjs';
 import { DIRECTIONS, countDirections } from '../core/direction.mjs';
 import { scanAll } from '../sources/registry.mjs';
@@ -269,6 +270,120 @@ function cmdSchedule({ positional, flags }) {
   console.log(green(`已排期 ${at.slice(0, 10)}`) + dim(` ${app.company} · ${app.title}`));
 }
 
+/**
+ * 把「明天 / 12-06 / 2026-12-06」这类写法统一成 YYYY-MM-DD。
+ *
+ * 命令行里没人愿意每次都敲年份。只做这几种确定无歧义的换算，其余照原样交给 parseTodo 判错。
+ */
+function resolveDate(input) {
+  const text = String(input ?? '').trim();
+  if (!text) return '';
+  const today = nowIso().slice(0, 10);
+
+  const relative = { 今天: 0, 今日: 0, 明天: 1, 明日: 1, 后天: 2, 大后天: 3 };
+  if (text in relative) return shiftDay(today, relative[text]);
+
+  // 周三 / 本周三 —— 只认「本周」语义，跨周的猜法不可靠
+  const weekdayMatch = /^(?:本)?(?:周|星期)([一二三四五六日天])$/.exec(text);
+  if (weekdayMatch) {
+    const map = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 7, 天: 7 };
+    const target = map[weekdayMatch[1]];
+    const base = new Date(`${today}T00:00:00`);
+    const current = ((base.getDay() + 6) % 7) + 1; // 周一=1 … 周日=7
+    const delta = target - current;
+    // 已经过了就顺延到下周：「周三」在周五说，指的是下周三，不是三天前
+    return shiftDay(today, delta > 0 ? delta : delta + 7);
+  }
+
+  // 12-06 / 12/06 → 当前年份
+  const short = /^(\d{1,2})[-/](\d{1,2})$/.exec(text);
+  if (short) {
+    const month = short[1].padStart(2, '0');
+    const day = short[2].padStart(2, '0');
+    return `${today.slice(0, 4)}-${month}-${day}`;
+  }
+
+  return text;
+}
+
+function cmdTodo({ positional, flags }) {
+  const sub = String(positional[0] ?? 'list');
+
+  if (sub === 'add' || sub === '记' || sub === 'new') {
+    // 支持 `jobdesk todo add 改简历 --date 12-06`
+    const title = String(positional.slice(1).join(' ') || flags.title || '').trim();
+    const parsed = parseTodo({
+      title,
+      date: resolveDate(flags.date ?? flags.on ?? flags.at),
+      time: flags.time,
+      note: flags.note,
+      appId: flags.app,
+    });
+    if (parsed.error) {
+      console.error(red(parsed.error));
+      console.error(dim('  例：jobdesk todo add 改简历 --date 明天'));
+      process.exit(1);
+    }
+
+    const todoId = `t_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+    appendEvent(LOG_FILE, { type: 'todo', todoId, data: parsed.todo }, nowIso());
+    console.log(`${green('已记下')} ${bold(parsed.todo.title)}`);
+    console.log(dim(`  ${parsed.todo.date}${parsed.todo.time ? ` ${parsed.todo.time}` : ''}   id = ${todoId}`));
+    return;
+  }
+
+  if (sub === 'done' || sub === '完成') {
+    const id = positional[1];
+    if (!id) {
+      console.error(red('用法：jobdesk todo done <id>'));
+      process.exit(1);
+    }
+    const todos = foldTodos(readEvents(LOG_FILE).events);
+    const target = todos.find((todo) => todo.id === id || todo.id.startsWith(id));
+    if (!target) {
+      console.error(red(`找不到待办：${id}`));
+      process.exit(1);
+    }
+    appendEvent(LOG_FILE, { type: 'todoDone', todoId: target.id }, nowIso());
+    console.log(`${green('已完成')} ${target.title}`);
+    return;
+  }
+
+  if (sub === 'rm' || sub === '删除') {
+    const id = positional[1];
+    if (!id) {
+      console.error(red('用法：jobdesk todo rm <id>'));
+      process.exit(1);
+    }
+    const todos = foldTodos(readEvents(LOG_FILE).events);
+    const target = todos.find((todo) => todo.id === id || todo.id.startsWith(id));
+    if (!target) {
+      console.error(red(`找不到待办：${id}`));
+      process.exit(1);
+    }
+    appendEvent(LOG_FILE, { type: 'todoDrop', todoId: target.id }, nowIso());
+    console.log(`${green('已删掉')} ${target.title}`);
+    return;
+  }
+
+  // 默认：列表
+  const todos = foldTodos(readEvents(LOG_FILE).events);
+  const open = openTodos(todos).sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+  if (!open.length) {
+    console.log(dim('没有待办。加一条：jobdesk todo add 改简历 --date 明天'));
+    return;
+  }
+  const today = nowIso().slice(0, 10);
+  console.log(bold(`\n待办 ${open.length} 条\n`));
+  for (const todo of open) {
+    const mark = todo.date < today ? red('逾期') : todo.date === today ? yellow('今天') : dim(todo.date.slice(5));
+    const when = todo.time ? ` ${todo.time}` : '';
+    // 标题按显示宽度截断：中文占两列，直接 pad 会把 id 挤到标题后面粘在一起
+    console.log(`  ${pad(mark, 8)}${pad(clip(todo.title, 30), 32)}${dim(todo.id)}${dim(when)}`);
+  }
+  console.log(dim('\n  完成：jobdesk todo done <id>    删除：jobdesk todo rm <id>'));
+}
+
 function cmdList({ flags }) {
   const { apps, bad } = loadState();
   const filtered = flags.status ? apps.filter((app) => app.status === flags.status) : apps;
@@ -291,6 +406,24 @@ function cmdToday() {
     for (const item of nowFocus) console.log(dim(`  · ${item.text}`));
     const next = nextWindow({ graduationYear: phase.myCohort });
     if (next) console.log(dim(`  · 下一个窗口：${next.label} ${next.at}（还有 ${next.monthsAway} 个月）`));
+    console.log('');
+  }
+
+  // 自己记的待办排在最前面：那是你主动决定要做的事，比系统推算的优先级更高
+  const todos = foldTodos(readEvents(LOG_FILE).events);
+  const digest = todoDigest(todos, now.slice(0, 10));
+  if (digest.overdue.length || digest.today.length) {
+    console.log(bold('待办'));
+    for (const todo of digest.overdue) {
+      console.log(`  ${pad(red('逾期'), 8)}${pad(todo.title, 30)}${dim(todo.date.slice(5))}`);
+    }
+    for (const todo of digest.today) {
+      console.log(`  ${pad(yellow('今天'), 8)}${pad(todo.title, 30)}${dim(todo.time)}`);
+    }
+    console.log('');
+  }
+  if (digest.upcoming.length && !digest.today.length && !digest.overdue.length) {
+    console.log(dim(`  接下来：${digest.upcoming[0].date.slice(5)} ${digest.upcoming[0].title}（还有 ${digest.upcoming.length} 条）`));
     console.log('');
   }
 
@@ -320,7 +453,8 @@ function cmdToday() {
   }
 
   if (!view.due.length && !view.follow.length && !view.silence.length) {
-    console.log(dim('没有待办。要么去投新的，要么去追问。'));
+    // 说的是「没有要跟进的投递」，不是「今天没事」——上面可能还有自己记的待办
+    console.log(dim('没有要跟进的投递。要么去投新的，要么去追问。'));
   }
 }
 
@@ -1500,6 +1634,7 @@ const COMMANDS = {
   move: cmdMove,
   note: cmdNote,
   schedule: cmdSchedule,
+  todo: cmdTodo,
   list: cmdList,
   today: cmdToday,
   plan: cmdPlan,
@@ -1542,7 +1677,8 @@ async function main() {
       [--city] [--salary] [--url] [--channel] [--kind] [--start]
   move <id> <状态> [--note "…"]      迁移状态（applied 会自动记投递日期）
   note <id> <内容>                   记一条备注
-  schedule <id> --at YYYY-MM-DD     排一个截止/面试
+  schedule <id> --at YYYY-MM-DD     给某条投递排一个截止/面试（会进「快到点」）
+  todo [add|done|rm|list]          自己的待办与日程（与投递无关的也能记）
   list [--status applied]           列表
   today                             今天该干什么
   report [--by source|city|kind|channel]  漏斗 / 分组转化 + 不变量体检

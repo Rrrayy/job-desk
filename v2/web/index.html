@@ -28,6 +28,11 @@
             <span>看板</span>
             <i data-badge="board"></i>
           </button>
+          <button class="nav-item" data-view="calendar">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3.4" width="12" height="10.4" rx="1.4" /><path d="M2 6.6h12M5.4 1.8v2.4M10.6 1.8v2.4" /></svg>
+            <span>日历</span>
+            <i data-badge="calendar"></i>
+          </button>
           <button class="nav-item" data-view="jobs">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h6" /></svg>
             <span>岗位池</span>
@@ -103,6 +108,23 @@
         <menu>
           <button type="button" class="btn ghost" id="add-cancel">取消</button>
           <button type="button" class="btn primary" id="add-submit">保存</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="todo-dialog">
+      <form id="todo-form">
+        <h2>记一件事</h2>
+        <p class="hint">跟投递无关的事也能记：改简历、交材料、一面、组会。</p>
+        <label>做什么<input name="title" required placeholder="改简历 / 一面前复习八股" autocomplete="off" /></label>
+        <div class="grid-2">
+          <label>哪天<input name="date" type="date" required /></label>
+          <label>几点（可不填）<input name="time" type="time" /></label>
+        </div>
+        <label>备注<input name="note" placeholder="带作品集 / 提前 15 分钟" autocomplete="off" /></label>
+        <menu>
+          <button type="button" class="btn ghost" id="todo-cancel">取消</button>
+          <button type="button" class="btn primary" id="todo-submit">保存</button>
         </menu>
       </form>
     </dialog>
