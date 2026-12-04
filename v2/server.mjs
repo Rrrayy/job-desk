@@ -34,6 +34,7 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 
 /** 只允许这几个文件被静态读取，杜绝路径穿越。 */
@@ -42,6 +43,10 @@ const STATIC = new Map([
   ['/index.html', 'index.html'],
   ['/app.js', 'app.js'],
   ['/styles.css', 'styles.css'],
+  // 可安装应用需要这三样：图标、清单、离线外壳
+  ['/icon.svg', 'icon.svg'],
+  ['/manifest.webmanifest', 'manifest.webmanifest'],
+  ['/sw.js', 'sw.js'],
 ]);
 
 function json(res, status, body) {

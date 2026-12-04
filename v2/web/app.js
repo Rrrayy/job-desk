@@ -1606,6 +1606,20 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && dialog.open) dialog.close();
 });
 
+/* ------------------------------ 启动 ------------------------------ */
+
+/**
+ * 注册 service worker：让页面能被「安装」成独立应用，并在服务短暂停摆时还能打开。
+ * 失败不影响使用（比如用 file:// 打开），所以只警告不抛。
+ */
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  if (!/^https?:$/.test(location.protocol)) return;
+  navigator.serviceWorker.register('/sw.js').catch(() => {
+    /* 装不上就算了，网页本身照常用 */
+  });
+}
+
 async function boot() {
   try {
     state = await api('/api/state');
@@ -1624,4 +1638,5 @@ async function boot() {
   render();
 }
 
+registerServiceWorker();
 boot();

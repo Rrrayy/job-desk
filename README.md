@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-320%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-326%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -381,7 +381,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**320 条，34 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**326 条，35 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -428,6 +428,18 @@ v2/
 1. `web/` 不许有业务逻辑，不许写库——它只能渲染 `GET /api/state` 拿到的东西。
 2. 所有写操作都是「追加一条事件」，走同一个 `appendEvent`。
 3. `core/` 不许 import 任何 IO——所以它能用纯函数穷举测试。
+
+## 装成一个应用
+
+网页不是「静态页面」，它是本机的 Node 服务 + 一个手写前端。浏览器里点地址栏右侧的
+**安装**（Chrome/Edge），就得到一个独立窗口的应用：任务栏图标、不占标签页、离线也能打开。
+
+配套的东西都在 `web/`：
+
+- `manifest.webmanifest` —— 名称、图标、`display: standalone`
+- `icon.svg` —— 方形图标（any + maskable 两用）
+- `sw.js` —— 只缓存外壳（HTML/JS/CSS/图标），**绝不缓存 `/api/`**，
+  且外壳走 network-first：改完代码刷新就是新的，不会「改了没生效」
 
 ## 桌面快捷方式
 
