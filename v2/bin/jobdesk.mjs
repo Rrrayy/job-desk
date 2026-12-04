@@ -589,7 +589,43 @@ function cmdJobs({ flags }) {
 
 /* ------------------------------ AI ------------------------------ */
 
-function cmdAi({ flags }) {
+/** 调用一个最小的请求，确认 key / 地址 / 模型名三样都通。 */
+async function verifyAi(config) {
+  const started = Date.now();
+  try {
+    const reply = await chat(config, [{ role: 'user', content: '回复 ok 两个字母，不要别的。' }], { timeoutMs: 30000 });
+    console.log(green(`✔ 模型通了（${Date.now() - started}ms）：${String(reply).trim().slice(0, 40)}`));
+    return true;
+  } catch (error) {
+    const message = String(error?.message ?? error);
+    console.error(red(`✖ 模型没通：${message.slice(0, 200)}`));
+    if (/401|Authentication|invalid/i.test(message)) {
+      console.error(dim('  401 是 key 的问题，不是网络问题。常见三种：'));
+      console.error(dim('    · 复制时漏了/多了字符（key 应该是连续的一长串，中间没有点）'));
+      console.error(dim('    · 拿的是控制台的登录态 token，不是 API key'));
+      console.error(dim('    · key 来自别的服务商，那么 --base 也要换成那家的地址'));
+    }
+    return false;
+  }
+}
+
+/**
+ * key 形状体检。不联网，只看它像不像一个 API key。
+ *
+ * 为什么要有这个：401 之前如果已经在本地拦一下，人就知道是「粘错了」而不是「服务挂了」。
+ * 判据很保守 —— 只报明显的异常（带点号、过长、带空白），不猜各家格式。
+ */
+function checkKeyShape(key) {
+  const text = String(key ?? '');
+  const problems = [];
+  if (!text) problems.push('空');
+  if (/[\s]/.test(text)) problems.push('含空白或换行');
+  if (text.includes('.')) problems.push('含点号 —— API key 通常没有点，这更像登录态 token 或 JWT');
+  if (text.length > 80) problems.push(`长度 ${text.length}，偏长（常见 API key 约 30–60 字符）`);
+  return problems;
+}
+
+async function cmdAi({ flags }) {
   if (!flags.base && !flags.preset) {
     const config = loadAiConfig(DATA_DIR);
     if (!config) {
@@ -607,6 +643,16 @@ function cmdAi({ flags }) {
     console.log(`  模型 ${config.model}`);
     console.log(`  密钥 ${masked}${config.fromEnv ? '（来自 JOBDESK_AI_KEY，不落盘）' : ''}`);
     if (!config.fromEnv) console.log(dim('  不想把 key 写进文件：设环境变量 JOBDESK_AI_KEY 覆盖即可'));
+
+    const shape = checkKeyShape(config.apiKey);
+    if (shape.length) console.log(yellow(`\n  这个 key 看起来不对：${shape.join('；')}`));
+
+    if (flags.verify || flags.check) {
+      console.log('');
+      await verifyAi(config);
+    } else {
+      console.log(dim('\n  确认能不能用：jobdesk ai --verify'));
+    }
     return;
   }
 
@@ -628,6 +674,19 @@ function cmdAi({ flags }) {
   saveAiConfig(DATA_DIR, config);
   console.log(green(`已保存模型配置：${config.model} @ ${config.baseUrl}`));
   console.log(dim('  密钥只写在本机 data/ai.json，不会上传到任何地方'));
+
+  const shape = checkKeyShape(config.apiKey);
+  if (shape.length) {
+    console.log(yellow(`\n  但这个 key 看起来不对：${shape.join('；')}`));
+    console.log(dim('  401 之前先在这里拦住，比等模型报错好查。'));
+  }
+
+  // --verify：真发一次最小请求，立刻知道通不通
+  if (flags.verify || flags.check) {
+    await verifyAi(config);
+  } else {
+    console.log(dim('\n  想立刻确认能不能用：jobdesk ai --verify'));
+  }
 }
 
 function ensureConfig() {
@@ -1247,7 +1306,7 @@ async function main() {
   jobs [--new] [--q 词] [--kind intern] [--city 南京] [--min-pay 15000] [--limit N]
       [--gone]                   看已下线的岗位（挂了多久、什么时候消失）
   import <文件>                     导入从任何平台复制出来的数据（JSON / CSV / TSV）
-  ai --preset deepseek --key sk-xx  配置模型（OpenAI 兼容）
+  ai --preset deepseek --key sk-xx  配置模型（OpenAI 兼容）；加 --verify 立刻试一次
   score <序号> [--jd 文件]          让模型判断这条值不值得投
   profile [init]                    我的事实库（技能 / 项目 / 约束）
   jd <序号> <文件>                  存下这条岗位的 JD 正文
