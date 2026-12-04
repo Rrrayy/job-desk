@@ -891,13 +891,20 @@ function cmdJobs({ flags }) {
   let list = ordered;
   if (flags.new) list = list.filter((item) => item.lead.isNew);
 
-  // 届别：默认只留「没标注届别」或「届别不早于我」的岗位。
-  // 2027 届的校招岗对 2028 届就是废数据 —— 我实测池子里有 370 条这种。
+  // 届别：默认全部显示，按「27 届 / 27 届之后 / 没写」分类筛。
+  // 以前默认按自己的毕业年份藏掉 27 届，会让人以为池子里没有校招 ——
+  // 实际上现在在招的就是 27 届，它该被看见、被分类，而不是被藏起来。
   const mine = myCohort();
   if (flags.cohort) {
     const wanted = String(flags.cohort).replace(/[届年]/g, '').trim();
-    list = list.filter((item) => String(item.lead.cohort ?? '') === wanted);
-  } else if (mine && !flags['all-cohorts']) {
+    if (wanted === 'after') {
+      list = list.filter((item) => item.lead.cohort != null && item.lead.cohort > 2027);
+    } else if (wanted === 'none') {
+      list = list.filter((item) => item.lead.cohort == null);
+    } else {
+      list = list.filter((item) => String(item.lead.cohort ?? '') === wanted);
+    }
+  } else if (flags.mine && mine) {
     list = list.filter((item) => item.lead.cohort == null || item.lead.cohort >= mine);
   }
   if (flags.kind) {
@@ -960,14 +967,21 @@ function cmdJobs({ flags }) {
     flags['min-pay'] ? `月薪 ≥ ${flags['min-pay']}` : '',
     flags.q ? `匹配「${flags.q}」` : '',
     flags.direction ? `方向 ${flags.direction}` : '',
-    flags.cohort ? `届别 ${flags.cohort}` : mine && !flags['all-cohorts'] ? `只看 ${mine} 届及以后` : '',
+    flags.cohort ? `届别 ${flags.cohort === 'after' ? '27 届之后' : flags.cohort === 'none' ? '没写届别' : `${flags.cohort} 届`}` : flags.mine && mine ? `只看 ${mine} 届及以后` : '',
   ].filter(Boolean).join(' · ');
   console.log(dim(`${generatedAt ?? '?'} 抓取 · 池子共 ${leads.length} 条${suffix ? ` · ${suffix} ${list.length}` : ''}\n`));
 
-  // 被届别挡掉多少条，要让人知道 —— 不然会以为池子就这么小
-  if (mine && !flags.cohort && !flags['all-cohorts']) {
-    const hidden = ordered.filter((item) => item.lead.cohort != null && item.lead.cohort < mine).length;
-    if (hidden) console.log(dim(`  已隐藏 ${hidden} 条早于 ${mine} 届的岗位（--all-cohorts 可看全量）\n`));
+  // 池子按届别分了几类，直接印出来 —— 这是「池子里到底有多少校招」的唯一答案
+  if (!flags.cohort) {
+    const cohorts = { 2027: 0, after: 0, none: 0 };
+    for (const item of ordered) {
+      const cohort = item.lead.cohort;
+      if (cohort == null) cohorts.none += 1;
+      else if (cohort === 2027) cohorts[2027] += 1;
+      else if (cohort > 2027) cohorts.after += 1;
+    }
+    console.log(dim(`  27 届 ${cohorts[2027]} 条 · 27 届之后 ${cohorts.after} 条 · 没写届别 ${cohorts.none} 条`));
+    console.log(dim(`  筛：--cohort 2027 / --cohort after / --cohort none     只看自己这届：--mine\n`));
   }
   console.log(dim(`${pad('#', 6)}${pad('公司', 26)}${pad('岗位', 36)}${pad('城市', 10)}${pad('薪资', 18)}通道`));
 
@@ -1719,7 +1733,8 @@ async function main() {
   jobs [--new] [--now] [--q 词] [--kind intern] [--direction 后端] [--city 南京] [--limit N]
   directions                        方向分布（池子里都有什么）
       [--now]                     只留这个阶段真能投的（实习 vs 校招窗口）
-      [--all-cohorts]             显示所有届别（默认只看自己这届及以后）
+      [--cohort 2027|after|none]  按届别筛：27 届 / 27 届之后 / 没写届别
+      [--mine]                    只看自己这届及以后
       [--gone]                   看已下线的岗位（挂了多久、什么时候消失）
   import <文件>                     导入从任何平台复制出来的数据（JSON / CSV / TSV）
   ai --preset deepseek --key sk-xx  配置模型（OpenAI 兼容）；加 --verify 立刻试一次

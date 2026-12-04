@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-313%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-315%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -48,16 +48,16 @@ node bin/jobdesk.mjs serve         # 打开本地网页（127.0.0.1）
 | :--- | :--- | :--- |
 | 美团招聘官网 | 实习岗 | 公开 JSON 接口；`jobType=2` 只要实习 |
 | 北森 SaaS | 多家公司的校招页（当前 2 家） | **多租户**：加公司只改 `sources/tenants.json` |
-| Moka SaaS | 多家公司的校招页（当前 23 家，含中兴、大疆、寒武纪、壁仞、吉利…） | 同上；Moka 无实习通道，只有校招 |
+| Moka SaaS | 多家公司的校招页（当前 30 家，含中兴、大疆、寒武纪、壁仞、燧原、天数、滴滴…） | 同上；Moka 无实习通道，只有校招 |
 | 快手招聘 | 校招 + 实习 | 同一接口，按 `positionNatureCode` 分通道 |
 | 小红书招聘 | 校招 + 实习 | 详情页是**真路由**，链接可直接打开 |
 | B站招聘 | 校招 + 实习 | 需 csrf + lunar-id 三个头；`workTypeList` 分通道 |
 | 实习僧 | 实习岗 | HTML + PUA 字形解码，字体表每次运行现场解 |
 | **智联招聘** | 校招 + 实习 + 入门社招 | 搜索页内嵌 `__INITIAL_STATE__`；**列表接口直接给 JD 正文**；本地剔除 3-5 年 / 硕士要求的岗 |
-| **Greenhouse** | 20 家海外公司的全部岗位 | 一个 token 一家公司；默认只留中国/新加坡/不限地区远程 |
-| **Ashby** | 8 家海外公司（OpenAI、Notion…） | 同上；单家响应最大 14MB，需裁剪分页 |
+| **Greenhouse** | 28 家海外公司的全部岗位 | 一个 token 一家公司；默认只留中国/新加坡/不限地区远程 |
+| **Ashby** | 19 家海外公司（OpenAI、Cohere、Perplexity…） | 同上；单家响应最大 14MB，需裁剪分页 |
 
-海外 ATS 源的作用是**远程岗与外企**，不是校招主战场：28 家公司 6626 条原始岗位，
+海外 ATS 源的作用是**远程岗与外企**，不是校招主战场：47 家公司约 7800 条原始岗位，
 按方向 + 地点过滤后只剩 **45 条**真正投得到的。默认开，`scan --only greenhouse` 可单独跑。
 想看全量（含旧金山/伦敦）：`scan --all-locations`。
 
@@ -380,7 +380,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**313 条，33 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**315 条，33 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 

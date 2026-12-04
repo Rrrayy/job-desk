@@ -71,11 +71,9 @@ for (const lead of leads) cohorts[lead.cohort ?? '未标注'] = (cohorts[lead.co
 const mine = Number(JSON.parse(readFileSync(join(dataDir, 'profile.json'), 'utf8').replace(/^\uFEFF/, ''))?.constraints?.graduationYear) || null;
 console.log('\n【届别】');
 console.log('  ' + Object.entries(cohorts).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(' · '));
-if (mine) {
-  const stale = leads.filter((lead) => lead.cohort != null && lead.cohort < mine).length;
-  console.log(`  你是 ${mine} 届：其中 ${stale} 条届别更早，默认不显示`);
-  if (stale > leads.length * 0.4) warn(`早于 ${mine} 届的岗位占 ${Math.round((stale / leads.length) * 100)}%，比例偏高`);
-}
+const ahead = leads.filter((lead) => lead.cohort != null && lead.cohort > 2027).length;
+console.log(`  分类：27 届 ${cohorts[2027] ?? 0} · 27 届之后 ${ahead} · 没写届别 ${cohorts['未标注'] ?? 0}`);
+if (mine) console.log(`  你填的是 ${mine} 届（jobs --mine 可只看自己这届及以后）`);
 
 /* ---------- 4. 重复 ---------- */
 const norm = (text) => String(text ?? '').toLowerCase().replace(/[\s\-–—_/\\（）()【】[\]、,，.。·:：|]+/g, '');

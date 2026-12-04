@@ -55,7 +55,7 @@ const PROFILE = {
 };
 
 /** 装好假 DOM 与假 fetch，加载 app.js，并点一次导航。 */
-async function loadApp({ view = 'today', state = {} } = {}) {
+async function loadApp({ view = 'today', state = {}, leads = null } = {}) {
   const dom = useDom();
   const calls = [];
   globalThis.fetch = async (url, init) => {
@@ -63,7 +63,7 @@ async function loadApp({ view = 'today', state = {} } = {}) {
     const body = String(url).includes('/api/state')
       ? { ...STATE, ...state }
       : String(url).includes('/api/leads')
-        ? LEADS
+        ? (leads ?? LEADS)
         : String(url).includes('/api/profile')
           ? PROFILE
           : {};
@@ -380,6 +380,70 @@ test('日历下面板：待办行不可点开详情（它没有详情面板）�
   assert.ok(row, '应有待办行');
   assert.equal(row.byClass('row-open').length, 0, '待办行不该有「详情」入口');
   assert.ok(row.findAll((node) => node.textContent === '完成').length > 0);
+  dom.cleanup();
+});
+
+test('岗位池的岗位点得开：详情里要有 JD、薪资和原链接', async () => {
+  const { root, dom } = await loadApp({
+    view: 'jobs',
+    leads: {
+      generatedAt: '2026-12-04T00:00:00Z',
+      total: 1,
+      leads: [{
+        key: 'moka:1',
+        company: '燧原科技',
+        title: 'AI 芯片软件工程师',
+        city: '上海',
+        cities: ['上海'],
+        salary: '25-40K/月',
+        kind: 'campus',
+        cohort: 2027,
+        direction: 'infra',
+        sourceId: 'moka',
+        channel: '官网',
+        url: 'https://app.mokahr.com/job/1',
+        isNew: true,
+        jd: '岗位职责：负责 AI 芯片驱动与编译工具链开发。任职要求：熟悉 C/C++、Linux 内核。',
+      }],
+    },
+  });
+
+  const row = root.byClass('job-row')[0];
+  assert.ok(row, '岗位池应有行');
+  row.click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const body = dom.document.getElementById('lead-body');
+  assert.ok(body.children.length > 0, '点开应渲染岗位详情');
+  const text = body.textContent;
+  assert.match(text, /AI 芯片软件工程师/);
+  assert.match(text, /25-40K\/月/, '详情要显示薪资');
+  assert.match(text, /编译工具链/, '详情要显示 JD 正文');
+  const link = body.findAll((node) => node.tagName === 'A')[0];
+  assert.ok(link, '详情要有原链接');
+  assert.equal(link.getAttribute('href'), 'https://app.mokahr.com/job/1');
+  dom.cleanup();
+});
+
+test('届别筛选分成 27 届 / 27 届之后 / 没写届别', async () => {
+  const mk = (key, cohort) => ({
+    key, company: `公司${key}`, title: '开发', city: '', cities: [], salary: '', kind: 'campus',
+    cohort, direction: 'backend', sourceId: 'moka', channel: '', url: '', isNew: false,
+  });
+  const { root, dom } = await loadApp({
+    view: 'jobs',
+    leads: { generatedAt: '2026-12-04T00:00:00Z', total: 3, leads: [mk('a', 2027), mk('b', 2028), mk('c', null)] },
+  });
+
+  // 三个届别选项都要在
+  const selects = root.findAll((node) => node.tagName === 'SELECT');
+  const labels = selects.flatMap((node) => node.children.map((option) => option.textContent));
+  assert.ok(labels.some((text) => text.includes('27 届（当前校招季）')), `实际选项：${labels.join(' / ')}`);
+  assert.ok(labels.some((text) => text.includes('27 届之后')));
+  assert.ok(labels.some((text) => text.includes('没写届别')));
+
+  // 默认“全部届别”：三条都在
+  assert.equal(root.byClass('job-row').length, 3, '默认应显示全部届别');
   dom.cleanup();
 });
 

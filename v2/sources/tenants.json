@@ -15,7 +15,6 @@
     "           入库前按方向白名单过滤一遍。不加这个字段 = 不过滤，全部入库。",
     "  source   这一行是怎么来的（便于下次核对，别让后人重新试一遍）"
   ],
-
   "moka": [
     {
       "orgId": "transwarp",
@@ -71,7 +70,6 @@
       "homeUrl": "https://app.mokahr.com/campus_apply/bsfit/1076",
       "source": "邦盛科技校招官网 2027 届 Q&A 页（算法/技术类）"
     },
-
     {
       "orgId": "zte",
       "label": "中兴通讯",
@@ -169,9 +167,57 @@
       "homeUrl": "https://app.mokahr.com/campus_apply/megvii2",
       "only": "tech",
       "source": "2026-12-04 实测 API 返回 1 条"
+    },
+    {
+      "orgId": "enflame",
+      "label": "燧原科技",
+      "homeUrl": "https://app.mokahr.com/campus_apply/enflame",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 50 条（AI 芯片）"
+    },
+    {
+      "orgId": "iluvatar",
+      "label": "天数智芯",
+      "homeUrl": "https://app.mokahr.com/campus_apply/iluvatar",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 12 条（GPU）"
+    },
+    {
+      "orgId": "semidrive",
+      "label": "芯驰科技",
+      "homeUrl": "https://app.mokahr.com/campus_apply/semidrive",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 8 条（车规芯片）"
+    },
+    {
+      "orgId": "deeproute",
+      "label": "元戎启行",
+      "homeUrl": "https://app.mokahr.com/campus_apply/deeproute",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 5 条（自动驾驶）"
+    },
+    {
+      "orgId": "didiglobal",
+      "label": "滴滴",
+      "homeUrl": "https://app.mokahr.com/campus_apply/didiglobal",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 17 条（27 届秋招）"
+    },
+    {
+      "orgId": "sto",
+      "label": "申通快递",
+      "homeUrl": "https://app.mokahr.com/campus_apply/sto",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 42 条"
+    },
+    {
+      "orgId": "robam",
+      "label": "老板电器",
+      "homeUrl": "https://app.mokahr.com/campus_apply/robam",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 18 条（算法方向）"
     }
   ],
-
   "beisen": [
     {
       "subdomain": "beisen",

@@ -11,6 +11,8 @@ const dialog = document.getElementById('add-dialog');
 const todoDialog = document.getElementById('todo-dialog');
 const todoForm = document.getElementById('todo-form');
 const detailDialog = document.getElementById('detail-dialog');
+const leadDialog = document.getElementById('lead-dialog');
+const leadBody = document.getElementById('lead-body');
 const detailBody = document.getElementById('detail-body');
 /** 当前详情面板对应的投递 id（加备注时要它）。 */
 let detailAppId = null;
@@ -42,7 +44,7 @@ let minPay = 0;
 /** 岗位池的两个视图：在招 / 已下线。 */
 let poolView = 'live';
 /** 届别筛选：默认只看自己这届及以后。 */
-let cohortFilter = 'mine';
+let cohortFilter = 'all';
 /** 方向筛选：key 来自 /api/state 的 directions，默认 all。 */
 let directionFilter = 'all';
 /** 方向 key → 中文名，启动时从服务端取（不在前端再抄一份分类规则）。 */
@@ -757,11 +759,20 @@ let nextWindowInfo = null;
 /** 只看「这个阶段真能投」的开关。 */
 let onlyNow = false;
 
+/**
+ * 届别筛选。
+ *
+ * 现在在招的是 27 届，用户要的是「27 届」和「27 届之后」两类，
+ * 而不是按自己的毕业年份把 27 届藏起来 —— 藏起来会让人以为池子里没有校招。
+ */
 function cohortAllowed(lead) {
-  if (!myCohort) return true;
   if (cohortFilter === 'all') return true;
-  if (lead.cohort == null) return true;
-  return lead.cohort >= myCohort;
+  const cohort = lead.cohort;
+  if (cohortFilter === 'none') return cohort == null;
+  if (cohort == null) return false;
+  if (cohortFilter === '2027') return cohort === 2027;
+  if (cohortFilter === 'after') return cohort > 2027;
+  return true;
 }
 
 /**
@@ -857,6 +868,66 @@ function isApplied(lead) {
   return (state?.apps ?? []).some((app) => `${app.company}|${app.title}`.toLowerCase().trim() === key);
 }
 
+/**
+ * 岗位池里一条岗位的详情。
+ *
+ * 池子里的岗位带 JD 正文（有的源直接给），但列表里只显示公司/岗位/城市 ——
+ * 不点开就看不到「这活到底要什么」。这里把 JD、薪资、届别、方向、来源、原链接都给出来。
+ */
+function renderLeadDetail(lead) {
+  const rows = [];
+  const row = (label, value, extra = null) => {
+    if (!value && !extra) return;
+    rows.push(el('div', { class: 'detail-row' }, [
+      el('span', { class: 'detail-k', text: label }),
+      el('span', { class: 'detail-v' }, [extra ?? String(value)]),
+    ]));
+  };
+
+  row('公司', lead.company);
+  row('岗位', lead.title);
+  row('城市', lead.city);
+  row('薪资', lead.salary || '源没给');
+  row('通道', lead.kind === 'intern' ? '实习' : lead.kind === 'campus' ? '校招' : '未标注');
+  row('届别', lead.cohort ? `${lead.cohort} 届` : '没写');
+  row('方向', lead.direction ? directionLabel(lead.direction) : '');
+  row('来源', lead.sourceId);
+  row('渠道', lead.channel);
+  if (lead.postedAt) row('发布', String(lead.postedAt).slice(0, 10));
+
+  const safeUrl = /^https?:\/\//i.test(String(lead.url ?? '')) ? String(lead.url) : '';
+  if (safeUrl) {
+    row('链接', safeUrl, el('a', {
+      class: 'detail-link', href: safeUrl, target: '_blank', rel: 'noopener noreferrer', text: '打开原岗位 ↗',
+    }));
+  }
+
+  const jd = String(lead.jd ?? '').trim();
+  const body = jd
+    ? el('div', { class: 'detail-jd' }, [el('pre', { text: jd.slice(0, 8000) })])
+    : el('p', { class: 'hint-line', text: '这条岗位没抓到 JD 正文。源不给的话，用 jobdesk jd 手动补。' });
+
+  return el('div', {}, [
+    el('div', { class: 'detail-head' }, [
+      avatar(lead.company, 30),
+      el('div', {}, [
+        el('h2', { text: lead.company }),
+        el('p', { class: 'detail-sub', text: lead.title }),
+      ]),
+    ]),
+    el('div', { class: 'detail-rows' }, rows),
+    el('div', { class: 'detail-block' }, [el('h3', { text: 'JD 正文' }), body]),
+  ]);
+}
+
+/** 打开岗位池里某条岗位的详情。 */
+function openLeadDetail(key) {
+  const lead = (leadsState?.leads ?? []).find((item) => item.key === key);
+  if (!lead) return;
+  leadBody.replaceChildren(renderLeadDetail(lead));
+  leadDialog.showModal();
+}
+
 function jobRow(lead) {
   const already = isApplied(lead);
   const acts = el('div', { class: 'acts', style: 'opacity:1' }, [
@@ -918,7 +989,11 @@ function jobRow(lead) {
     lead.url ? el('a', { class: 'mini', href: lead.url, target: '_blank', rel: 'noreferrer', text: '打开' }) : null,
   ]);
 
-  return el('div', { class: 'row job-row' }, [
+  return el('div', {
+    class: 'row job-row clickable',
+    title: '点击查看 JD 全文',
+    onclick: () => openLeadDetail(lead.key),
+  }, [
     avatar(lead.company),
     el('div', { class: 'who' }, [
       el('b', { text: lead.company }),
@@ -926,10 +1001,11 @@ function jobRow(lead) {
     ]),
     lead.isNew ? el('span', { class: 'pill ok', text: 'NEW' }) : null,
     el('span', { class: 'pill', text: lead.kind === 'intern' ? '实习' : lead.kind === 'campus' ? '校招' : '—' }),
-    lead.cohort ? el('span', { class: `pill${myCohort && lead.cohort < myCohort ? ' bad' : ''}`, text: `${lead.cohort} 届` }) : null,
+    lead.cohort ? el('span', { class: 'pill', text: `${lead.cohort} 届` }) : null,
     lead.direction ? el('span', { class: 'pill', text: directionLabel(lead.direction) }) : null,
     el('div', { class: 'spacer' }),
-    acts,
+    // 操作区整块拦掉点击，免得点「打分」时把详情也打开
+    el('div', { style: 'display:flex;gap:4px', onclick: (event) => event.stopPropagation?.() }, [acts]),
     scorePanel(lead.key),
   ]);
 }
@@ -992,6 +1068,7 @@ function renderJobs() {
     minPay = 0;
     directionFilter = 'all';
     jobFilter = 'all';
+    cohortFilter = 'all';
     onlyNow = false;
     render();
   };
@@ -1048,19 +1125,19 @@ function renderJobs() {
         render();
       },
     ),
-    myCohort
-      ? select(
-          [
-            ['mine', `${myCohort} 届及以后`],
-            ['all', '全部届别'],
-          ],
-          cohortFilter,
-          (value) => {
-            cohortFilter = value;
-            render();
-          },
-        )
-      : null,
+    select(
+      [
+        ['all', '全部届别'],
+        ['2027', '27 届（当前校招季）'],
+        ['after', '27 届之后'],
+        ['none', '没写届别'],
+      ],
+      cohortFilter,
+      (value) => {
+        cohortFilter = value;
+        render();
+      },
+    ),
     el('input', {
       class: 'text-input',
       placeholder: '月薪 ≥ 元/月',
@@ -1121,7 +1198,7 @@ function renderJobs() {
     `共 ${leadsState.total ?? leadsState.leads.length} 条`,
     `当前显示 ${list.length} 条`,
     onlyNow ? '（只含现在能投的：实习全年可投，校招要等窗口）' : '',
-    myCohort && cohortFilter === 'mine' ? `已隐藏早于 ${myCohort} 届的岗位` : '',
+    cohortFilter !== 'all' ? `届别：${{ 2027: '27 届', after: '27 届之后', none: '没写届别' }[cohortFilter] ?? cohortFilter}` : '',
     minPay > 0 ? '（按薪资筛时，没有薪资的岗位不会出现——只有 5% 的岗位带薪资）' : '',
   ].filter(Boolean).join(' · ');
 
@@ -1445,6 +1522,7 @@ document.getElementById('open-add').addEventListener('click', () => {
 document.getElementById('add-cancel').addEventListener('click', () => dialog.close());
 document.getElementById('todo-cancel').addEventListener('click', () => todoDialog.close());
 document.getElementById('detail-close').addEventListener('click', () => detailDialog.close());
+document.getElementById('lead-close').addEventListener('click', () => leadDialog.close());
 document.getElementById('detail-note-add').addEventListener('click', async () => {
   const input = document.getElementById('detail-note-input');
   const text = String(input.value ?? '').trim();
