@@ -70,8 +70,16 @@ jobs:
           done
           exit $fail
 
-      - name: ③ 单元测试（同一进程）
+      - name: ③ 单元测试
         run: npm test
+
+      # 再在非 UTC 时区跑一遍。
+      # 「今天」的日期、日历高亮、默认日期都按本地日历日算，UTC+8 与 UTC 差一天，
+      # 这个差异在 UTC 机器上永远测不出来 —— 而它就发生过一次（CI 红/本地绿）。
+      - name: ③b 单元测试（Asia/Shanghai）
+        run: npm test
+        env:
+          TZ: Asia/Shanghai
 
       # 这里曾经还跑一条 `npm run test:isolated`（每个文件独立进程）。
       # 现在默认就是独立进程 —— 因为 `--test-isolation=none` 在 Node 22 上根本不存在
