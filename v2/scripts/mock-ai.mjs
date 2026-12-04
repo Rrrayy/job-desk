@@ -70,8 +70,30 @@ const reviewReply = {
   },
 };
 
+/** JD 识别（贴文字 / 截图都走它）。 */
+const jdImportReply = {
+  company: '示例公司',
+  title: '后端开发实习生',
+  city: '南京',
+  jd: '岗位职责：负责服务端接口开发与性能优化。任职要求：熟悉 C++，了解 Redis，2027 届本科及以上。',
+  hardRequirements: ['2027 届', '本科及以上'],
+  keywords: ['C++', 'Redis'],
+};
+
+/** 简历 vs JD 诊断。 */
+const fitReply = {
+  summary: '技术栈对口，但届别不符，投了也会被筛',
+  verdict: '这条别投',
+  fits: [{ point: 'C++ 高并发与网络编程', where: '分布式 RPC 框架第一条' }],
+  gaps: [{ point: '技能栏没写 Redis', where: '技能栏', action: '把缓存用法补进技能栏，并注明用在哪个项目' }],
+  risks: [{ point: '岗位要求 2027 届', why: '简历写 2028 届，HR 筛简历时会直接过滤' }],
+  actions: [{ where: '分布式 RPC 框架第一条', before: '基于 muduo 实现 RPC', after: '参与实现基于 muduo 的 RPC 框架，负责服务发现与一致性哈希模块' }],
+};
+
 function pickReply(systemText) {
-  if (systemText.includes('简历')) return { kind: 'resume', reply: reviewReply };
+  if (systemText.includes('招聘信息整理助手')) return { kind: 'jd-import', reply: jdImportReply };
+  if (systemText.includes('现成的简历')) return { kind: 'fit', reply: fitReply };
+  if (systemText.includes('简历')) return { kind: 'review', reply: reviewReply };
   if (systemText.includes('要求矩阵') || systemText.includes('硬门槛')) return { kind: 'analyze', reply: analyzeReply };
   return { kind: 'score', reply: scoreReply };
 }

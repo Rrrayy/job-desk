@@ -19,6 +19,9 @@ import { buildScoreMessages, parseScore } from './core/score.mjs';
 import { buildAnalyzeMessages, parseAnalysis } from './core/analyze.mjs';
 import { buildResumeReviewMessages, parseResumeReview } from './core/resume-ai.mjs';
 import { buildResume, checkAts, toMarkdown, contactLine } from './core/resume.mjs';
+import { RESUME_DIRECTIONS, buildAllTemplates, buildTemplate, findDirection, mergeTemplates } from './core/resume-templates.mjs';
+import { buildJdImageMessages, buildJdTextMessages, looksLikeJd, normalizeJdText, parseJdExtract } from './core/jd-import.mjs';
+import { buildFitMessages, parseFit } from './core/resume-fit.mjs';
 import { isTemplate, profileToText } from './core/profile.mjs';
 import { fold, canTransition, LABEL, STATES, nextStates, checkInvariants } from './core/model.mjs';
 import { snapshot } from './core/views.mjs';
@@ -301,6 +304,24 @@ function readProfileJson(dataDir) {
   } catch {
     return null;
   }
+}
+
+/** 简历方向模板（data/resumes/templates.json）。 */
+function readTemplates(dataDir) {
+  const file = join(dataDir, 'resumes', 'templates.json');
+  if (!existsSync(file)) return [];
+  try {
+    const value = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeTemplates(dataDir, value) {
+  const dir = join(dataDir, 'resumes');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'templates.json'), `${JSON.stringify(value, null, 2)}\n`, 'utf8');
 }
 
 /** 「能不能用 AI」的统一判断：配置、模型、key 是否到位。 */
@@ -624,6 +645,192 @@ export function startServer({ port = 5178, logFile, dataDir }) {
           all[slot] = cached;
           writeResumeReview(dataDir, all);
           json(res, 200, cached);
+        } catch (error) {
+          json(res, 400, { error: error instanceof AiError ? error.message : String(error?.message ?? error) });
+        }
+        return;
+      }
+
+      // ── 方向简历模板 / JD 导入 / 简历诊断 ──────────────────────────
+      //
+      // 为什么不再「一条岗位生成一份简历」：池子里两千多条岗位，
+      // 那样会碎成几百份互不一致的文件，也没法回答「我现在的主力简历是哪份」。
+      // 现在固定几个方向模板，面对具体 JD 只产出「该怎么调」的诊断。
+
+      if (req.method === 'GET' && url.pathname === '/api/resume/templates') {
+        const profile = readProfileJson(dataDir);
+        if (!profile) {
+          json(res, 200, { profileReady: false, templates: [], directions: RESUME_DIRECTIONS });
+          return;
+        }
+        const stored = readTemplates(dataDir);
+        const generated = buildAllTemplates(profile);
+        const merged = mergeTemplates(stored, generated);
+        writeTemplates(dataDir, merged);
+        json(res, 200, { profileReady: true, templates: merged, directions: RESUME_DIRECTIONS });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/resume/templates') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+
+        const profile = readProfileJson(dataDir);
+        if (!profile) {
+          json(res, 400, { error: '还没有画像：终端里跑 jobdesk profile init，或先在简历页填一份' });
+          return;
+        }
+
+        const stored = readTemplates(dataDir);
+
+        // 保存手改内容
+        if (typeof body.markdown === 'string') {
+          const id = String(body.id ?? '');
+          if (!findDirection(id)) {
+            json(res, 400, { error: `没有这个简历方向：${id}` });
+            return;
+          }
+          const text = body.markdown.trim();
+          if (!text) {
+            json(res, 400, { error: '内容不能为空（要清空请用「重新生成」）' });
+            return;
+          }
+          const current = mergeTemplates(stored, buildAllTemplates(profile));
+          const next = current.map((item) =>
+            item.id === id ? { ...item, markdown: text, edited: true, updatedAt: new Date().toISOString() } : item,
+          );
+          writeTemplates(dataDir, next);
+          json(res, 200, { templates: next });
+          return;
+        }
+
+        // 重新生成（手改过的会被保留，除非显式 force）
+        const id = body.id ? String(body.id) : '';
+        if (id && !findDirection(id)) {
+          json(res, 400, { error: `没有这个简历方向：${id}` });
+          return;
+        }
+        const force = body.force === true;
+        const base = force ? (stored ?? []).filter((item) => item.id !== id) : stored;
+        const generated = id ? [buildTemplate(profile, id)] : buildAllTemplates(profile);
+        const merged = mergeTemplates(base, generated);
+        // 全部生成时，未涉及的其它方向要保留
+        const mergedAll = id
+          ? mergeTemplates(stored, buildAllTemplates(profile)).map((item) => (item.id === id ? merged[0] ?? item : item))
+          : merged;
+        writeTemplates(dataDir, mergedAll);
+        json(res, 200, { templates: mergedAll });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/jd/import') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+
+        // ① 直接贴文字：不需要模型也能存下来（只是不做字段抽取）
+        if (typeof body.text === 'string' && body.text.trim()) {
+          const text = normalizeJdText(body.text);
+          if (!looksLikeJd(text)) {
+            json(res, 400, { error: '这段文字不太像岗位描述：至少要有职责或要求这类内容' });
+            return;
+          }
+          const config = loadAiConfig(dataDir);
+          if (!config || body.extract === false) {
+            json(res, 200, {
+              extracted: false,
+              jd: text,
+              company: '',
+              title: '',
+              city: '',
+              hardRequirements: [],
+              keywords: [],
+            });
+            return;
+          }
+          try {
+            const content = await chat(config, buildJdTextMessages({ text }), { json: true });
+            const parsed = parseJdExtract(content);
+            json(res, 200, { extracted: true, ...parsed });
+          } catch (error) {
+            // 抽取失败不该丢掉用户贴进来的原文
+            json(res, 200, {
+              extracted: false,
+              partialError: String(error?.message ?? error),
+              jd: text,
+              company: '',
+              title: '',
+              city: '',
+              hardRequirements: [],
+              keywords: [],
+            });
+          }
+          return;
+        }
+
+        // ② 截图：必须有多模态模型
+        if (typeof body.image === 'string' && body.image.startsWith('data:image/')) {
+          const config = loadAiConfig(dataDir);
+          if (!config) {
+            json(res, 400, { error: '识别截图需要模型：终端里跑 jobdesk ai --preset qwen-vl --key sk-xxx' });
+            return;
+          }
+          try {
+            const content = await chat(config, buildJdImageMessages({ imageDataUrl: body.image }), { json: true, timeoutMs: 90000 });
+            const parsed = parseJdExtract(content);
+            json(res, 200, { extracted: true, ...parsed });
+          } catch (error) {
+            const detail = String(error?.message ?? error);
+            // 最常见的原因就是「模型不会看图」，把它翻译成人话
+            const hint = /image|vision|content|invalid/i.test(detail)
+              ? '当前模型可能不支持看图：换成 qwen-vl / gpt-4o 这类多模态模型，或直接把 JD 文字粘贴进来。'
+              : detail;
+            json(res, 400, { error: hint });
+          }
+          return;
+        }
+
+        json(res, 400, { error: '要么给 text（贴的 JD），要么给 image（截图的 data URL）' });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/resume/fit') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+
+        const jd = normalizeJdText(body.jd ?? '');
+        if (!looksLikeJd(jd)) {
+          json(res, 400, { error: '这条 JD 太短或不像招聘内容，先补全再诊断' });
+          return;
+        }
+
+        const templates = readTemplates(dataDir);
+        const picked = templates.find((item) => item.id === String(body.id ?? ''));
+        if (!picked) {
+          json(res, 404, { error: '找不到这份简历模板：先在简历页生成一次' });
+          return;
+        }
+
+        const config = loadAiConfig(dataDir);
+        if (!config) {
+          json(res, 400, { error: '还没配置模型：终端里跑 jobdesk ai --preset deepseek --key sk-xxx' });
+          return;
+        }
+
+        try {
+          const content = await chat(
+            config,
+            buildFitMessages({ resumeMarkdown: picked.markdown, jd, directionLabel: picked.name }),
+            { json: true },
+          );
+          const fit = parseFit(content);
+          json(res, 200, {
+            id: picked.id,
+            name: picked.name,
+            fit,
+            at: new Date().toISOString(),
+            model: config.model,
+            jdChars: jd.length,
+          });
         } catch (error) {
           json(res, 400, { error: error instanceof AiError ? error.message : String(error?.message ?? error) });
         }

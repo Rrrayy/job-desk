@@ -55,7 +55,7 @@ const PROFILE = {
 };
 
 /** 装好假 DOM 与假 fetch，加载 app.js，并点一次导航。 */
-async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null, ai = null, resume = null, review = null } = {}) {
+async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null, ai = null, resume = null, review = null, templates = null, jdImport = null, fit = null } = {}) {
   const dom = useDom();
   const calls = [];
   globalThis.fetch = async (url, init) => {
@@ -73,19 +73,43 @@ async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [
         ? (leads ?? LEADS)
         : path.includes('/api/ai')
           ? (ai ?? { configured: false, model: '', hasKey: false, profileReady: true })
-          : path.includes('/api/resume/review')
-            ? (review ?? { review: { summary: '', rewrites: [], gaps: [], opener: {} } })
-            : path.includes('/api/resume')
-              ? (resume ?? { key: '', target: null, markdown: '# 简历', ats: { checks: [] }, hasContact: true })
-              : path.includes('/api/analyze')
-                ? (resume?.analysis ?? { analysis: { summary: '', verdict: '谨慎投递', gates: [], matrix: [], fixes: [] } })
-                : path.includes('/api/digest')
-                  ? (digest ?? { markdown: '# 简报\n\n正文', stats: { newLeads: 3, todo: 1 } })
-                  : path.includes('/api/health')
-                    ? (health ?? { rounds: 1, sources: [] })
-                    : path.includes('/api/profile')
-                      ? PROFILE
-                      : {};
+          : path.includes('/api/resume/templates')
+            ? (templates ?? {
+                profileReady: true,
+                templates: [
+                  { id: 'backend', name: '后端 / 服务端', markdown: '# 后端版\n- 用 C++ 写了连接池', bullets: 2, edited: false },
+                  { id: 'frontend', name: '前端 / 全栈', markdown: '# 前端版\n- 用 Vue 做了看板', bullets: 1, edited: false },
+                ],
+              })
+            : path.includes('/api/jd/import')
+              ? (jdImport ?? { extracted: true, jd: '岗位职责：负责后端服务开发。任职要求：熟悉 C++。', company: '示例公司', title: '后端实习', city: '南京', hardRequirements: ['2027 届'], keywords: ['C++'] })
+              : path.includes('/api/resume/fit')
+                ? (fit ?? {
+                    id: 'backend',
+                    name: '后端 / 服务端',
+                    model: 'deepseek-chat',
+                    fit: {
+                      summary: '技术栈对口，但届别不符',
+                      verdict: '这条别投',
+                      fits: [{ point: 'C++ 高并发', where: '项目一第一条' }],
+                      gaps: [{ point: '缺 Redis 实践', where: '技能栏', action: '把缓存用法写进技能栏' }],
+                      risks: [{ point: '岗位要 2027 届', why: '简历写 2028 届会被直接筛掉' }],
+                      actions: [{ where: '项目一', before: '基于 muduo 实现 RPC', after: '参与实现基于 muduo 的 RPC，负责服务发现' }],
+                    },
+                  })
+                : path.includes('/api/resume/review')
+                  ? (review ?? { review: { summary: '', rewrites: [], gaps: [], opener: {} } })
+                  : path.includes('/api/resume')
+                    ? (resume ?? { key: '', target: null, markdown: '# 简历', ats: { checks: [] }, hasContact: true })
+                    : path.includes('/api/analyze')
+                      ? (resume?.analysis ?? { analysis: { summary: '', verdict: '谨慎投递', gates: [], matrix: [], fixes: [] } })
+                      : path.includes('/api/digest')
+                        ? (digest ?? { markdown: '# 简报\n\n正文', stats: { newLeads: 3, todo: 1 } })
+                        : path.includes('/api/health')
+                          ? (health ?? { rounds: 1, sources: [] })
+                          : path.includes('/api/profile')
+                            ? PROFILE
+                            : {};
     return { ok: true, status: 200, json: async () => body };
   };
 
@@ -576,71 +600,85 @@ test('简历页：没配模型时给引导，而不是报错', async () => {
   dom.cleanup();
 });
 
-test('简历页：配置好之后能本地生成，显示 ATS 与预览', async () => {
+test('简历页：展示固定的方向模板，而不是按岗位增殖', async () => {
   const { root, dom } = await loadApp({
     view: 'resume',
     ai: { configured: true, model: 'deepseek-chat', hasKey: true, profileReady: true },
-    resume: {
-      key: '',
-      target: null,
-      markdown: '# 示例同学\n\n## 项目经历\n- 用 C++ 写了连接池',
-      ats: {
-        checks: [
-          { name: '联系方式', ok: true, fix: '' },
-          { name: '关键词覆盖', ok: false, fix: '补上 JD 里的「多线程」' },
-        ],
-      },
-      hasContact: true,
-    },
   });
 
-  // 点「生成简历」
-  const build = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === '生成简历')[0];
-  assert.ok(build, '要有生成按钮');
-  build.click();
-  await new Promise((resolve) => setTimeout(resolve, 40));
-
   const text = root.textContent;
-  assert.match(text, /ATS 检查/);
-  assert.match(text, /关键词覆盖/, '要列出检查项');
-  assert.match(text, /补上 JD 里的「多线程」/, '没通过的项要给怎么改');
-  assert.match(text, /简历预览/);
-  assert.match(text, /连接池/, '预览里要有简历正文');
+  assert.match(text, /方向简历/);
+  assert.match(text, /后端 \/ 服务端/, '要列出方向模板');
+  assert.match(text, /前端 \/ 全栈/);
+  assert.match(text, /不按岗位增殖/, '要说明为什么不按岗位生成');
+  // 默认预览第一份
+  assert.match(text, /连接池/, '默认预览第一份的正文');
   dom.cleanup();
 });
 
-test('简历页：AI 审阅显示改写建议、依据与开场白', async () => {
+test('简历页：模板可以编辑并保存', async () => {
+  const { root, dom, calls } = await loadApp({
+    view: 'resume',
+    ai: { configured: true, model: 'deepseek-chat', hasKey: true, profileReady: true },
+  });
+
+  const edit = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === '编辑')[0];
+  assert.ok(edit, '要有编辑按钮');
+  edit.click();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  const textarea = root.findAll((node) => node.tagName === 'TEXTAREA')[0];
+  assert.ok(textarea, '编辑态要有输入框');
+  textarea.value = '# 我改过的内容';
+  textarea.fire('input');
+
+  const save = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === '保存')[0];
+  assert.ok(save, '要有保存按钮');
+  save.click();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  const posted = calls.find((call) => String(call.url).includes('/api/resume/templates') && call.init?.method === 'POST');
+  assert.ok(posted, '保存要发 POST');
+  assert.match(String(posted.init.body), /我改过的内容/);
+  dom.cleanup();
+});
+
+test('简历页：导入 JD 后能做「简历 vs JD」诊断，显示适合/补强/风险/改法', async () => {
   const { root, dom } = await loadApp({
     view: 'resume',
     ai: { configured: true, model: 'deepseek-chat', hasKey: true, profileReady: true },
-    review: {
-      review: {
-        summary: '网络编程能立住',
-        positioning: '后端 / 基础架构',
-        rewrites: [{ original: '熟悉 Linux', suggested: '熟悉 Linux 排查手段', evidence: '画像：Linux', boundary: '别写线上' }],
-        gaps: ['缺代码链接'],
-        opener: { short: '您好，我是…', full: '更完整的一版' },
-      },
-      model: 'deepseek-chat',
-    },
   });
 
-  const reviewButton = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === 'AI 审阅')[0];
-  assert.ok(reviewButton, '要有 AI 审阅按钮');
-  assert.equal(reviewButton.disabled, false, '配置了模型就不该禁用');
+  // 粘贴 JD
+  const textarea = root.findAll((node) => node.tagName === 'TEXTAREA')[0];
+  assert.ok(textarea, '要有粘贴框');
+  textarea.value = '岗位职责：负责后端服务开发。任职要求：熟悉 C++，2027 届本科及以上。';
+  textarea.fire('input');
 
-  reviewButton.click();
+  const recognize = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent.includes('识别这段文字'))[0];
+  assert.ok(recognize, '要有识别按钮');
+  recognize.click();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+
+  assert.match(root.textContent, /示例公司/, '识别结果要显示公司');
+  assert.match(root.textContent, /2027 届/, '硬性要求要用标签列出');
+
+  const runFit = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === '开始诊断')[0];
+  assert.ok(runFit, '要有诊断按钮');
+  runFit.click();
   await new Promise((resolve) => setTimeout(resolve, 60));
 
   const text = root.textContent;
-  assert.match(text, /网络编程能立住/);
-  assert.match(text, /原句/);
-  assert.match(text, /改成/);
-  assert.match(text, /依据/);
-  assert.match(text, /别写线上/, '必须显示边界提醒');
-  assert.match(text, /开场白/);
+  assert.match(text, /这条别投/, '要给出结论');
+  assert.match(text, /已经能打的点/, '适合的点');
+  assert.match(text, /需要补强/, '补强项');
+  assert.match(text, /风险/, '风险项');
+  assert.match(text, /2028 届会被直接筛掉/, '风险要说明为什么');
+  assert.match(text, /建议改法/, '要给具体改法');
+  assert.doesNotMatch(text, /\d+%/, '不许出现百分比匹配度');
   dom.cleanup();
 });
+
 
 test('岗位详情：AI 分析面板显示门槛、矩阵、补强（不给裸分数）', async () => {
   const lead = {
@@ -696,5 +734,39 @@ test('岗位池页：方向与城市下拉框从数据里生成', async () => {
   const directionSelect = selects[0];
   const labels = directionSelect.children.map((option) => option.textContent);
   assert.ok(labels.some((text) => text.includes('后端')), `方向选项应含「后端」，实际：${labels.join('/')}`);
+  dom.cleanup();
+});
+test('简历页：方向模板显示相关性与「没料」警告', async () => {
+  const { root, dom } = await loadApp({
+    view: 'resume',
+    ai: { configured: true, model: 'deepseek-chat', hasKey: true, profileReady: true },
+    templates: {
+      profileReady: true,
+      templates: [
+        { id: 'backend', name: '后端 / 服务端', markdown: '# 甲 · 后端 / 服务端', bullets: 3, edited: false, relevance: { hits: 5, total: 13, words: ['C++'] }, notice: '' },
+        { id: 'frontend', name: '前端 / 全栈', markdown: '# 甲 · 前端 / 全栈', bullets: 1, edited: false, relevance: { hits: 0, total: 9, words: [] }, notice: '画像里没有「前端 / 全栈」相关的内容，这份模板基本等于通用版 —— 别拿它去投这个方向。' },
+      ],
+    },
+  });
+
+  const text = root.textContent;
+  assert.match(text, /相关 5\/13/, '要显示方向相关性');
+  assert.match(text, /相关 0\/9/);
+  dom.cleanup();
+});
+
+test('简历页：选中没料的方向时，预览上方要出现警告', async () => {
+  const { root, dom } = await loadApp({
+    view: 'resume',
+    ai: { configured: true, model: 'deepseek-chat', hasKey: true, profileReady: true },
+    templates: {
+      profileReady: true,
+      templates: [
+        { id: 'frontend', name: '前端 / 全栈', markdown: '# 甲 · 前端 / 全栈', bullets: 1, edited: false, relevance: { hits: 0, total: 9, words: [] }, notice: '画像里没有「前端 / 全栈」相关的内容，这份模板基本等于通用版 —— 别拿它去投这个方向。' },
+      ],
+    },
+  });
+
+  assert.match(root.textContent, /别拿它去投这个方向/, '警告要显示在预览上方');
   dom.cleanup();
 });

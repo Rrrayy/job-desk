@@ -16,8 +16,15 @@ export const PRESETS = {
   moonshot: { baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
   zhipu: { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
   qwen: { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
-  ollama: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
+  /**
+   * 看图用的模型：识别招聘截图必须用它。
+   *
+   * 普通文本模型（deepseek-chat 等）收不到图片，接口会直接报错 ——
+   * 所以我们不猜、不降级，而是把「换个模型」这条信息明确传回去。
+   */
+  'qwen-vl': { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-vl-max', vision: true },
   openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  ollama: { baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
 };
 
 function configPath(dataDir) {

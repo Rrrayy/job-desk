@@ -984,8 +984,11 @@ function renderLeadAiBlock(lead) {
     class: 'btn',
     text: '用这条岗位改简历',
     onclick: () => {
-      resumeState = { key: lead.key, result: null, error: '', busy: false };
-      resumeReview = null;
+      // 不再「一条岗位生成一份简历」：把这条件岗位的 JD 带进简历页当诊断目标
+      const jd = lead.jd ? String(lead.jd) : '';
+      jdInput = jd || `${lead.company}｜${lead.title}`;
+      jdResult = jd ? { extracted: false, jd, company: lead.company, title: lead.title, city: lead.city, hardRequirements: [], keywords: [] } : null;
+      fitResult = null;
       leadDialog.close();
       switchView('resume');
     },
@@ -1497,10 +1500,19 @@ function renderDaily() {
 
 /** AI 能力状态（是否配了模型 / 有没有画像），进入页面时拉一次。 */
 let aiStatus = null;
-/** 简历页当前状态：目标岗位 + 生成结果 + 错误。 */
-let resumeState = null;
-/** AI 简历审阅结果（按目标岗位缓存）。 */
-let resumeReview = null;
+/** 方向模板列表（固定几份，不按岗位增殖）。 */
+let resumeTemplates = null;
+/** 正在预览/编辑的模板 id。 */
+let activeTemplateId = null;
+/** 是否处于编辑态；编辑中的草稿单独存，避免每次输入都整页重绘。 */
+let resumeEditing = false;
+let resumeDraft = null;
+/** 当前忙什么：'' | 'template' | 'import' | 'fit'。 */
+let resumeBusy = '';
+/** 导入的 JD（识别结果）与诊断结果。 */
+let jdInput = '';
+let jdResult = null;
+let fitResult = null;
 /** 岗位 AI 分析缓存：lead.key → { analysis, at, model }。 */
 const analysisByKey = new Map();
 
@@ -1588,152 +1600,322 @@ function renderAnalysisPanel(payload) {
   ]);
 }
 
-/** 简历页：选目标 → 本地生成 → ATS → AI 审阅。 */
+/** 简历页：方向模板 + JD 导入 + 对比诊断。 */
 function renderResume() {
   if (!aiStatus) return el('div', { class: 'skeleton' }, [el('i'), el('i'), el('i')]);
 
-  const targets = (leadsState?.leads ?? []).slice(0, 40);
-  const currentKey = resumeState?.key ?? '';
-  const result = resumeState?.result ?? null;
+  const templates = resumeTemplates ?? [];
+  const picked = templates.find((item) => item.id === activeTemplateId) ?? templates[0] ?? null;
+  const busy = resumeBusy;
 
-  const picker = el('select', {
-    class: 'select',
-    'aria-label': '选择目标岗位',
-    onchange: (event) => {
-      const key = event.target.value;
-      resumeState = { key, result: null, error: '', busy: false };
-      resumeReview = null;
-      render();
-    },
-  }, [
-    el('option', { value: '', text: '通用版（不针对具体岗位）', selected: currentKey === '' }),
-    ...targets.map((lead) =>
-      el('option', {
-        value: lead.key,
-        text: `${lead.company}｜${lead.title}`,
-        selected: lead.key === currentKey,
+  // ── 一、方向简历 ─────────────────────────────────────────
+  const templateRows = templates.map((item) =>
+    el('div', { class: `tpl-row${picked && item.id === picked.id ? ' is-active' : ''}` }, [
+      el('div', { class: 'tpl-name' }, [
+        el('b', { text: item.name }),
+        item.edited ? el('span', { class: 'pill', text: '手改过' }) : null,
+        item.stale ? el('span', { class: 'pill warn', text: '画像已更新' }) : null,
+        // 方向相关性：画像里有多少这个词方向的东西。0 就是「这份模板没料」
+        item.relevance
+          ? el('span', {
+              class: `pill ${item.relevance.hits === 0 ? 'bad' : item.relevance.hits >= 3 ? 'ok' : ''}`,
+              text: `相关 ${item.relevance.hits}/${item.relevance.total}`,
+              title: item.relevance.words?.length ? `命中的词：${item.relevance.words.join('、')}` : '画像里没有这个方向的关键词',
+            })
+          : null,
+      ]),
+      el('div', { class: 'tpl-meta', text: `${item.markdown.length} 字　${item.bullets ?? 0} 条证据` }),
+      el('div', { class: 'spacer' }),
+      el('button', {
+        class: 'mini',
+        text: '预览',
+        onclick: () => {
+          activeTemplateId = item.id;
+          resumeEditing = false;
+          render();
+        },
       }),
-    ),
+      el('button', {
+        class: 'mini',
+        text: '编辑',
+        onclick: () => {
+          activeTemplateId = item.id;
+          resumeEditing = true;
+          render();
+        },
+      }),
+      el('button', {
+        class: 'mini',
+        text: '重新生成',
+        title: '按当前画像重排这份简历（会覆盖手改内容）',
+        onclick: async () => {
+          resumeBusy = 'template';
+          render();
+          try {
+            const payload = await postJson('/api/resume/templates', { id: item.id, force: true });
+            resumeTemplates = payload.templates;
+            resumeEditing = false;
+          } catch (error) {
+            toast(error.message, true);
+          }
+          resumeBusy = '';
+          render();
+        },
+      }),
+    ]),
+  );
+
+  const previewPane = picked
+    ? resumeEditing
+      ? el('div', { class: 'tpl-editor' }, [
+          el('textarea', {
+            class: 'tpl-textarea',
+            'aria-label': `${picked.name} 简历内容`,
+            value: picked.markdown,
+            oninput: (event) => {
+              resumeDraft = event.target.value;
+            },
+          }, []),
+          el('div', { class: 'toolbar' }, [
+            el('button', {
+              class: 'btn primary',
+              text: '保存',
+              onclick: async () => {
+                const markdown = (resumeDraft ?? '').trim();
+                if (!markdown) {
+                  toast('内容不能为空', true);
+                  return;
+                }
+                try {
+                  const payload = await postJson('/api/resume/templates', { id: picked.id, markdown });
+                  resumeTemplates = payload.templates;
+                  resumeEditing = false;
+                  toast('已保存');
+                } catch (error) {
+                  toast(error.message, true);
+                }
+                render();
+              },
+            }),
+            el('button', {
+              class: 'btn ghost',
+              text: '取消',
+              onclick: () => {
+                resumeEditing = false;
+                resumeDraft = null;
+                render();
+              },
+            }),
+          ]),
+        ])
+      : el('div', {}, [
+          picked.notice ? el('p', { class: 'phase-line', text: picked.notice }) : null,
+          el('pre', { class: 'resume-preview', text: picked.markdown }),
+        ])
+    : el('p', { class: 'hint-line', text: '还没有模板。点「生成全套」按当前画像生成 6 个方向。' });
+
+  const templatesSection = el('section', { class: 'section' }, [
+    el('div', { class: 'section-head' }, [
+      el('h2', { text: '方向简历' }),
+      el('span', { text: templates.length ? `固定 ${templates.length} 份，不按岗位增殖` : '' }),
+    ]),
+    el('p', { class: 'hint', text: '同一份画像，按方向取舍：后端留下并发/服务端，前端留下界面与工程化。面对具体 JD 不新建简历，只调这一份。' }),
+    el('div', { class: 'toolbar' }, [
+      el('button', {
+        class: 'btn primary',
+        text: busy === 'template' ? '生成中…' : templates.length ? '全部重新生成' : '生成全套',
+        disabled: Boolean(busy) || !aiStatus.profileReady,
+        title: aiStatus.profileReady ? '按当前画像重排（手改过的会保留）' : '还没有画像',
+        onclick: async () => {
+          resumeBusy = 'template';
+          render();
+          try {
+            const payload = await postJson('/api/resume/templates', {});
+            resumeTemplates = payload.templates;
+          } catch (error) {
+            toast(error.message, true);
+          }
+          resumeBusy = '';
+          render();
+        },
+      }),
+      !aiStatus.profileReady ? el('span', { class: 'hint-line', text: '先补画像：终端里跑 jobdesk profile init' }) : null,
+    ]),
+    templateRows.length ? el('div', { class: 'tpl-list' }, templateRows) : null,
+    previewPane,
   ]);
 
-  const actions = el('div', { class: 'toolbar' }, [
-    picker,
-    el('button', {
-      class: 'btn primary',
-      text: resumeState?.busy ? '生成中…' : '生成简历',
-      disabled: Boolean(resumeState?.busy),
-      onclick: async () => {
-        resumeState = { key: currentKey, result: null, error: '', busy: true };
-        render();
-        try {
-          const payload = await postJson('/api/resume', { key: currentKey || undefined });
-          resumeState = { key: currentKey, result: payload, error: '', busy: false };
-        } catch (error) {
-          resumeState = { key: currentKey, result: null, error: error.message, busy: false };
-        }
-        render();
+  // ── 二、导入 JD ─────────────────────────────────────────
+  const jdSection = el('section', { class: 'section' }, [
+    el('div', { class: 'section-head' }, [
+      el('h2', { text: '导入岗位 JD' }),
+      el('span', { text: jdResult ? `已识别 ${jdResult.jd.length} 字` : '截图或粘贴' }),
+    ]),
+    el('p', { class: 'hint', text: '从招聘页复制一段文字贴进来，或者直接丢一张截图。识别截图需要支持看图的模型（qwen-vl / gpt-4o）。' }),
+    el('textarea', {
+      class: 'jd-textarea',
+      'aria-label': '粘贴岗位 JD',
+      placeholder: '把岗位职责与任职要求整段贴进来…',
+      value: jdInput,
+      oninput: (event) => {
+        jdInput = event.target.value;
       },
-    }),
-    el('button', {
-      class: 'btn',
-      text: 'AI 审阅',
-      title: aiStatus.configured ? '让模型挑毛病并给改写建议' : '还没配模型',
-      disabled: !aiStatus.configured || Boolean(resumeState?.busy),
-      onclick: async () => {
-        resumeState = { ...(resumeState ?? {}), busy: true, error: '' };
-        render();
-        try {
-          const payload = await postJson('/api/resume/review', { key: currentKey || undefined });
-          resumeReview = payload;
-          // AI 审阅会顺带生成一份简历，一并显示，省一次点击
-          if (!resumeState?.result) {
-            const built = await postJson('/api/resume', { key: currentKey || undefined });
-            resumeState = { key: currentKey, result: built, error: '', busy: false };
-          } else {
-            resumeState = { ...resumeState, busy: false };
+    }, []),
+    el('div', { class: 'toolbar' }, [
+      el('button', {
+        class: 'btn primary',
+        text: busy === 'import' ? '识别中…' : '识别这段文字',
+        disabled: Boolean(busy) || !jdInput.trim(),
+        onclick: async () => {
+          resumeBusy = 'import';
+          render();
+          try {
+            const payload = await postJson('/api/jd/import', { text: jdInput });
+            jdResult = payload;
+            if (!payload.extracted && payload.partialError) toast(`没抽取成功，已保留原文：${payload.partialError}`, true);
+            else toast(payload.extracted ? '已识别' : '已保存原文（未抽取字段）');
+          } catch (error) {
+            toast(error.message, true);
           }
-        } catch (error) {
-          resumeState = { ...(resumeState ?? {}), busy: false, error: error.message };
-        }
-        render();
-      },
-    }),
+          resumeBusy = '';
+          render();
+        },
+      }),
+      el('label', { class: 'btn file-btn' }, [
+        busy === 'import' ? '识别中…' : '选一张截图',
+        el('input', {
+          type: 'file',
+          accept: 'image/*',
+          style: 'display:none',
+          onchange: async (event) => {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            resumeBusy = 'import';
+            render();
+            try {
+              const dataUrl = await fileToDataUrl(file);
+              const payload = await postJson('/api/jd/import', { image: dataUrl });
+              jdResult = payload;
+              toast('已识别截图');
+            } catch (error) {
+              toast(error.message, true);
+            }
+            resumeBusy = '';
+            render();
+          },
+        }, []),
+      ]),
+    ]),
+    jdResult
+      ? el('div', { class: 'jd-result' }, [
+          el('div', { class: 'jd-head' }, [
+            jdResult.company ? el('b', { text: jdResult.company }) : null,
+            jdResult.title ? el('span', { text: jdResult.title }) : null,
+            jdResult.city ? el('span', { class: 'pill', text: jdResult.city }) : null,
+          ]),
+          (jdResult.hardRequirements ?? []).length
+            ? el('div', { class: 'jd-tags' }, jdResult.hardRequirements.map((item) => el('span', { class: 'pill warn', text: item })))
+            : null,
+          el('pre', { class: 'jd-preview', text: jdResult.jd }),
+        ])
+      : null,
+  ]);
+
+  // ── 三、对比诊断 ─────────────────────────────────────────
+  const fitSection = el('section', { class: 'section' }, [
+    el('div', { class: 'section-head' }, [
+      el('h2', { text: '这份简历对这条 JD 差在哪' }),
+      el('span', { text: fitResult ? `${fitResult.name} · ${fitResult.model}` : '' }),
+    ]),
+    el('p', { class: 'hint', text: '比的是「简历 vs JD」：哪些点已经能打、哪些有素材没写出来、哪些会被面试官抓着问。不生成新简历。' }),
+    el('div', { class: 'toolbar' }, [
+      el('select', {
+        class: 'select',
+        'aria-label': '用哪份简历诊断',
+        onchange: (event) => {
+          activeTemplateId = event.target.value;
+          render();
+        },
+      }, templates.map((item) => el('option', { value: item.id, text: item.name, selected: picked && item.id === picked.id }))),
+      el('button', {
+        class: 'btn primary',
+        text: busy === 'fit' ? '诊断中…' : '开始诊断',
+        disabled: Boolean(busy) || !picked || !jdResult,
+        title: !jdResult ? '先在上面导入一条 JD' : '对照当前简历与这条 JD',
+        onclick: async () => {
+          resumeBusy = 'fit';
+          render();
+          try {
+            const payload = await postJson('/api/resume/fit', { id: picked.id, jd: jdResult.jd });
+            fitResult = payload;
+          } catch (error) {
+            toast(error.message, true);
+          }
+          resumeBusy = '';
+          render();
+        },
+      }),
+    ]),
+    fitResult ? renderFitPanel(fitResult.fit) : null,
   ]);
 
   const body = [];
-
   if (!aiStatus.configured) body.push(aiSetupHint());
   else if (!aiStatus.profileReady) {
-    body.push(el('p', { class: 'phase-line', text: '还没有画像：终端里跑 jobdesk profile init（或直接编辑 data/profile.json），生成出来的简历才会带你的经历。' }));
+    body.push(el('p', { class: 'phase-line', text: '还没有画像：终端里跑 jobdesk profile init，生成出来的模板才会带你的经历。' }));
   }
+  body.push(templatesSection, jdSection, fitSection);
 
-  if (resumeState?.error) {
-    body.push(el('div', { class: 'empty load-error' }, [
-      el('div', { class: 'load-error-title', text: '生成失败' }),
-      el('div', { class: 'load-error-detail', text: resumeState.error }),
-    ]));
-  }
+  return el('div', {}, body);
+}
 
-  if (result) {
-    const ats = result.ats ?? {};
-    body.push(
-      el('section', { class: 'section' }, [
-        el('div', { class: 'section-head' }, [
-          el('h2', { text: 'ATS 检查' }),
-          el('span', { text: `通过 ${(ats.checks ?? []).filter((c) => c.ok).length} / ${(ats.checks ?? []).length}` }),
-        ]),
-        el('div', { class: 'ats-list' }, (ats.checks ?? []).map((check) =>
-          el('div', { class: `ats-item ${check.ok ? 'ok' : 'bad'}` }, [
-            el('span', { class: 'ats-mark', text: check.ok ? '通过' : '问题' }),
-            el('span', { class: 'ats-name', text: check.name }),
-            el('span', { class: 'ats-fix', text: check.ok ? '' : check.fix }),
-          ]),
-        )),
-        result.hasContact ? null : el('p', { class: 'hint-line', text: '简历里还没有联系方式 —— 投出去没人能联系你。补 data/profile.json 的 contact 段。' }),
+/** 「简历 vs JD」诊断面板：适合 / 补强 / 风险 / 改法。 */
+function renderFitPanel(fit) {
+  if (!fit) return null;
+  const tone = fit.verdict === '直接投' ? 'ok' : fit.verdict === '这条别投' ? 'bad' : 'warn';
+
+  const block = (title, items, render) =>
+    items.length ? el('div', { class: 'ai-block' }, [el('h4', { text: title }), el('div', { class: 'fit-list' }, items.map(render))]) : null;
+
+  return el('div', { class: `ai-panel ${tone}` }, [
+    el('div', { class: 'ai-head' }, [el('span', { class: `pill ${tone}`, text: fit.verdict }), el('b', { text: fit.summary })]),
+    block('已经能打的点', fit.fits ?? [], (item) =>
+      el('div', { class: 'fit-row ok' }, [
+        el('b', { text: item.point }),
+        item.where ? el('span', { class: 'fit-where', text: item.where }) : null,
       ]),
-      el('section', { class: 'section' }, [
-        el('div', { class: 'section-head' }, [el('h2', { text: '简历预览' }), el('span', { text: result.target ? `${result.target.company}｜${result.target.title}` : '通用版' })]),
-        el('pre', { class: 'resume-preview', text: result.markdown }),
+    ),
+    block('需要补强', fit.gaps ?? [], (item) =>
+      el('div', { class: 'fit-row warn' }, [
+        el('b', { text: item.point }),
+        item.where ? el('span', { class: 'fit-where', text: item.where }) : null,
+        item.action ? el('span', { class: 'fit-action', text: `怎么改：${item.action}` }) : null,
       ]),
-    );
-  }
-
-  if (resumeReview?.review) {
-    const review = resumeReview.review;
-    body.push(
-      el('section', { class: 'section' }, [
-        el('div', { class: 'section-head' }, [el('h2', { text: 'AI 审阅' }), el('span', { text: resumeReview.model ?? '' })]),
-        el('p', { class: 'ai-summary', text: review.summary }),
-        review.positioning ? el('p', { class: 'hint', text: `定位：${review.positioning}` }) : null,
-        el('div', { class: 'ai-rewrites' }, (review.rewrites ?? []).map((item) =>
-          el('div', { class: 'ai-rewrite' }, [
-            el('div', { class: 'ai-was' }, [el('span', { class: 'ai-label', text: '原句' }), el('span', { text: item.original })]),
-            el('div', { class: 'ai-now' }, [el('span', { class: 'ai-label', text: '改成' }), el('span', { text: item.suggested })]),
-            el('div', { class: 'ai-basis' }, [
-              el('span', { class: 'ai-label', text: '依据' }),
-              el('span', { text: item.evidence }),
-              item.boundary ? el('span', { class: 'ai-boundary', text: `注意：${item.boundary}` }) : null,
-            ]),
-          ]),
-        )),
-        (review.gaps ?? []).length
-          ? el('div', { class: 'ai-block' }, [
-              el('h4', { text: '还缺什么' }),
-              el('ul', { class: 'ai-fixes' }, (review.gaps ?? []).map((gap) => el('li', { text: gap }))),
-            ])
-          : null,
-        review.opener?.short
-          ? el('div', { class: 'ai-block' }, [
-              el('h4', { text: '开场白' }),
-              el('pre', { class: 'ai-opener', text: review.opener.short }),
-              review.opener.full ? el('pre', { class: 'ai-opener', text: review.opener.full }) : null,
-            ])
-          : null,
+    ),
+    block('风险', fit.risks ?? [], (item) =>
+      el('div', { class: 'fit-row bad' }, [
+        el('b', { text: item.point }),
+        item.why ? el('span', { class: 'fit-action', text: item.why }) : null,
       ]),
-    );
-  }
+    ),
+    block('建议改法', fit.actions ?? [], (item) =>
+      el('div', { class: 'fit-row' }, [
+        item.where ? el('span', { class: 'fit-where', text: item.where }) : null,
+        item.before ? el('span', { class: 'fit-was', text: item.before }) : null,
+        el('span', { class: 'fit-now', text: item.after }),
+      ]),
+    ),
+  ]);
+}
 
-  return el('div', {}, [actions, ...body]);
+/** 读文件成 data URL（截图识别用）。 */
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('读不了这个文件'));
+    reader.readAsDataURL(file);
+  });
 }
 
 /* ------------------------------ 渲染 ------------------------------ */
@@ -1839,11 +2021,19 @@ async function render() {
     }
   }
 
-  if (current === 'resume' && !aiStatus) {
+  if (current === 'resume' && (!aiStatus || !resumeTemplates)) {
     appEl.replaceChildren(el('div', { class: 'skeleton' }, [el('i'), el('i'), el('i')]));
-    await loadAiStatus();
-    // 简历页要有岗位可选；没进过岗位池的话这里补一次
-    if (!leadsState) leadsState = await api('/api/leads').catch(() => null);
+    if (!aiStatus) await loadAiStatus();
+    if (!resumeTemplates) {
+      try {
+        const payload = await api('/api/resume/templates');
+        resumeTemplates = payload.templates ?? [];
+        activeTemplateId = resumeTemplates[0]?.id ?? null;
+      } catch (error) {
+        resumeTemplates = [];
+        toast(`读不到简历模板：${error.message}`, true);
+      }
+    }
   }
 
   // 用 switch 而不是嵌套三元：视图一多，嵌套三元会很快看不懂
@@ -2039,6 +2229,8 @@ function ensureConnBanner() {
 }
 
 function setConnected(next) {
+  // 没有 DOM 就没有横幅可管（Node 测试里清理之后定时器可能还在跑一拍）
+  if (typeof document === 'undefined' || !document.body) return;
   const banner = ensureConnBanner();
   if (next === connected) {
     banner.hidden = true;
@@ -2059,6 +2251,7 @@ function setConnected(next) {
 
 /** 探一次服务是否活着。用 /api/ping：不读任何数据文件。 */
 async function pingOnce() {
+  if (typeof document === 'undefined' || !document.body) return;
   if (pingInFlight) return;
   pingInFlight = true;
   try {
@@ -2093,6 +2286,7 @@ async function pingOnce() {
 }
 
 function schedulePing() {
+  if (typeof document === 'undefined') return;
   if (pingTimer) clearTimeout(pingTimer);
   if (document.hidden) return; // 切到后台就停，回来时再接着探
   pingTimer = setTimeout(pingOnce, connected ? PING_OK_INTERVAL : PING_DOWN_INTERVAL);

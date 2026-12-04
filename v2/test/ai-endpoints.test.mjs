@@ -48,6 +48,22 @@ async function startMockAi() {
       opener: { short: '您好，我是…', full: '您好，我是更完整的一版…' },
     },
     score: { verdict: '投', summary: '对口', why: ['x'], gaps: [] },
+    jdImport: {
+      company: '示例公司',
+      title: '后端开发实习生',
+      city: '南京',
+      jd: '岗位职责：负责服务端开发。任职要求：熟悉 C++，2027 届。',
+      hardRequirements: ['2027 届', '本科及以上'],
+      keywords: ['C++', 'Redis'],
+    },
+    fit: {
+      summary: '技术栈对口，但届别不符',
+      verdict: '这条别投',
+      fits: [{ point: 'C++ 高并发', where: '项目一' }],
+      gaps: [{ point: '缺 Redis 实践', where: '技能栏', action: '把缓存用法写进技能栏' }],
+      risks: [{ point: '岗位要 2027 届', why: '简历写 2028 届，会被直接筛掉' }],
+      actions: [{ where: '项目一', before: '基于 muduo 实现 RPC', after: '参与实现基于 muduo 的 RPC，负责服务发现' }],
+    },
   };
 
   const server = createServer((req, res) => {
@@ -62,7 +78,15 @@ async function startMockAi() {
       } catch {
         /* ignore */
       }
-      const kind = system.includes('简历') ? 'review' : system.includes('硬门槛') ? 'analyze' : 'score';
+      const kind = system.includes('招聘信息整理助手')
+        ? 'jdImport'
+        : system.includes('现成的简历')
+          ? 'fit'
+          : system.includes('简历')
+            ? 'review'
+            : system.includes('硬门槛')
+              ? 'analyze'
+              : 'score';
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify(reply[kind]) } }] }));
     });
@@ -260,4 +284,148 @@ test('画像为空时：分析照常进行，但 prompt 里不许出现"示例�
     // 假模型的回复是固定的，这里验证的是「没有拿别人的画像冒充用户」这件事不会崩
     assert.ok(payload.analysis.summary.length > 0);
   }, { profile: false });
+});
+test('方向模板：首次访问按画像生成全套，且每个方向都有内容', async () => {
+  await withServer(async ({ base, dir }) => {
+    const res = await fetch(`${base}/api/resume/templates`);
+    assert.equal(res.status, 200);
+    const payload = await res.json();
+
+    assert.equal(payload.profileReady, true);
+    assert.ok(payload.templates.length >= 4, '固定几个方向');
+    for (const template of payload.templates) {
+      assert.ok(template.markdown.includes('示例同学'), `${template.id} 应该有基本信息`);
+      assert.ok(template.name, '要有中文名');
+      assert.equal(template.edited, false);
+    }
+    assert.ok(existsSync(join(dir, 'resumes', 'templates.json')), '要落盘');
+  });
+});
+
+test('方向模板：手改之后重新生成不会覆盖', async () => {
+  await withServer(async ({ base }) => {
+    await fetch(`${base}/api/resume/templates`);
+
+    const saved = await post(base, '/api/resume/templates', { id: 'backend', markdown: '# 我手改的后端版' });
+    assert.equal(saved.status, 200);
+
+    const regenerated = await post(base, '/api/resume/templates', {});
+    assert.equal(regenerated.status, 200);
+    const templates = (await regenerated.json()).templates;
+    const backend = templates.find((item) => item.id === 'backend');
+
+    assert.equal(backend.markdown, '# 我手改的后端版', '手改内容必须保住');
+    assert.equal(backend.edited, true);
+  });
+});
+
+test('方向模板：没有画像时返回空列表 + profileReady=false，而不是报错', async () => {
+  await withServer(async ({ base }) => {
+    const res = await fetch(`${base}/api/resume/templates`);
+    assert.equal(res.status, 200);
+    const payload = await res.json();
+    assert.equal(payload.profileReady, false);
+    assert.deepEqual(payload.templates, []);
+    assert.ok(payload.directions.length >= 4, '方向清单还是要给，好让前端解释');
+  }, { profile: false, withAi: false });
+});
+
+test('JD 导入（贴文字）：有模型时抽取字段', async () => {
+  await withServer(async ({ base }) => {
+    const res = await post(base, '/api/jd/import', {
+      text: '岗位职责：负责服务端开发，熟悉 C++。任职要求：2027 届本科及以上，有 Redis 经验优先。',
+    });
+    assert.equal(res.status, 200, await res.clone().text());
+
+    const payload = await res.json();
+    assert.equal(payload.extracted, true);
+    assert.equal(payload.company, '示例公司');
+    assert.match(payload.jd, /C\+\+/);
+    assert.deepEqual(payload.hardRequirements, ['2027 届', '本科及以上']);
+  });
+});
+
+test('JD 导入（贴文字）：extract=false 时不做 AI，但原文要留下', async () => {
+  await withServer(async ({ base }) => {
+    const res = await post(base, '/api/jd/import', {
+      text: '岗位职责：负责服务端开发。任职要求：熟悉 C++，2027 届。',
+      extract: false,
+    });
+    assert.equal(res.status, 200);
+    const payload = await res.json();
+    assert.equal(payload.extracted, false);
+    assert.match(payload.jd, /熟悉 C\+\+/);
+  });
+});
+
+test('JD 导入：太短或不像 JD 时 400', async () => {
+  await withServer(async ({ base }) => {
+    const res = await post(base, '/api/jd/import', { text: '某某公司' });
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /不太像岗位描述/);
+  });
+});
+
+test('JD 导入（截图）：把 data URL 交给模型并解析结果', async () => {
+  await withServer(async ({ base }) => {
+    const res = await post(base, '/api/jd/import', { image: 'data:image/png;base64,AAAA' });
+    assert.equal(res.status, 200, await res.clone().text());
+    const payload = await res.json();
+    assert.equal(payload.extracted, true);
+    assert.match(payload.jd, /负责服务端开发/);
+  });
+});
+
+test('JD 导入：既没 text 也没 image 时 400', async () => {
+  await withServer(async ({ base }) => {
+    const res = await post(base, '/api/jd/import', {});
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /要么给 text/);
+  });
+});
+
+test('简历诊断：返回适合 / 补强 / 风险 / 改法', async () => {
+  await withServer(async ({ base }) => {
+    await fetch(`${base}/api/resume/templates`);
+
+    const res = await post(base, '/api/resume/fit', {
+      id: 'backend',
+      jd: '岗位职责：负责后端服务开发。任职要求：熟悉 C++，2027 届本科及以上。',
+    });
+    assert.equal(res.status, 200, await res.clone().text());
+
+    const payload = await res.json();
+    assert.equal(payload.id, 'backend');
+    assert.equal(payload.fit.verdict, '这条别投');
+    assert.ok(payload.fit.fits.length);
+    assert.ok(payload.fit.gaps.length);
+    assert.ok(payload.fit.risks.length);
+    assert.ok(payload.fit.actions.length);
+    assert.ok(payload.jdChars > 0);
+  });
+});
+
+test('简历诊断：JD 太短 400；模板不存在 404；没配模型 400', async () => {
+  await withServer(async ({ base }) => {
+    await fetch(`${base}/api/resume/templates`);
+
+    const short = await post(base, '/api/resume/fit', { id: 'backend', jd: '太短' });
+    assert.equal(short.status, 400);
+
+    const missing = await post(base, '/api/resume/fit', {
+      id: '不存在的方向',
+      jd: '岗位职责：负责后端服务开发。任职要求：熟悉 C++。',
+    });
+    assert.equal(missing.status, 404);
+  });
+
+  await withServer(async ({ base }) => {
+    await fetch(`${base}/api/resume/templates`);
+    const res = await post(base, '/api/resume/fit', {
+      id: 'backend',
+      jd: '岗位职责：负责后端服务开发。任职要求：熟悉 C++。',
+    });
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /还没配置模型/);
+  }, { withAi: false });
 });

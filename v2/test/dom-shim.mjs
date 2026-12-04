@@ -139,6 +139,18 @@ class El {
     for (const handler of this.listeners.get('click') ?? []) handler({ target: this, preventDefault() {} });
   }
 
+  /**
+   * 派发任意事件（input / change / keydown…）。
+   *
+   * 为什么需要：`el()` 把 `oninput` 绑成 addEventListener，不是挂属性，
+   * 所以测试里 `textarea.oninput?.(...)` 什么都不会发生 —— 一开始就是这么写错的。
+   */
+  fire(type, extra = {}) {
+    for (const handler of this.listeners.get(type) ?? []) {
+      handler({ target: this, preventDefault() {}, stopPropagation() {}, ...extra });
+    }
+  }
+
   /** 在有事件代理的容器上派发一次点击（target 是具体元素）。 */
   dispatchClick(target) {
     for (const handler of this.listeners.get('click') ?? []) handler({ target, preventDefault() {} });

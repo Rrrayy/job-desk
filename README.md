@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [十一个源](#十一个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-401%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-428%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -381,7 +381,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**401 条，46 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**428 条，48 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -632,14 +632,30 @@ jobdesk restore <目录> --force     # 恢复；会先把当前状态再备份�
 | 位置 | 做什么 | 需要模型吗 |
 | :--- | :--- | :--- |
 | 岗位池 → 点开岗位 → **AI 分析** | 把 JD 拆成要求，逐条对照画像：硬门槛 / 要求矩阵 / 优先补强 | 要 |
-| **简历**页 → AI 审阅 | 改写建议（原句 → 改成 → 依据 → 边界）+ 缺口 + HR 开场白 | 要 |
-| **简历**页 → 生成简历 / ATS 检查 | 按岗位重组 bullet、技能按 JD 重排、8 项 ATS 检查 | **不要**，纯本地 |
+| **简历**页 → 方向模板 | 固定 6 份（后端 / 基础架构 / 大模型 / 算法 / 前端 / 测试），同一份画像按方向取舍 | **不要**，纯本地 |
+| **简历**页 → 导入 JD | 粘贴文字，或丢一张截图让模型读（需要 qwen-vl / gpt-4o 这类多模态模型） | 截图必须要 |
+| **简历**页 → 对比诊断 | 「我不配」还是「我没写清」：适合 / 补强 / 风险 / 具体改法 | 要 |
 
 配置一次即可（key 只存在本机 `data/ai.json`）：
 
 ```bash
 jobdesk ai --preset deepseek --key sk-xxxx      # 也支持 moonshot / zhipu / qwen / ollama / openai
 ```
+
+### 为什么不「按岗位生成简历」
+
+池子里两千多条岗位，一人一投 → 简历会碎成几百份互不一致的文件，改一处要改几百处，
+也回答不了「我现在的主力简历是哪份」。
+
+所以固定 6 份**方向模板**，面对具体 JD 只做两件事：**导入 JD** → **对比诊断**。
+诊断回答的是三个不同的问题：
+
+- **适合**：简历里哪些内容正好对上 JD，投的时候别删；
+- **补强**：有素材但没写出来，或写得太弱；
+- **风险**：会被面试官抓着问、或与硬门槛冲突（比如岗位写 2027 届、简历写 2028 届）。
+
+模板还会标「相关性」：画像里一个该方向的关键词都没有时，直接告诉你
+「这份模板基本等于通用版，别拿它去投这个方向」—— 不给一份看起来差不多的假简历。
 
 ### 三条硬约束（都写进了 prompt，也有测试盯着）
 
