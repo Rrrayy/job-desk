@@ -64,14 +64,42 @@
     <dialog id="add-dialog">
       <form id="add-form">
         <h2>记一条岗位</h2>
-        <p class="hint">先进「收件箱」。真正投出去的时候再点「已投」——投递日期只能由那一步产生。</p>
-        <label>公司<input name="company" required placeholder="字节跳动" autocomplete="off" /></label>
+        <p class="hint">不在岗位池里也能记——别处投的、内推的、群里看到的。</p>
+        <label>公司<input name="company" required placeholder="某某公司" autocomplete="off" /></label>
         <label>岗位<input name="title" required placeholder="后端开发实习生（基础架构）" autocomplete="off" /></label>
         <div class="grid-2">
           <label>城市<input name="city" placeholder="上海" autocomplete="off" /></label>
-          <label>渠道<input name="channel" placeholder="内推 / 官网" autocomplete="off" /></label>
+          <label>渠道
+            <input name="channel" list="channel-options" placeholder="BOSS直聘 / 内推 / 官网" autocomplete="off" />
+          </label>
+        </div>
+        <datalist id="channel-options">
+          <option value="官网"></option>
+          <option value="BOSS直聘"></option>
+          <option value="猎聘"></option>
+          <option value="前程无忧"></option>
+          <option value="智联招聘"></option>
+          <option value="牛客"></option>
+          <option value="实习僧"></option>
+          <option value="内推"></option>
+          <option value="宣讲会"></option>
+          <option value="邮件"></option>
+        </datalist>
+        <div class="grid-2">
+          <label>薪资<input name="salary" placeholder="200-300/天" autocomplete="off" /></label>
+          <label>类型
+            <select name="kind" class="select-inline">
+              <option value="">未标注</option>
+              <option value="intern">实习</option>
+              <option value="campus">校招</option>
+            </select>
+          </label>
         </div>
         <label>链接<input name="url" placeholder="https://…" autocomplete="off" /></label>
+        <label class="check-line">
+          <input type="checkbox" name="applied" value="1" />
+          <span>已经在别处投出去了（直接记为「已投」，投递日期记为今天）</span>
+        </label>
         <menu>
           <button type="button" class="btn ghost" id="add-cancel">取消</button>
           <button type="button" class="btn primary" id="add-submit">保存</button>

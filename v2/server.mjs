@@ -269,6 +269,11 @@ export function startServer({ port = 5178, logFile, dataDir }) {
           return;
         }
         appendEvent(logFile, body);
+        // `applied: true` 表示「这条我已经在别处投出去了」——一次性把两件事都记下来。
+        // 分两个请求做也能work，但中间失败会留下一条「在收件箱里、其实已经投了」的脏状态。
+        if (body.type === 'capture' && body.applied === true) {
+          appendEvent(logFile, { type: 'transition', appId: body.appId, from: 'inbox', to: 'applied' });
+        }
         json(res, 200, buildState(logFile));
         return;
       }

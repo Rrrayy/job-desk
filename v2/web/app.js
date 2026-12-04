@@ -929,16 +929,21 @@ document.getElementById('add-cancel').addEventListener('click', () => dialog.clo
 document.getElementById('add-submit').addEventListener('click', async () => {
   if (!form.reportValidity()) return;
   const data = Object.fromEntries(new FormData(form).entries());
+  // 复选框没勾时 FormData 里没有这个键，勾了是 '1' —— 转成后端认识的布尔
+  const applied = data.applied === '1';
+  delete data.applied;
   try {
     await postJson('/api/events', {
       type: 'capture',
       appId: `a_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      applied,
       data,
     });
     state = await api('/api/state');
     dialog.close();
+    form.reset();
     render();
-    toast(`已记入收件箱：${data.company}`);
+    toast(applied ? `已记为投递：${data.company}` : `已记入收件箱：${data.company}`);
   } catch (error) {
     toast(error.message, true);
   }

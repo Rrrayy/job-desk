@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-259%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-263%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -78,7 +78,29 @@ jobdesk import jobs.tsv
 - **陈旧**：最后更新时间超 270 天丢；`0001-01-01` 这类占位日期当「没有时间信号」，不当两千年前。
 - **链接**：见下。
 
-### 岗位方向：25 个分类，先筛掉一半
+### 别处投的岗位也能进来
+
+岗位池只收抓得到的那些。你在 BOSS 上聊的、内推的、群里看到的，同一条看板里也要有：
+
+```bash
+jobdesk add --company 某公司 --title 后端开发实习生 \
+            --city 南京 --channel BOSS直聘 --salary 200-300/天 --kind intern \
+            --status applied
+```
+
+`--status applied` 就是「我已经投了」——投递日期由这一步产生，和池子里点「投」是同一套规则。
+
+网页上按 **Ctrl+K**（或点右上角「记一条」），填完可以勾：
+
+> ☑ 已经在别处投出去了（直接记为「已投」，投递日期记为今天）
+
+一次请求同时写 capture 与 transition——分两步做的话，中间失败会留下
+「躺在收件箱里、其实早就投了」的脏状态。
+
+`--channel` 记的是**你从哪儿投的**，所以 `jobdesk report --by channel` 能回答
+「BOSS 和官网，哪边回得多」。渠道输入框带候选：BOSS直聘 / 猎聘 / 前程无忧 / 智联 / 牛客 / 实习僧 / 内推 / 宣讲会 / 邮件。
+
+## 岗位方向：25 个分类，先筛掉一半
 
 只看「实习/校招」是不够的 —— 「市场专员」「算法工程师」「后端开发」混在一张表里没法用。
 
@@ -331,7 +353,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**259 条，26 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**263 条，27 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 

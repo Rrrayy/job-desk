@@ -516,6 +516,28 @@ dialog input {
 }
 dialog input:focus { border-color: var(--accent); box-shadow: var(--ring); }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+/* 弹窗里的下拉框沿用全局 .select 的样式，但要撑满一列 */
+dialog .select-inline {
+  display: block; width: 100%; margin-top: 6px;
+  padding: 9px 26px 9px 11px;
+  background-color: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  max-width: none;
+}
+dialog .select-inline:focus { border-color: var(--accent); box-shadow: var(--ring); }
+
+/* 复选框那一行：文字跟框对齐，别被 dialog label 的 margin 顶歪 */
+dialog .check-line {
+  display: flex; align-items: center; gap: 8px;
+  color: var(--text-2); font-size: 12.5px; line-height: 1.5;
+}
+dialog .check-line input { width: 15px; height: 15px; margin: 0; flex: none; accent-color: var(--accent); }
 dialog menu { display: flex; justify-content: flex-end; gap: 9px; margin: 18px 0 0; padding: 0; }
 
 /* ============================================================
