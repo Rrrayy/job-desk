@@ -281,11 +281,14 @@ export function startServer({ port = 5178, logFile, dataDir }) {
     });
 
     server.listen(port, '127.0.0.1', () => {
-      const address = `http://127.0.0.1:${port}`;
+      // 必须从 address() 取真实端口：传 0 时由系统分配，用入参拼出来的地址是错的
+      // （测试就靠 port:0 起随机端口，拼错会让测试连到不存在的端口）。
+      const actual = server.address()?.port ?? port;
+      const address = `http://127.0.0.1:${actual}`;
       console.log(`\n  jobdesk 已启动  ${address}`);
       console.log(`  数据：${dataDir ?? logFile}`);
       console.log('  Ctrl+C 停止\n');
-      resolvePromise({ server, address });
+      resolvePromise({ server, address, port: actual });
     });
   });
 }

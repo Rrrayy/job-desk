@@ -24,7 +24,7 @@ import { createBackup, listBackups, restoreBackup, verifyBackup } from '../store
 import { buildDigest } from '../core/digest.mjs';
 import { describeHealth, readHealth, summarizeHealth } from '../store/health.mjs';
 import { appendEvent, newId, readEvents } from '../store/log.mjs';
-import { commitScan, readLeads, sortLeads } from '../store/leads.mjs';
+import { commitScan, readLeads, saveJd, sortLeads } from '../store/leads.mjs';
 import { scanAll } from '../sources/registry.mjs';
 import { parseImport } from '../sources/import.mjs';
 import { AiError, PRESETS, chat, loadAiConfig, saveAiConfig } from '../core/ai.mjs';
@@ -452,7 +452,8 @@ async function cmdScan({ flags }) {
   const result = commitScan(DATA_DIR, leads, { report });
   console.log('');
   // 「本轮」和「池子」是两个数，混着说会误导：只扫一个源时，池子里其它源的岗位还在。
-  console.log(`  本轮抓到 ${bold(String(result.scanned))} 条，池子共 ${String(result.total)} 条，新增 ${green(String(result.added))}`);
+  const dedupeNote = result.received > result.scanned ? `（去重前 ${result.received} 条）` : '';
+  console.log(`  本轮 ${bold(String(result.scanned))} 条${dedupeNote}，池子共 ${String(result.total)} 条，新增 ${green(String(result.added))}`);
   if (result.jd) console.log(dim(`  其中 ${result.jd} 条带 JD 正文（已存进 leads/jd.json）`));
   console.log(dim(`  已写入 ${join(DATA_DIR, 'leads', 'latest.json')}`));
   if (result.total) console.log(dim(`\n  看：jobdesk jobs --new`));
@@ -587,7 +588,10 @@ async function cmdScore({ positional, flags }) {
   }
   const profileJson = loadProfileJson();
   const fallbackProfile = profileJson ? profileToText(profileJson) : loadProfile();
-  const jd = flags.jd && existsSync(String(flags.jd)) ? readFileSync(String(flags.jd), 'utf8') : readJdMap()[lead.key] ?? '';
+  const jdInline = flags.jd && existsSync(String(flags.jd)) ? readFileSync(String(flags.jd), 'utf8') : '';
+  // 传过就留下：先 score 再 resume 时不用再贴一遍
+  if (jdInline) saveJd(DATA_DIR, lead.key, jdInline);
+  const jd = jdInline || readJdMap()[lead.key] || '';
 
   console.log(dim(`问模型中…（${lead.company} · ${lead.title}）\n`));
   if (profileJson && isTemplate(profileJson)) {
@@ -733,6 +737,8 @@ function cmdMatch({ positional, flags }) {
       process.exit(1);
     }
     jd = readFileSync(String(flags.jd), 'utf8');
+    // 传过就留下：接着调 resume / score 时不用再贴一遍
+    saveJd(DATA_DIR, lead.key, jd);
   }
 
   if (!jd) {
@@ -740,6 +746,15 @@ function cmdMatch({ positional, flags }) {
     console.error(dim('  快手 / Moka 的岗位扫描时会自动存 JD；其它源要自己贴：'));
     console.error(dim(`  jobdesk jd ${positional[0]} jd.txt`));
     console.error(dim('  只拿岗位标题做关键词匹配没有意义，我宁可不给你一个假数字。'));
+    process.exit(1);
+  }
+
+  // 模板画像算出来的覆盖率是假的（占位符里列举的技术词会被当成「你会」）。
+  // 与其给一个 0% 让人以为「我什么都不会」，不如直接说清楚缺什么。
+  if (isTemplate(profile)) {
+    console.error(red('画像还是模板占位符，算覆盖率没有意义。'));
+    console.error(dim('  先把 data/profile.json 里的技能与项目填成你自己的，再跑这条命令。'));
+    console.error(dim('  jobdesk profile      看现在是什么内容'));
     process.exit(1);
   }
 
@@ -751,7 +766,6 @@ function cmdMatch({ positional, flags }) {
     console.log(dim('JD 要求'));
     console.log(`  ${result.required.map((k) => (result.covered.includes(k) ? green(`✓${k}`) : red(`✗${k}`))).join('  ')}`);
   }
-  if (isTemplate(profile)) console.log(yellow('\n画像还是模板，覆盖率仅供参考。'));
 }
 
 /* ------------------------------ 导出 / 跟进 ------------------------------ */
@@ -846,6 +860,7 @@ function cmdResume({ positional, flags }) {
       process.exit(1);
     }
     jd = readFileSync(String(flags.jd), 'utf8');
+    saveJd(DATA_DIR, lead.key, jd);
   }
   if (!jd) {
     console.error(red('这条岗位还没有 JD 正文。先跑：jobdesk jd <序号> <文件>'));

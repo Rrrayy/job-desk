@@ -66,6 +66,33 @@ export function sortLeads(leads) {
 }
 
 /**
+ * 保存一条岗位的 JD 正文。
+ *
+ * 单独暴露出来的理由：`match` / `score` / `resume` 都接受「临时传一段 JD」。
+ * 如果传完就丢，用户为了接着用 resume 得再贴一遍。传过就留下，下次直接用。
+ *
+ * @param {string} dataDir
+ * @param {string} key 岗位 key
+ * @param {string} text JD 正文
+ * @returns {boolean} 是否真的写了
+ */
+export function saveJd(dataDir, key, text) {
+  const body = String(text ?? '').trim();
+  if (!key || !body) return false;
+  const file = join(dataDir, 'leads', 'jd.json');
+  const map = readJson(file, {});
+  if (map[key] === body) return false;
+  map[key] = body.slice(0, 20000);
+  writeJson(file, map);
+  return true;
+}
+
+/** 读一条岗位已保存的 JD。 */
+export function readJd(dataDir, key) {
+  return String(readJson(join(dataDir, 'leads', 'jd.json'), {})[key] ?? '');
+}
+
+/**
  * 把一轮扫描结果落盘，并标出「这一轮新出现的」。
  *
  * @param {string} dataDir
@@ -83,7 +110,10 @@ export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), 
   const previous = readLeads(dataDir).leads ?? [];
   const kept = scannedIds.size ? previous.filter((lead) => lead.sourceId && !scannedIds.has(lead.sourceId)) : [];
 
-  const leads = dedupeLeads([...kept, ...rawLeads]);
+  // 这一轮自己的去重结果要先算出来：rawLeads 里有跨源重复（同一岗位在多个平台发布），
+  // 「本轮抓到 N 条」如果说的是去重前的数，就会出现「本轮 2095、池子 1995」这种自相矛盾。
+  const roundLeads = dedupeLeads(rawLeads);
+  const leads = dedupeLeads([...kept, ...roundLeads]);
   const seen = readSeen(dataDir);
 
   // JD 单独存一份：有的源（快手、Moka）接口直接给正文，别的源不给。
@@ -127,8 +157,10 @@ export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), 
   appendHealth(dataDir, report, { at: now });
 
   return {
-    // 本轮真正抓到的条数（去重后、只含本次扫的源）
-    scanned: rawLeads.length,
+    // 本轮收到的原始条数（去重前）
+    received: rawLeads.length,
+    // 本轮去重后的条数（只含本次扫的源）
+    scanned: roundLeads.length,
     // 合并之后池子的总条数
     total: leads.length,
     added,

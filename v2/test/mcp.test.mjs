@@ -107,6 +107,60 @@ test('未知方法返回 -32601', async () => {
   }
 });
 
+test('tools/call：match 在有画像时能算出覆盖率（这条路径曾被一个漏写的 import 打穿）', async () => {
+  const ctx = setup();
+  try {
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    mkdirSync(join(ctx.dir, 'leads'), { recursive: true });
+    writeFileSync(
+      join(ctx.dir, 'leads', 'latest.json'),
+      JSON.stringify({ generatedAt: 'x', sources: [], total: 1, leads: [{ key: 'demo:1', sourceId: 'demo', company: '甲', title: 'C++ 实习', city: '南京', salary: '', url: '', channel: '', kind: 'intern' }] }),
+      'utf8',
+    );
+    writeFileSync(
+      join(ctx.dir, 'profile.json'),
+      JSON.stringify({ skills: ['C++17', 'epoll'], projects: [] }),
+      'utf8',
+    );
+
+    const res = await ctx.handle({
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: { name: 'jobdesk_match', arguments: { index: 1, jd: '要求熟悉 C++ 与 epoll' } },
+    });
+    assert.ok(!res.result.isError, `不该报错：${res.result.content?.[0]?.text}`);
+    assert.match(res.result.content[0].text, /覆盖 \d+\/\d+/);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('tools/call：画像是模板时明确拒绝，不给一个假覆盖率', async () => {
+  const ctx = setup();
+  try {
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    mkdirSync(join(ctx.dir, 'leads'), { recursive: true });
+    writeFileSync(
+      join(ctx.dir, 'leads', 'latest.json'),
+      JSON.stringify({ generatedAt: 'x', sources: [], total: 1, leads: [{ key: 'demo:1', sourceId: 'demo', company: '甲', title: '后端', city: '', salary: '', url: '', channel: '', kind: '' }] }),
+      'utf8',
+    );
+    writeFileSync(join(ctx.dir, 'profile.json'), JSON.stringify({ skills: ['【填这里】'], projects: [] }), 'utf8');
+
+    const res = await ctx.handle({
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'tools/call',
+      params: { name: 'jobdesk_match', arguments: { index: 1, jd: '要求熟悉 C++' } },
+    });
+    assert.equal(res.result.isError, true);
+    assert.match(res.result.content[0].text, /模板/);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
 test('同一个 handler 连发多条，id 必须原样回传（并发也不串）', async () => {
   const ctx = setup();
   try {

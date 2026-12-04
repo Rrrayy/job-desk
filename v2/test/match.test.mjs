@@ -61,7 +61,22 @@ test('画像里没有的技术不会被算成覆盖', () => {
   assert.deepEqual(result.missing, ['容器']);
 });
 
-test('空 JD 不产生假结论', () => {
+test('模板画像不许产生「已覆盖」——占位符里列举的技术词不是你会的', () => {
+  const template = {
+    skills: ['【技能，一条一项：C++17 / epoll / RPC / PostgreSQL …】'],
+    projects: [{ name: '【项目名】', stack: ['【这个项目真正用到的技术】'], bullets: [] }],
+  };
+  const result = matchJd('要求熟悉 C++、epoll、RPC', template);
+  assert.deepEqual(result.covered, [], '模板不该命中任何技术词');
+  assert.equal(result.ratio, 0);
+});
+
+test('模板占位符之外的正常内容仍然算数', () => {
+  const mixed = { skills: ['【填这里】', 'C++17', 'epoll'] };
+  const result = matchJd('要求熟悉 C++、epoll', mixed);
+  assert.deepEqual(result.covered.sort(), ['C++', '网络编程'].sort());
+});
+  test('空 JD 不产生假结论', () => {
   const result = matchJd('我们是一家有梦想的公司', { skills: ['C++'] });
   assert.equal(result.required.length, 0);
   assert.match(describeMatch(result), /没有识别到明确技术词/);

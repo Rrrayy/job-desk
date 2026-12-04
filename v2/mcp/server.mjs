@@ -17,11 +17,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { appendEvent, newId, readEvents } from '../store/log.mjs';
-import { commitScan, readLeads, sortLeads } from '../store/leads.mjs';
+import { commitScan, readLeads, saveJd, sortLeads } from '../store/leads.mjs';
 import { scanAll } from '../sources/registry.mjs';
 import { canTransition, checkInvariants, fold, LABEL, nextStates } from '../core/model.mjs';
 import { daysBetween, followUpScript, funnel, todayView } from '../core/views.mjs';
 import { describeMatch, matchJd } from '../core/match.mjs';
+import { isTemplate } from '../core/profile.mjs';
 import { buildResume, toMarkdown } from '../core/resume.mjs';
 import { loadAiConfig, chat } from '../core/ai.mjs';
 import { buildScoreMessages, parseScore } from '../core/score.mjs';
@@ -65,6 +66,20 @@ function jdMap(dataDir) {
   return readJsonSafe(join(dataDir, 'leads', 'jd.json'), {});
 }
 
+/**
+ * 解析这次要用的 JD，并且**如果是从参数里临时传的，顺手存下来**。
+ *
+ * 不存的话，用户为了接着调 resume 得再贴一遍同一段 JD —— 而它刚刚已经在上下文里了。
+ */
+function resolveJd(ctx, lead, inline) {
+  const text = String(inline ?? '').trim();
+  if (text) {
+    saveJd(ctx.dataDir, lead.key, text);
+    return text;
+  }
+  return jdMap(ctx.dataDir)[lead.key] ?? '';
+}
+
 /* ------------------------------ 工具实现 ------------------------------ */
 
 const text = (value) => ({ content: [{ type: 'text', text: String(value) }] });
@@ -100,11 +115,17 @@ async function toolMatch(ctx, args) {
   const { lead } = findLead(ctx.dataDir, args?.index ?? args?.key);
   if (!lead) return { content: [{ type: 'text', text: '找不到这条岗位。' }], isError: true };
 
-  const jd = String(args?.jd ?? jdMap(ctx.dataDir)[lead.key] ?? '');
+  const jd = resolveJd(ctx, lead, args?.jd);
   if (!jd) return { content: [{ type: 'text', text: '这条岗位没有 JD 正文。用 jd 参数传进来。' }], isError: true };
 
   const p = profile(ctx.dataDir);
   if (!p) return { content: [{ type: 'text', text: '还没有画像：先跑 jobdesk profile init。' }], isError: true };
+  if (isTemplate(p)) {
+    return {
+      content: [{ type: 'text', text: '画像还是模板占位符，算覆盖率没有意义。先把 data/profile.json 填成你自己的。' }],
+      isError: true,
+    };
+  }
 
   const result = matchJd(jd, p);
   return text(`${lead.company} · ${lead.title}\n${describeMatch(result)}`);
@@ -118,7 +139,7 @@ async function toolScore(ctx, args) {
   if (!config) return { content: [{ type: 'text', text: '还没配置模型：jobdesk ai --preset deepseek --key sk-xxx' }], isError: true };
 
   const p = profile(ctx.dataDir);
-  const jd = String(args?.jd ?? jdMap(ctx.dataDir)[lead.key] ?? '');
+  const jd = resolveJd(ctx, lead, args?.jd);
   const content = await chat(config, buildScoreMessages(lead, JSON.stringify(p ?? {}, null, 2), jd), { json: true });
   const score = parseScore(content);
 
@@ -173,7 +194,7 @@ async function toolResume(ctx, args) {
   const p = profile(ctx.dataDir);
   if (!p) return { content: [{ type: 'text', text: '还没有画像：jobdesk profile init' }], isError: true };
 
-  const jd = String(args?.jd ?? jdMap(ctx.dataDir)[lead.key] ?? '');
+  const jd = resolveJd(ctx, lead, args?.jd);
   if (!jd) return { content: [{ type: 'text', text: '这条岗位没有 JD 正文。' }], isError: true };
 
   const resume = buildResume({ profile: p, lead, jd, maxBullets: Number(args?.maxBullets ?? 6) });

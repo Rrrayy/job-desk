@@ -105,13 +105,18 @@ export function extractRequirements(jd) {
 /**
  * 画像 → 技术词集合。技能表 + 每个项目的技术栈都要算进去
  * （很多人只填技能表，但真正的证据在项目栈里）。
+ *
+ * 占位符（`【技能，一条一项：C++17 / epoll …】`）要先剔掉：
+ * 模板里列举的技术词会被当成「你会」，于是刚 init 完就显示「覆盖 2/4」——
+ * 这个数字不但没用，还是错的。
  */
 export function profileTerms(profile) {
   const bag = new Set();
   const push = (value) => {
     if (!value) return;
+    const text = String(value).replace(/【[^】]*】/g, ' ');
     for (const term of TERMS) {
-      if (term.alias.some((alias) => containsTerm(value, alias))) bag.add(term.key);
+      if (term.alias.some((alias) => containsTerm(text, alias))) bag.add(term.key);
     }
   };
 
