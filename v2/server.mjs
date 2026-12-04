@@ -71,12 +71,23 @@ function readBody(req) {
   });
 }
 
+/**
+ * 本地日历日。用 toISOString().slice(0,10) 会在 UTC+8 的凌晨返回昨天，
+ * 于是「今天该做的事」整体错一天。
+ */
+function localDay(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export function buildState(logFile, silenceDays = 7) {
   const { events, bad, unknown } = readEvents(logFile);
   const apps = fold(events);
   const data = snapshot(events, apps, { now: new Date().toISOString(), silenceDays });
   const todos = foldTodos(events);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay(new Date());
   return {
     ...data,
     bad,

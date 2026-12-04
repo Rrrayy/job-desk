@@ -197,72 +197,45 @@ function rowFor(app, pill, actions) {
 
 function renderToday() {
   const { due, follow, silence } = state.today;
+  const mine = state.todoDigest ?? { today: [], overdue: [], upcoming: [] };
+  const derivedTotal = due.length + follow.length + silence.length;
+  const mineTotal = mine.overdue.length + mine.today.length;
   const wrap = el('div');
-  const total = due.length + follow.length + silence.length;
 
-  // 顶部先说清「待办是什么」——这三个词以前没有任何解释，
-  // 空着的时候又只说一句「去追问」，人会看不懂这一页到底在管什么。
+  // 先说清「这一页是什么」——三个词以前没有任何解释，空着的时候又只说一句「去追问」
   wrap.append(
     el('div', { class: 'today-intro' }, [
       el('p', { class: 'today-lead', text: '这一页只回答一件事：今天该动哪几家。' }),
-      el('p', {
-        class: 'hint-line',
-        text: '它不是岗位池，是从你的投递记录里算出来的——三类，按该动手的紧迫度排。',
-      }),
+      el('p', { class: 'hint-line', text: '两类来源：你自己记的待办，和从投递记录里推算出来的提醒。' }),
       el('div', { class: 'today-legend' }, [
-        legendItem('bad', '快到点', '你给这条投递设了时间点（笔试截止 / 面试时间），3 天内到期'),
-        legendItem('warn', '面试中 · 该跟进', '已经进到面试，但有一阵没消息了——该发一句追问'),
+        legendItem('bad', '我的待办', '你在日历里记的事——逾期和今天的会排在这里'),
+        legendItem('warn', '快到点 / 该跟进', '给某条投递设了时间点，或面试后久没消息'),
         legendItem('', '投出去没动静', '已投或测评中，7 天没有任何活动——催一次，或者放弃'),
       ]),
     ]),
   );
 
-  if (!total) {
-    // 有投递但没有待办时，把「下一次什么时候会冒出来」算给用户看。
-    // 不然看到「没有待办」会以为这一页没在工作。
-    const silenceDays = state.settings?.silenceDays ?? 7;
-    const waiting = state.apps
-      .filter((app) => app.status === 'applied' || app.status === 'screening')
-      .map((app) => ({ app, quiet: daysSince(app.appliedAt || app.lastEventAt), left: silenceDays - daysSince(app.appliedAt || app.lastEventAt) }))
-      .filter((item) => item.left > 0)
-      .sort((a, b) => a.left - b.left);
-
+  // ① 自己记的待办：主动决定要做的事，优先级高于系统推算，所以排最前
+  if (mineTotal) {
+    const rows = el('div', { class: 'list' });
+    for (const todo of mine.overdue) rows.append(todoRow(todo, `逾期 ${todo.date.slice(5)}`, 'bad'));
+    for (const todo of mine.today) rows.append(todoRow(todo, todo.time ? `今天 ${todo.time}` : '今天', 'warn'));
     wrap.append(
-      el('div', { class: 'empty' }, [
-        el('b', { text: state.apps.length ? '今天没有要动的' : '还没有任何投递记录' }),
-        el('span', {
-          text: state.apps.length
-            ? '三类待办都是空的——眼下既没有快到期的，也没有该催的。'
-            : '记一条投递之后，这一页才会开始显示「该跟进谁」。',
-        }),
-        waiting.length
-          ? el('div', { class: 'waiting' }, [
-              el('span', { class: 'hint-line', text: '正在等回音：' }),
-              ...waiting.slice(0, 3).map((item) =>
-                el('div', { class: 'waiting-row' }, [
-                  el('b', { text: item.app.company }),
-                  el('span', { text: item.app.title }),
-                  el('span', {
-                    class: 'pill',
-                    text: item.quiet === 0 ? `今天投的，${item.left} 天后没回音会提醒你` : `投了 ${item.quiet} 天，还有 ${item.left} 天` ,
-                  }),
-                ]),
-              ),
-            ])
-          : null,
-        el('div', { class: 'empty-acts' }, [
-          el('button', { class: 'btn primary', text: '记一条岗位', onclick: () => dialog.showModal() }),
-          el('button', { class: 'btn', text: '去岗位池逛逛', onclick: () => switchView('jobs') }),
-        ]),
+      el('section', { class: 'section' }, [
+        el('h2', { class: 'section-head' }, [el('i', { class: 'dot bad' }), '我的待办', el('span', { class: 'n', text: String(mineTotal) })]),
+        rows,
       ]),
     );
-    return wrap;
   }
 
+  // ② 从投递推算的三类
   const groups = [
-    ['快到点', 'bad', due, (app) => el('span', { class: `pill ${app.daysLeft < 0 ? 'bad' : 'warn'}`, text: app.daysLeft < 0 ? `已过 ${-app.daysLeft} 天` : `还剩 ${app.daysLeft} 天` }), ['interviewing', 'rejected']],
-    ['面试中 · 该跟进', 'warn', follow, (app) => el('span', { class: 'pill warn', text: `${app.quiet} 天没动` }), ['offer', 'rejected']],
-    ['投出去没动静', '', silence, (app) => el('span', { class: 'pill', text: `沉默 ${app.quiet} 天` }), ['interviewing', 'rejected']],
+    ['快到点', 'bad', due, (app) => el('span', { class: `pill ${app.daysLeft < 0 ? 'bad' : 'warn'}`, text: app.daysLeft < 0 ? `已过 ${-app.daysLeft} 天` : `还剩 ${app.daysLeft} 天` }),
+      ['interviewing', 'rejected']],
+    ['面试中 · 该跟进', 'warn', follow, (app) => el('span', { class: 'pill warn', text: `${app.quiet} 天没动` }),
+      ['offer', 'rejected']],
+    ['投出去没动静', '', silence, (app) => el('span', { class: 'pill', text: `沉默 ${app.quiet} 天` }),
+      ['interviewing', 'rejected']],
   ];
 
   for (const [name, tone, list, pillOf, actions] of groups) {
@@ -276,7 +249,82 @@ function renderToday() {
       ]),
     );
   }
+
+  // ③ 两边都空：分两种说法，别让「没有待办」显得像坏了
+  if (!derivedTotal && !mineTotal) {
+    wrap.append(renderTodayEmpty());
+    return wrap;
+  }
+
+  // ④ 有待办但没有要跟进的投递：说清楚，而不是留一片空白
+  if (!derivedTotal) {
+    wrap.append(el('p', { class: 'hint-line', text: '没有需要跟进的投递——手上的都还没到该催的时候。' }));
+  }
+
+  // ⑤ 未来几天的待办提一句，省得非要去日历翻
+  if (mine.upcoming.length) {
+    const next = mine.upcoming[0];
+    wrap.append(
+      el('p', {
+        class: 'hint-line',
+        text: `接下来：${next.date.slice(5)} ${next.title}${mine.upcoming.length > 1 ? `（还有 ${mine.upcoming.length - 1} 条）` : ''}`,
+      }),
+    );
+  }
+
   return wrap;
+}
+
+/** 「今天」页两边都空时的空状态：把「还差几天会冒出来」也算给用户看。 */
+function renderTodayEmpty() {
+  const silenceDays = state.settings?.silenceDays ?? 7;
+  const waiting = (state.apps ?? [])
+    .filter((app) => app.status === 'applied' || app.status === 'screening')
+    .map((app) => {
+      const quiet = daysSince(app.appliedAt || app.lastEventAt);
+      return { app, quiet, left: silenceDays - quiet };
+    })
+    .filter((item) => item.left > 0)
+    .sort((a, b) => a.left - b.left);
+
+  return el('div', { class: 'empty' }, [
+    el('b', { text: (state.apps ?? []).length ? '今天没有要动的' : '还没有任何投递记录' }),
+    el('span', {
+      text: (state.apps ?? []).length
+        ? '待办和提醒都是空的——眼下既没有到期的事，也没有该催的投递。'
+        : '记一条投递、或者在日历里记一件事，这一页才会有内容。',
+    }),
+    waiting.length
+      ? el('div', { class: 'waiting' }, [
+          el('span', { class: 'hint-line', text: '正在等回音：' }),
+          ...waiting.slice(0, 3).map((item) =>
+            el('div', { class: 'waiting-row' }, [
+              el('b', { text: item.app.company }),
+              el('span', { text: item.app.title }),
+              el('span', {
+                class: 'pill',
+                text: item.quiet === 0 ? `今天投的，${item.left} 天后没回音会提醒你` : `投了 ${item.quiet} 天，还有 ${item.left} 天`,
+              }),
+            ]),
+          ),
+        ])
+      : null,
+    el('div', { class: 'empty-acts' }, [
+      el('button', { class: 'btn primary', text: '记一条岗位', onclick: () => dialog.showModal() }),
+      el('button', { class: 'btn', text: '在日历里记一件事', onclick: () => switchView('calendar') }),
+    ]),
+  ]);
+}
+/** 一条自己的待办：标题 + 日期标签 + 完成按钮。 */
+function todoRow(todo, whenText, tone) {
+  return el('div', { class: 'row' }, [
+    el('div', { class: 'who' }, [
+      el('b', { text: todo.title }),
+      el('span', { text: [whenText, todo.note].filter(Boolean).join(' · ') }),
+    ]),
+    el('div', { class: 'spacer' }),
+    el('button', { class: 'mini', text: '完成', onclick: () => todoDone(todo.id) }),
+  ]);
 }
 
 /** 图例的一行：色点 + 名字 + 一句人话解释。 */
@@ -297,8 +345,16 @@ let calendarSelected = null;
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
 
-function todayISO() {
-  return new Date().toISOString().slice(0, 10);
+/** 本地日期（YYYY-MM-DD）。
+ *
+ * 不能用 toISOString().slice(0,10)：那是 UTC。北京时间 00:00–07:59 之间它会返回昨天，
+ * 「今天」的高亮、默认选中、新建待办的默认日期全都会错一天。
+ */
+function todayISO(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 /** 与服务端 core/todo.mjs 的 monthGrid 同构：6 行 × 7 列，周一开头。 */
@@ -1114,8 +1170,11 @@ async function render() {
       view = renderToday();
   }
 
+  // 整页重绘会把滚动位置清零 —— 在日历上点一下格子就跳回顶部，非常像 bug
+  const scrollTop = window.scrollY ?? 0;
   appEl.replaceChildren(view);
   renderChrome();
+  window.scrollTo?.(0, scrollTop);
 }
 
 /* ------------------------------ 动作 ------------------------------ */
