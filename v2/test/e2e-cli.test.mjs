@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -151,8 +151,13 @@ test('e2e：backup → 改动 → restore --force 能回到备份时', () => {
     run(['add', '--company', '备份前', '--title', '后端'], { JOBDESK_DATA: dir });
     const backup = run(['backup'], { JOBDESK_DATA: dir });
     assert.equal(backup.code, 0);
-    const backupDir = /([A-Z]:\\[^\n]+backups[\\/][^\s]+)/.exec(backup.out)?.[1];
-    assert.ok(backupDir, `应从输出里取到备份目录：${backup.out}`);
+
+    // 不解析 stdout 里的路径：那在 Windows 是 `F:\...`、在 Linux 是 `/home/runner/...`，
+    // 用正则抠路径必然有一边失败（CI 上就是这么红的）。直接从约定的目录读。
+    const backupsRoot = join(dirname(dir), 'backups');
+    const entries = readdirSync(backupsRoot).sort();
+    assert.ok(entries.length >= 1, `备份目录里应该有东西：${backupsRoot}`);
+    const backupDir = join(backupsRoot, entries[entries.length - 1]);
 
     run(['add', '--company', '备份后', '--title', '后端'], { JOBDESK_DATA: dir });
     assert.match(run(['list'], { JOBDESK_DATA: dir }).out, /备份后/);

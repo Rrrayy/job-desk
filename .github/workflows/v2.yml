@@ -73,10 +73,10 @@ jobs:
       - name: ③ 单元测试（同一进程）
         run: npm test
 
-      # 隔离模式会让每个测试文件各起一个进程：它能抓出「A 文件污染了 B 文件」这类问题，
-      # 而 inline 模式（默认）抓不出来。两种都跑，代价只有几秒。
-      - name: ③b 单元测试（文件间隔离）
-        run: npm run test:isolated
+      # 这里曾经还跑一条 `npm run test:isolated`（每个文件独立进程）。
+      # 现在默认就是独立进程 —— 因为 `--test-isolation=none` 在 Node 22 上根本不存在
+      # （`node: bad option`，退出码 9）。默认值必须是两个版本都能跑的那个。
+      # 受限沙箱里想用同一进程跑，本地 npm run test:inline 即可，不进 CI。
 
       - name: ④ 冒烟（空库能起来）
         run: |

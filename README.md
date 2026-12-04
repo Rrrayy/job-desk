@@ -219,7 +219,7 @@ npm run verify      # 测试 + 八个 MCP 工具逐个真调
 
 完整的测试范围、10 个已修缺陷与**未覆盖的部分**见 [docs/TEST-REPORT.md](v2/docs/TEST-REPORT.md)。
 
-`npm test` 默认用 `--test-isolation=none`（同一进程跑完，0.5 秒）。这在限制 `spawn` 的沙箱里也能过——默认命令应该是「刚克隆下来就能跑」的那个。`npm run test:isolated` 会为每个文件各起一个进程，能抓出「A 文件污染 B 文件」这类看不见的问题，代价几秒；CI 两种都跑。
+`npm test` 为每个测试文件各起一个进程（能抓出「A 文件污染 B 文件」这类问题）。在限制 `spawn` 的沙箱里改用 `npm run test:inline`（同一进程跑完，0.5 秒）——`--test-isolation=none` 这个参数在 Node 22 上不存在，所以它不能当默认。
 
 ## 架构
 

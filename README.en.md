@@ -150,7 +150,7 @@ They cover the places where a bug is silent:
 | MCP protocol | notifications get no reply; `id` is echoed; unknown method → `-32601` |
 | Backups | tampering and deletion are detected; restore backs up the current state first |
 
-`npm test` runs with `--test-isolation=none` (everything in one process, ~0.5 s). That also works in sandboxes that block `spawn` — the default command should be the one that works right after cloning. `npm run test:isolated` gives each file its own process, which catches cross-file contamination; CI runs both.
+`npm test` gives each test file its own process (which catches cross-file contamination). In sandboxes that block `spawn`, use `npm run test:inline` (one process, ~0.5 s) — the `--test-isolation=none` flag does not exist on Node 22, so it cannot be the default.
 
 ## Architecture
 
