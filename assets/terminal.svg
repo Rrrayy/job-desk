@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="569" viewBox="0 0 1040 569" role="img" aria-label="jobdesk 命令行演示：扫描十个源 → 看岗位池 → 匹配 → 记为已投">
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="569" viewBox="0 0 1040 569" role="img" aria-label="jobdesk 命令行演示：扫描十一个源 → 看岗位池 → 匹配 → 记为已投">
   <defs>
     <linearGradient id="shell" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0f1319"/>
@@ -36,7 +36,7 @@
   </g>
 
   <g class="ln" style="animation-delay:0.5s">
-    <text x="26" y="84" fill="#6b7385">扫描 10 个源 …</text>
+    <text x="26" y="84" fill="#6b7385">扫描 11 个源 …</text>
   </g>
 
   <g class="ln" style="animation-delay:1.0s">

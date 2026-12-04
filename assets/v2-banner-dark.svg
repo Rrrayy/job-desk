@@ -26,7 +26,7 @@
     <text x="118" y="80" fill="#eef1f6" font-size="27" font-weight="650" letter-spacing="0.2">Job Desk</text>
     <text x="248" y="80" fill="#6b7385" font-size="14" letter-spacing="1.6">V2</text>
 
-    <text x="76" y="128" fill="#a4acbc" font-size="16">把投递当事件流管的求职管线 · 十个招聘源 · 本地优先</text>
+    <text x="76" y="128" fill="#a4acbc" font-size="16">把投递当事件流管的求职管线 · 十一个招聘源 · 本地优先</text>
 
     <g font-size="12.5" fill="#8b93a3">
       <rect x="76" y="156" width="118" height="26" rx="13" fill="#5b8cff" fill-opacity="0.10" stroke="#5b8cff" stroke-opacity="0.35"/>
@@ -53,7 +53,7 @@
     <text x="70" y="19" fill="#6b7385" font-size="10.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">jobdesk — scan</text>
 
     <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5">
-      <text x="18" y="54" fill="#6b7385">扫描 10 个源 …</text>
+      <text x="18" y="54" fill="#6b7385">扫描 11 个源 …</text>
 
       <text x="18" y="78" fill="#3ecf8e">✔</text>
       <text x="38" y="78" fill="#c9d1e0">美团招聘官网</text>
