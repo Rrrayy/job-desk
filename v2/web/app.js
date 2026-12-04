@@ -104,11 +104,33 @@ function flatten(value, out = []) {
   return out;
 }
 
+/**
+ * 一条短提示。
+ *
+ * `role="status"` + `aria-live="polite"`：屏幕阅读器会把它读出来，
+ * 否则「已记下」这类异步反馈对键盘/读屏用户完全不可见
+ * （vercel web-interface-guidelines 明确要求）。
+ */
 function toast(message, bad = false) {
   document.querySelectorAll('.toast').forEach((node) => node.remove());
-  const node = el('div', { class: `toast${bad ? ' bad' : ''}`, text: message });
+  const node = el('div', {
+    class: `toast${bad ? ' bad' : ''}`,
+    role: bad ? 'alert' : 'status',
+    'aria-live': bad ? 'assertive' : 'polite',
+    text: message,
+  });
   document.body.append(node);
+  // 下一帧再加 show，让过渡真的跑起来。
+  // 必须走 globalThis：浏览器之外（测试里的 Node）没有这个全局，
+  // 直接写 requestAnimationFrame?.() 会抛 ReferenceError（可选链挡不住未声明的标识符）。
+  globalThis.requestAnimationFrame?.(() => node.classList.add('show'));
+  if (!globalThis.requestAnimationFrame) node.classList.add('show');
   setTimeout(() => node.remove(), 2800);
+}
+
+/** 多个字段拼一行时用的间隔：用全角空格，不用中点（中点拼接是典型的模板痕迹）。 */
+function metaLine(parts) {
+  return parts.filter(Boolean).join('　');
 }
 
 async function api(path, init) {
@@ -340,7 +362,7 @@ function todoRow(todo, whenText, tone) {
   return el('div', { class: 'row' }, [
     el('div', { class: 'who' }, [
       el('b', { text: todo.title }),
-      el('span', { text: [whenText, todo.note].filter(Boolean).join(' · ') }),
+      el('span', { text: metaLine([whenText, todo.note]) }),
     ]),
     el('div', { class: 'spacer' }),
     el('button', { class: 'mini', text: '完成', onclick: () => todoDone(todo.id) }),
@@ -407,9 +429,9 @@ function renderCalendar() {
 
   const head = el('div', { class: 'cal-head' }, [
     el('div', { class: 'cal-nav' }, [
-      el('button', { class: 'icon-btn', text: '‹', title: '上一月', onclick: () => shiftMonth(-1) }),
+      el('button', { class: 'icon-btn', text: '‹', title: '上一月', 'aria-label': '上一月', onclick: () => shiftMonth(-1) }),
       el('b', { class: 'cal-title', text: `${year} 年 ${month} 月` }),
-      el('button', { class: 'icon-btn', text: '›', title: '下一月', onclick: () => shiftMonth(1) }),
+      el('button', { class: 'icon-btn', text: '›', title: '下一月', 'aria-label': '下一月', onclick: () => shiftMonth(1) }),
     ]),
     el('div', { class: 'spacer' }),
     el('button', { class: 'btn ghost', text: '今天', onclick: () => { const n = new Date(); calendarCursor = { year: n.getFullYear(), month: n.getMonth() + 1 }; calendarSelected = today; render(); } }),
@@ -465,10 +487,10 @@ function renderCalendar() {
             el('span', { class: `pill ${item.tone}`, text: item.kind }),
             el('div', { class: 'who' }, [
               el('b', { text: item.title }),
-              el('span', { text: [item.time, item.note].filter(Boolean).join(' · ') }),
+              el('span', { text: metaLine([item.time, item.note]) }),
             ]),
             el('div', { class: 'spacer' }),
-            clickable ? el('span', { class: 'row-open', text: '详情 ›' }) : null,
+            clickable ? el('span', { class: 'row-open', text: '查看' }) : null,
             item.todoId ? el('button', { class: 'mini', text: '完成', onclick: (event) => { event.stopPropagation?.(); todoDone(item.todoId); } }) : null,
             item.todoId ? el('button', { class: 'mini danger', text: '删', onclick: (event) => { event.stopPropagation?.(); todoDrop(item.todoId); } }) : null,
           ]);
@@ -512,10 +534,10 @@ function collectCalendarItems() {
     if (app.status === 'rejected' || app.status === 'withdrawn' || app.status === 'archived') continue;
     if (app.appliedAt) {
       // 带上 appId：日历下面板点这一行要能打开投递详情（薪资、链接都在那儿）
-      push(dayOfLocal(app.appliedAt), { kind: '投递', tone: 'ok', title: `${app.company} · ${app.title}`, appId: app.id });
+      push(dayOfLocal(app.appliedAt), { kind: '投递', tone: 'ok', title: `${app.company}｜${app.title}`, appId: app.id });
     }
     if (app.due) {
-      push(app.due, { kind: '排期', tone: 'warn', title: `${app.company} · ${app.title}`, appId: app.id });
+      push(app.due, { kind: '排期', tone: 'warn', title: `${app.company}｜${app.title}`, appId: app.id });
     }
   }
 
@@ -605,7 +627,7 @@ function renderAppDetail(app) {
       href: safeUrl,
       target: '_blank',
       rel: 'noopener noreferrer',
-      text: '打开原岗位 ↗',
+      text: '打开原岗位',
     }));
   } else if (app.url) {
     row('链接', '这条链接不是 http(s)，没有变成可点链接');
@@ -698,7 +720,7 @@ function boardCard(app) {
     el('div', { class: 'top' }, [
       avatar(app.company, 20),
       el('h3', { text: app.company }),
-      app.url ? el('span', { class: 'link-dot', text: '↗', title: '有链接' }) : null,
+      app.url ? el('span', { class: 'link-dot', text: '链', title: '有链接' }) : null,
     ]),
     el('div', { class: 'sub', text: app.title }),
     meta.children.length ? meta : null,
@@ -863,7 +885,7 @@ function scorePanel(key) {
   return el('div', { class: `score-panel ${tone}` }, [
     el('div', { class: 'line' }, [el('span', { class: `pill ${tone}`, text: score.verdict }), el('span', { class: 'sum', text: score.summary || '' })]),
     score.why?.length ? el('ul', {}, score.why.map((line) => el('li', { text: line }))) : null,
-    score.gaps?.length ? el('ul', { class: 'gaps' }, score.gaps.map((line) => el('li', { text: `缺口 · ${line}` }))) : null,
+    score.gaps?.length ? el('ul', { class: 'gaps' }, score.gaps.map((line) => el('li', { text: `缺口：${line}` }))) : null,
   ]);
 }
 
@@ -903,7 +925,7 @@ function renderLeadDetail(lead) {
   const safeUrl = /^https?:\/\//i.test(String(lead.url ?? '')) ? String(lead.url) : '';
   if (safeUrl) {
     row('链接', safeUrl, el('a', {
-      class: 'detail-link', href: safeUrl, target: '_blank', rel: 'noopener noreferrer', text: '打开原岗位 ↗',
+      class: 'detail-link', href: safeUrl, target: '_blank', rel: 'noopener noreferrer', text: '打开原岗位',
     }));
   }
 
@@ -1002,7 +1024,7 @@ function jobRow(lead) {
     avatar(lead.company),
     el('div', { class: 'who' }, [
       el('b', { text: lead.company }),
-      el('span', { text: [lead.title, lead.city, lead.salary].filter(Boolean).join(' · ') }),
+      el('span', { text: metaLine([lead.title, lead.city, lead.salary]) }),
     ]),
     lead.isNew ? el('span', { class: 'pill ok', text: 'NEW' }) : null,
     el('span', { class: 'pill', text: lead.kind === 'intern' ? '实习' : lead.kind === 'campus' ? '校招' : '—' }),
@@ -1210,7 +1232,7 @@ function renderJobs() {
   const hint = [
     phase ? `${phase.label}（离毕业 ${phase.monthsLeft} 个月）` : '',
     nextWindowInfo ? `下一个窗口：${nextWindowInfo.label} ${nextWindowInfo.at}（${nextWindowInfo.monthsAway} 个月后）` : '',
-  ].filter(Boolean).join(' · ');
+  ].filter(Boolean).join('　');
 
   const hint2 = [
     leadsState.generatedAt ? `上次抓取 ${leadsState.generatedAt.slice(0, 16).replace('T', ' ')}` : '',
@@ -1219,7 +1241,7 @@ function renderJobs() {
     onlyNow ? '（只含现在能投的：实习全年可投，校招要等窗口）' : '',
     cohortFilter !== 'all' ? `届别：${{ 2027: '27 届', after: '27 届之后', none: '没写届别' }[cohortFilter] ?? cohortFilter}` : '',
     minPay > 0 ? '（按薪资筛时，没有薪资的岗位不会出现——只有 5% 的岗位带薪资）' : '',
-  ].filter(Boolean).join(' · ');
+  ].filter(Boolean).join('　');
 
   return el('div', {}, [views, toolbar, hint ? el('p', { class: 'phase-line', text: hint }) : null, el('p', { class: 'hint-line', text: hint2 }), renderJobList()]);
 }

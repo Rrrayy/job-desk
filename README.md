@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-358%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-368%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -381,7 +381,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**358 条，41 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**368 条，42 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -624,6 +624,26 @@ jobdesk restore <目录> --force     # 恢复；会先把当前状态再备份�
 ```
 
 这一整套都在 `.gitignore` 里——**你的画像和简历不会进版本库**。
+
+## 界面为什么长这样
+
+视觉方向是「**求职台账**」：纸、墨、表格、印章。不是 SaaS 卡片流。
+
+三条纪律写进了 `test/design-guard.test.mjs`，谁破坏 CI 就红：
+
+| 纪律 | 为什么 |
+| :--- | :--- |
+| 只用**一个**强调色（朱红），只标「需要你动作」 | 多个强调色 = 没有强调色 |
+| 容器**不用圆角也不加阴影**，用线分隔 | 「统一圆角 + 同一层阴影的卡片堆」是 AI 生成页的头号特征 |
+| 标题宋体、正文黑体、数字 `tabular-nums` | 等宽字体做小标签也是模板痕迹；账本的数字必须对齐 |
+
+另外守住几条反模式：不许 `transition: all`、主体背景不许装饰性渐变、
+`outline: none` 必须有 `:focus-within` 接管、文案里不许用中点拼接元信息。
+
+参考：[anthropics/skills · frontend-design](https://github.com/anthropics/skills/tree/main/skills/frontend-design)
+（避免模板化默认审美）、[vercel-labs/web-interface-guidelines](https://github.com/vercel-labs/web-interface-guidelines)（可访问性底线）。
+
+深色偏好下自动切换同一套 token（不是另写一套组件），`prefers-reduced-motion` 会关掉动效。
 
 ## 页面会自动重连
 

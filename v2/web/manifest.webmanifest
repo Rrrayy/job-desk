@@ -1,6 +1,6 @@
 {
-  "name": "求职工作台 · job-desk",
-  "short_name": "求职工作台",
+  "name": "求职台账 · job-desk",
+  "short_name": "求职台账",
   "description": "把投递当事件流管的求职管线：岗位池、看板、日历、日报，数据只在本机。",
   "lang": "zh-CN",
   "start_url": "/",
@@ -8,8 +8,8 @@
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
   "orientation": "any",
-  "background_color": "#0a0c10",
-  "theme_color": "#0a0c10",
+  "background_color": "#fbfaf7",
+  "theme_color": "#fbfaf7",
   "icons": [
     {
       "src": "/icon.svg",

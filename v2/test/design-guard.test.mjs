@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/**
+ * 设计准则守卫。
+ *
+ * 这一层防的不是「写错」，而是「慢慢退回 AI 默认审美」：
+ * 加点渐变、把所有容器都做成圆角卡片、给每个交互加 transition: all ——
+ * 单次改动都看着无害，攒起来就变成又一个模板站。
+ *
+ * 规则来自两份公开准则：
+ *   · anthropics/skills · frontend-design（避免模板化默认审美）
+ *   · vercel-labs/web-interface-guidelines（可访问性底线）
+ */
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const WEB = join(HERE, '..', 'web');
+const read = (name) => readFileSync(join(WEB, name), 'utf8');
+
+test('不许 transition: all（Vercel 明确的反模式）', () => {
+  const css = read('styles.css');
+  assert.doesNotMatch(css, /transition:\s*all/, '要列出具体属性，否则会触发大量无用重排');
+});
+
+test('主体背景不许用装饰性渐变（模板感头号来源）', () => {
+  const css = read('styles.css');
+  assert.doesNotMatch(css, /radial-gradient|linear-gradient/, '纸面是纯色，渐变会立刻显得像生成的页面');
+});
+
+test('必须有可见焦点、减少动效、数字对齐', () => {
+  const css = read('styles.css');
+  assert.match(css, /:focus-visible/, '键盘用户需要看得见焦点');
+  assert.match(css, /prefers-reduced-motion/, '要尊重系统的减少动效设置');
+  assert.match(css, /font-variant-numeric:\s*tabular-nums/, '账本里的数字必须等宽对齐');
+});
+
+test('不许 outline: none 而没有替代焦点样式', () => {
+  const css = read('styles.css');
+  const kills = [...css.matchAll(/outline:\s*none/g)];
+  if (!kills.length) return;
+
+  // 允许「输入框不画环、由外层容器亮」这种写法 —— 但必须真的存在 :focus-within 替代，
+  // 否则就是纯纯地把焦点指示抹掉了。
+  assert.match(css, /:focus-within/, `有 ${kills.length} 处 outline: none，却没有 :focus-within 接管焦点`);
+});
+
+test('弹窗要有 overscroll-behavior，避免滚动穿透', () => {
+  const css = read('styles.css');
+  assert.match(css, /dialog[\s\S]{0,400}overscroll-behavior/, '弹窗滚动到底不该带着整页滚');
+});
+
+test('主题色与纸面一致（否则应用窗口标题栏突兀）', () => {
+  const html = read('index.html');
+  assert.match(html, /name="theme-color"/);
+  const manifest = JSON.parse(read('manifest.webmanifest'));
+  assert.equal(manifest.theme_color.toLowerCase(), '#fbfaf7');
+  assert.equal(manifest.background_color.toLowerCase(), '#fbfaf7');
+});
+
+test('全局提示要能被读屏播报', () => {
+  const js = read('app.js');
+  assert.match(js, /aria-live/, 'toast 是异步反馈，没有 aria-live 读屏用户完全感知不到');
+  assert.match(js, /role:\s*bad\s*\?\s*'alert'\s*:\s*'status'/);
+});
+
+test('图标按钮要有 aria-label', () => {
+  const js = read('app.js');
+  for (const match of js.matchAll(/class:\s*'icon-btn'[^}]*\}/g)) {
+    assert.match(match[0], /aria-label/, `图标按钮缺少 aria-label：${match[0].slice(0, 60)}`);
+  }
+});
+
+test('跳过导航链接：键盘第一下就能跳过侧栏', () => {
+  const html = read('index.html');
+  assert.match(html, /class="skip-link"/);
+  assert.match(html, /href="#app"/);
+});
+
+test('文案里不要用中点拼接元信息（模板痕迹）', () => {
+  const js = read('app.js');
+  // 允许注释里出现，允许个别必要场景；但成排的 join(' · ') 是模板痕迹
+  const joins = [...js.matchAll(/join\(' · '\)/g)];
+  assert.equal(joins.length, 0, `用 metaLine() 或全角空格代替中点拼接：找到 ${joins.length} 处`);
+});
