@@ -55,6 +55,26 @@ const PROFILE = {
 };
 
 /** 装好假 DOM 与假 fetch，加载 app.js，并点一次导航。 */
+/**
+ * 「今天中午」的 ISO 字符串。
+ *
+ * 为什么不能写死日期：日历面板默认选中"今天"，测试里写死 12-04，
+ * 一过零点测试就红了 —— 这不是回归，是时间炸弹。
+ * 取本地中午，任何时区偏移 ±12 之内都落在同一个本地日期。
+ */
+function noonTodayISO() {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  return d.toISOString();
+}
+
+/** 今天的本地日期字符串（YYYY-MM-DD）。 */
+function todayLocalDate() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-');
+}
+
 async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null, ai = null, resume = null, review = null, templates = null, jdImport = null, fit = null, hash = '', mine = null, mineOne = null } = {}) {
   const dom = useDom();
   // 模拟「带着地址栏打开页面」：刷新后要能回到这一页
@@ -392,10 +412,10 @@ test('日历下面板：投递那一行能点开详情（薪资和链接都能�
         id: 'a1', company: '安百拓生产公司', title: '软件开发实习生(通信方向)',
         city: '南京', salary: '200-220', channel: 'BOSS直聘',
         url: 'https://www.zhipin.com/job_detail/abc.html',
-        status: 'applied', appliedAt: '2026-12-04T02:00:00.000Z', lastEventAt: '2026-12-04T02:00:00.000Z',
+        status: 'applied', appliedAt: noonTodayISO(), lastEventAt: noonTodayISO(),
         due: '', rounds: 0, notes: [],
       }],
-      history: { a1: [{ at: '2026-12-04T02:00:00.000Z', type: 'capture' }] },
+      history: { a1: [{ at: noonTodayISO(), type: 'capture' }] },
       todos: [],
     },
   });
@@ -421,7 +441,7 @@ test('日历下面板：待办行不可点开详情（它没有详情面板）�
     state: {
       apps: [],
       history: {},
-      todos: [{ id: 't1', title: '改简历', date: '2026-12-04', time: '', note: '', appId: '', doneAt: '', droppedAt: '' }],
+      todos: [{ id: 't1', title: '改简历', date: todayLocalDate(), time: '', note: '', appId: '', doneAt: '', droppedAt: '' }],
     },
   });
   const panel = root.byClass('cal-day-panel')[0];

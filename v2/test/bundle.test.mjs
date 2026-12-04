@@ -148,3 +148,73 @@ test('接口：导入返回恢复了几个文件（端到端）', async () => {
     assert.match(body.exportedAt, /^\d{4}-\d{2}-\d{2}/);
   });
 });
+test('CLI：jobdesk bundle 不带参数也能跑（默认文件名用本机日期）', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, existsSync, readdirSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+
+  const dataDir = mkdtempSync(join(tmpdir(), 'jobdesk-cli-data-'));
+  const cwd = mkdtempSync(join(tmpdir(), 'jobdesk-cli-cwd-'));
+  try {
+    writeFileSync(join(dataDir, 'events.jsonl'), '{"at":"2026-12-04T00:00:00.000Z","type":"capture","appId":"a1","data":{"company":"示例公司","title":"后端实习"}}\n', 'utf8');
+
+    const { fileURLToPath } = await import('node:url');
+    const bin = fileURLToPath(new URL('../bin/jobdesk.mjs', import.meta.url));
+    execFileSync(process.execPath, [bin, 'bundle'], {
+      cwd,
+      env: { ...process.env, JOBDESK_DATA: dataDir },
+      stdio: 'pipe',
+    });
+
+    const produced = readdirSync(cwd).filter((name) => name.endsWith('.zip'));
+    assert.equal(produced.length, 1, '应当在当前目录产出一个 zip');
+    assert.match(produced[0], /^jobdesk-bundle-\d{4}-\d{2}-\d{2}\.zip$/);
+    assert.ok(existsSync(join(cwd, produced[0])));
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('CLI：jobdesk unbundle 能把包导回去', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+
+  const src = mkdtempSync(join(tmpdir(), 'jobdesk-cli-src-'));
+  const dst = mkdtempSync(join(tmpdir(), 'jobdesk-cli-dst-'));
+  const cwd = mkdtempSync(join(tmpdir(), 'jobdesk-cli-cwd2-'));
+  try {
+    writeFileSync(join(src, 'events.jsonl'), '{"at":"2026-12-04T00:00:00.000Z","type":"capture","appId":"a1","data":{"company":"示例公司","title":"后端实习"}}\n', 'utf8');
+
+    const { fileURLToPath } = await import('node:url');
+    const bin = fileURLToPath(new URL('../bin/jobdesk.mjs', import.meta.url));
+    execFileSync(process.execPath, [bin, 'bundle', join(cwd, 'pack.zip')], { cwd, env: { ...process.env, JOBDESK_DATA: src }, stdio: 'pipe' });
+    execFileSync(process.execPath, [bin, 'unbundle', join(cwd, 'pack.zip')], { cwd, env: { ...process.env, JOBDESK_DATA: dst }, stdio: 'pipe' });
+
+    assert.match(readFileSync(join(dst, 'events.jsonl'), 'utf8'), /示例公司/);
+  } finally {
+    for (const dir of [src, dst, cwd]) rmSync(dir, { recursive: true, force: true });
+  }
+});
+test('CLI：jobdesk init 真的把数据目录建出来（不能只打印一句）', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, existsSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+
+  const root = mkdtempSync(join(tmpdir(), 'jobdesk-init-'));
+  const dataDir = join(root, 'data');
+  try {
+    const bin = fileURLToPath(new URL('../bin/jobdesk.mjs', import.meta.url));
+    execFileSync(process.execPath, [bin, 'init'], { cwd: root, env: { ...process.env, JOBDESK_DATA: dataDir }, stdio: 'pipe' });
+
+    assert.ok(existsSync(dataDir), 'init 之后数据目录必须存在');
+    assert.ok(existsSync(join(dataDir, 'events.jsonl')), 'events.jsonl 也要就位');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

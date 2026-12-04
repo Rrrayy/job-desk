@@ -176,10 +176,17 @@ function printApps(apps) {
 /* ------------------------------ 命令 ------------------------------ */
 
 function cmdInit() {
+  // 真的建出来，而不是"打印一句已创建"。
+  // 以前这里只 loadState()，而 loadState 是只读的 —— 于是 init 什么都不落地，
+  // 紧接着 bundle / serve 会说「还没有数据目录」。
+  mkdirSync(DATA_DIR, { recursive: true });
+  if (!existsSync(LOG_FILE)) writeFileSync(LOG_FILE, '', 'utf8');
+
   const { events } = loadState();
   console.log(`数据目录：${DATA_DIR}`);
-  console.log(`事件文件：${LOG_FILE} ${existsSync(LOG_FILE) ? dim('(已存在)') : green('(已创建)')}`);
+  console.log(`事件文件：${LOG_FILE}（已就绪）`);
   console.log(`当前事件：${events.length} 条`);
+  console.log(dim('\n下一步：jobdesk scan 抓岗位，或 jobdesk demo 看演示数据'));
 }
 
 function cmdAdd({ flags }) {
@@ -1932,7 +1939,10 @@ function cmdBundle({ positional, flags }) {
     const path = typeof flags.inspect === 'string' ? flags.inspect : positional[0];
     return cmdInspectBundle({ positional: path ? [path] : [] });
   }
-  const target = positional[0] ? resolve(String(positional[0])) : join(process.cwd(), `jobdesk-bundle-${todayISO()}.zip`);
+  // 默认文件名用本机日期（不是 UTC —— 东八区晚上会差一天）
+  const now = new Date();
+  const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const target = positional[0] ? resolve(String(positional[0])) : join(process.cwd(), `jobdesk-bundle-${stamp}.zip`);
   try {
     const { buffer, manifest, skipped } = createBundle(DATA_DIR, { withKey: Boolean(flags['with-key']) });
     mkdirSync(dirname(target), { recursive: true });
