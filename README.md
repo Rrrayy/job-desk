@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-346%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-347%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -381,7 +381,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**346 条，39 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**347 条，40 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -457,13 +457,21 @@ cd v2 && npm run build:portable
 双击的是 OpenJS 签名完好的 `node.exe`（`Get-AuthenticodeSignature` → `Valid`），
 Windows 不会弹「已保护你的电脑」。
 
-桌面快捷方式三个要素都要对：
+桌面快捷方式要指向 **`v2\求职工作台.cmd`**（不是 node.exe）：
 
 ```
-目标     v2\release\portable\node.exe
-参数     "v2\release\portable\app.cjs" open
+目标     C:\Windows\System32\cmd.exe
+参数     /c ""F:\…\v2\求职工作台.cmd""
 起始位置 v2                    ← 数据目录取 .\data，这里才是你现有的投递
 ```
+
+为什么不能直接指向 `node.exe`：从「被程序拉起的隐藏进程」里 spawn 浏览器，
+经常是**浏览器进程起来了、窗口没出现**（`MainWindowHandle = 0`），
+而 `cmd /c start "" <url>` 走的是正常 shell 关联，窗口会正常弹出。
+启动脚本里 `open` 只负责把服务拉起来（`JOBDESK_NO_BROWSER=1`），浏览器交给 `start`。
+
+那个 `.cmd` 必须是**纯 ASCII**：批处理里的中文注释会在 GBK 代码页下把整个脚本解析坏
+（现象是「xxx 不是内部或外部命令」，一个字都不执行）。有测试盯着这条。
 
 ### 可选：单文件 exe（会触发 SmartScreen，原因写在下面）
 

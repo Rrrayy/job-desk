@@ -12,7 +12,7 @@
  *   jobdesk serve [--port 5178]
  */
 
-import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -585,13 +585,24 @@ async function probeServer(url) {
  * 用户看到的就是「双击没反应」，而我这边也拿不到任何线索。
  * 有了 data/open.log，事后一看就知道是哪一步断的。
  */
-function logOpenAttempt(line) {
+/**
+ * 往数据目录里追加一行日志。
+ *
+ * 文件首次创建时写 UTF-8 BOM：Windows 上 `Get-Content xxx.log` 默认按本地代码页
+ * 解码，没有 BOM 的中文日志会显示成一堆乱码（用户实际遇到了这个）。
+ */
+function appendDataLog(file, line) {
   try {
     mkdirSync(DATA_DIR, { recursive: true });
-    appendFileSync(join(DATA_DIR, 'open.log'), `${new Date().toISOString()}  ${line}\n`, 'utf8');
+    const fresh = !existsSync(file) || statSync(file).size === 0;
+    appendFileSync(file, `${fresh ? '\uFEFF' : ''}${line}`, 'utf8');
   } catch {
-    /* 日志失败不该影响开浏览器 */
+    /* 日志失败不该影响主流程 */
   }
+}
+
+function logOpenAttempt(line) {
+  appendDataLog(join(DATA_DIR, 'open.log'), `${new Date().toISOString()}  ${line}\n`);
 }
 
 /**

@@ -8,7 +8,7 @@
  */
 
 import { createServer } from 'node:http';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appendEvent, appendEvents, newId, readEvents } from './store/log.mjs';
@@ -248,7 +248,10 @@ export function startServer({ port = 5178, logFile, dataDir }) {
 
       if (accessLog) {
         try {
-          appendFileSync(accessLog, `${new Date().toISOString()} ${req.method} ${url.pathname} ${req.headers['user-agent'] ?? ''}\n`, 'utf8');
+          // 首次写入带 BOM：Windows 的 Get-Content 默认按本地代码页解码，没 BOM 会乱码
+          const fresh = !existsSync(accessLog) || statSync(accessLog).size === 0;
+          const line = `${new Date().toISOString()} ${req.method} ${url.pathname} ${req.headers['user-agent'] ?? ''}\n`;
+          appendFileSync(accessLog, `${fresh ? '\uFEFF' : ''}${line}`, 'utf8');
         } catch {
           /* 记不了就算了 */
         }

@@ -81,6 +81,23 @@ test('便携版构建必须是原子的：先暂存、冒烟、再替换', () =>
   assert.equal(wipeFirst, false, '不能先清空正式目录再构建');
 });
 
+test('桌面启动脚本：纯 ASCII、指向便携版、由 cmd 开浏览器', () => {
+  const cmd = read('求职工作台.cmd');
+
+  // 中文注释会让 cmd 在 GBK 代码页下把批处理解析搞坏（真踩过：整份脚本报
+  // "x 不是内部或外部命令"，一个字都没执行）。
+  const nonAscii = [...cmd].filter((char) => char.charCodeAt(0) > 127);
+  assert.equal(nonAscii.length, 0, `启动脚本必须是纯 ASCII，发现非 ASCII 字符：${nonAscii.slice(0, 5).join('')}`);
+
+  // 指向便携版的两个文件
+  assert.match(cmd, /release\\portable\\node\.exe/);
+  assert.match(cmd, /release\\portable\\app\.cjs/);
+
+  // 服务器与浏览器分工：open 只起服务，浏览器由 cmd 的 start 打开
+  assert.match(cmd, /JOBDESK_NO_BROWSER=1/, 'open 只负责起服务');
+  assert.match(cmd, /start "" "%URL%"/, '浏览器要由 cmd 打开（从隐藏进程 spawn 常常没有窗口）');
+});
+
 test('静态文件读取必须统一走 readWebFile（否则 exe 里会 ENOENT）', () => {
   const source = read('server.mjs');
   const directReads = [...source.matchAll(/readFileSync\(join\(WEB/g)];
