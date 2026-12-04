@@ -1,0 +1,39 @@
+{
+  "generatedAt": "2026-12-04T05:36:05.354Z",
+  "sources": [
+    {
+      "id": "import",
+      "label": "手动导入",
+      "ok": true,
+      "count": 1,
+      "cards": 1,
+      "stale": 0,
+      "ms": 0,
+      "error": null
+    }
+  ],
+  "total": 1,
+  "leads": [
+    {
+      "key": "import:r0:示例公司:C++ 后端实习",
+      "sourceId": "import",
+      "company": "示例公司",
+      "title": "C++ 后端实习",
+      "city": "南京",
+      "cities": [
+        "南京"
+      ],
+      "normV": 2,
+      "provinces": [],
+      "salary": "",
+      "pay": null,
+      "payMonthly": null,
+      "url": "",
+      "channel": "导入",
+      "kind": "intern",
+      "postedAt": null,
+      "firstSeenAt": "2026-12-04T05:36:05.354Z",
+      "isNew": true
+    }
+  ]
+}

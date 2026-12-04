@@ -25,10 +25,26 @@ function configPath(dataDir) {
 }
 
 export function loadAiConfig(dataDir) {
+  // 环境变量优先，且不落盘：不想把 key 写进文件的人用这个。
+  //   PowerShell:  $env:JOBDESK_AI_KEY='sk-xxx'
+  //   bash:        export JOBDESK_AI_KEY=sk-xxx
+  const fromEnv = process.env.JOBDESK_AI_KEY;
   const file = configPath(dataDir);
-  if (!existsSync(file)) return null;
+  const onDisk = existsSync(file) ? safeParse(file) : null;
+
+  if (fromEnv) {
+    if (!onDisk?.baseUrl || !onDisk?.model) {
+      // 只有 key 没有地址/模型，视为「还没配置」——缺的一半必须有，不能猜
+      return null;
+    }
+    return { ...onDisk, apiKey: fromEnv, fromEnv: true };
+  }
+  return onDisk;
+}
+
+function safeParse(file) {
   try {
-    const value = JSON.parse(readFileSync(file, 'utf8'));
+    const value = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
     if (!value?.baseUrl || !value?.model) return null;
     return value;
   } catch {

@@ -1,0 +1,17 @@
+﻿{
+  "contact": {
+    "name": "张三",
+    "email": "zhangsan@example.com",
+    "phone": "13800138000",
+    "school": "南京邮电大学",
+    "major": "计算机科学与技术",
+    "degree": "本科",
+    "graduation": "2028-06",
+    "city": "南京",
+    "links": ["github.com/zhangsan", "zhangsan.dev"]
+  },
+  "headline": "C++ 后端 / 基础架构",
+  "skills": ["C++17", "Linux", "epoll", "RPC", "Redis"],
+  "projects": [{ "name": "RPC 框架", "stack": ["C++", "muduo"], "bullets": ["实现连接池与异步回调，双节点压测 16623 QPS"] }],
+  "constraints": { "graduationYear": 2028, "availableFrom": "2027-01", "months": 6, "cities": ["南京"] }
+}

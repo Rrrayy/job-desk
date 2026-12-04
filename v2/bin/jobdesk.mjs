@@ -17,7 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { parseList as parseMeituanFixture } from '../sources/meituan.mjs';
 import { parseList as parseBeisenFixture } from '../sources/beisen.mjs';
 import { parseList as parseMokaFixture } from '../sources/moka.mjs';
-import { PROFILE_TEMPLATE, isTemplate, profileToText } from '../core/profile.mjs';
+import { PROFILE_TEMPLATE, checkContact, isTemplate, profileToText } from '../core/profile.mjs';
 import { describeMatch, matchJd } from '../core/match.mjs';
 import { buildResume, checkAts, formatAts, toHtml, toMarkdown } from '../core/resume.mjs';
 import { createBackup, listBackups, restoreBackup, verifyBackup } from '../store/backup.mjs';
@@ -596,12 +596,17 @@ function cmdAi({ flags }) {
       console.log('还没配置模型。');
       console.log(dim(`\n  jobdesk ai --preset deepseek --key sk-xxx`));
       console.log(dim(`  可选 preset：${Object.keys(PRESETS).join(' / ')}`));
+      if (process.env.JOBDESK_AI_KEY) {
+        console.log(yellow('\n  检测到 JOBDESK_AI_KEY，但还缺地址与模型名 —— 只给 key 是不够的：'));
+        console.log(dim('  jobdesk ai --preset deepseek      # 会自动用环境变量里的 key'));
+      }
       return;
     }
     const masked = config.apiKey ? `${config.apiKey.slice(0, 4)}…${config.apiKey.slice(-4)}` : '（无）';
     console.log(`  地址 ${config.baseUrl}`);
     console.log(`  模型 ${config.model}`);
-    console.log(`  密钥 ${masked}`);
+    console.log(`  密钥 ${masked}${config.fromEnv ? '（来自 JOBDESK_AI_KEY，不落盘）' : ''}`);
+    if (!config.fromEnv) console.log(dim('  不想把 key 写进文件：设环境变量 JOBDESK_AI_KEY 覆盖即可'));
     return;
   }
 
@@ -745,6 +750,14 @@ function cmdProfile({ positional }) {
   }
 
   console.log(bold(profile.headline ?? '（没写方向）'));
+  const contactState = checkContact(profile);
+  if (contactState.ok) {
+    const c = profile.contact ?? {};
+    console.log(`联系：${[c.name, c.email, c.phone, c.school, c.major, c.degree, c.graduation].filter((v) => String(v ?? '').trim()).join(' · ')}`);
+  } else {
+    console.log(yellow(`联系：还没填 —— 缺 ${contactState.missing.join('、')}`));
+    console.log(dim('  简历上会空着，投出去没人能联系你。补 data/profile.json 的 contact 段。'));
+  }
   if (profile.skills?.length) console.log(`技能：${profile.skills.join('、')}`);
   for (const project of profile.projects ?? []) {
     console.log(`项目：${project.name}${project.stack?.length ? dim(`（${project.stack.join(' / ')}）`) : ''}`);
@@ -944,6 +957,11 @@ function cmdResume({ positional, flags }) {
   if (!jd) {
     console.error(red('这条岗位还没有 JD 正文。先跑：jobdesk jd <序号> <文件>'));
     process.exit(1);
+  }
+
+  if (!checkContact(profile).ok) {
+    console.warn(yellow(`画像里缺：${checkContact(profile).missing.join('、')} —— 这份简历投出去没人能联系你。`));
+    console.warn(dim('  补 data/profile.json 的 contact 段（邮箱/手机/学校/毕业年月）。'));
   }
 
   const resume = buildResume({ profile, lead, jd, maxBullets: Number(flags.max ?? 6) });

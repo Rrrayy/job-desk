@@ -120,7 +120,19 @@ export function buildResume({ profile, lead = null, jd = '', maxBullets = 6 }) {
   const required = extractRequirements(jd).map((item) => item.key);
 
   return {
-    name: profile?.name ?? '',
+    name: profile?.name ?? profile?.contact?.name ?? '',
+    // 简历头部那一行：HR 第一眼看的就是它，没有就是废纸
+    contact: {
+      name: profile?.contact?.name ?? '',
+      email: profile?.contact?.email ?? '',
+      phone: profile?.contact?.phone ?? '',
+      school: profile?.contact?.school ?? '',
+      major: profile?.contact?.major ?? '',
+      degree: profile?.contact?.degree ?? '',
+      graduation: profile?.contact?.graduation ?? '',
+      city: profile?.contact?.city ?? '',
+      links: (profile?.contact?.links ?? []).filter(Boolean),
+    },
     headline: profile?.headline ?? '',
     target: lead ? { company: lead.company, title: lead.title, city: lead.city } : null,
     skills: orderSkills(profile, jd),
@@ -133,6 +145,22 @@ export function buildResume({ profile, lead = null, jd = '', maxBullets = 6 }) {
     required,
     hits: picked.filter((row) => row.hits.length).map((row) => ({ bullet: row.bullet, hits: row.hits })),
   };
+}
+
+/** 简历头部的那一行联系方式。空的自动跳过，不会留一堆 ` · `。 */
+export function contactLine(resume) {
+  const c = resume?.contact ?? {};
+  return [c.email, c.phone, c.city].filter((value) => String(value ?? '').trim()).join(' · ');
+}
+
+/** 第二行：学校 / 专业 / 学历 / 毕业时间 + 链接。 */
+export function educationLine(resume) {
+  const c = resume?.contact ?? {};
+  const left = [c.school, c.major, c.degree, c.graduation ? `${c.graduation.replace('-', '.')} 毕业` : '']
+    .filter((value) => String(value ?? '').trim())
+    .join(' · ');
+  const links = (c.links ?? []).filter(Boolean);
+  return [left, links.join(' · ')].filter(Boolean).join('　|　');
 }
 
 /**
@@ -168,9 +196,13 @@ export function checkAts(resume, { jd = '', maxChars = 1200 } = {}) {
   // 3. 项目证据
   push('至少一个项目有内容', bullets.length > 0, `${bullets.length} 条证据`);
 
-  // 4. 篇幅：中文一页 A4 大概 700–1100 字，超过就压不住
+  // 4. 篇幅：中文一页 A4 大概 700–1100 字。太少说明证据不够，太多压不住一页
   const chars = [...text.replace(/\s/g, '')].length;
-  push('篇幅适配一页', chars > 250 && chars <= maxChars, `${chars} 字（目标 ≤ ${maxChars}）`);
+  const lengthDetail =
+    chars <= 250 ? `${chars} 字，太短 —— 一页都填不满，说明证据太少`
+      : chars > maxChars ? `${chars} 字，超过 ${maxChars}，压不到一页`
+        : `${chars} 字`;
+  push('篇幅适配一页', chars > 250 && chars <= maxChars, lengthDetail);
 
   // 5. 关键词覆盖：JD 要求的技术词，简历里出现了几个
   const required = extractRequirements(jd).map((item) => item.key);
@@ -197,9 +229,18 @@ export function checkAts(resume, { jd = '', maxChars = 1200 } = {}) {
   const placeholders = (text.match(/【[^】]*】/g) ?? []).length;
   push('没有占位符残留', placeholders === 0, placeholders ? `${placeholders} 处还有【…】没填` : '干净');
 
-  // 8. 联系方式：我们不生成，必须提醒
-  const hasContact = /(@|\+?86[- ]?)?1[3-9]\d{9}|[\w.+-]+@[\w-]+\.[\w.]+/.test(text);
-  push('联系方式', hasContact, hasContact ? '有邮箱或手机' : '缺邮箱/手机号 —— 生成后必须手动补，否则投了也联系不上');
+  // 8. 联系方式：优先看结构化字段，退回正则扫文本
+  //    （先看字段是因为文本里出现 @ 未必是邮箱——比如 CSS 里的 @page）
+  const contact = resume?.contact ?? {};
+  const structured = [contact.email, contact.phone].filter((value) => String(value ?? '').trim() && !String(value).includes('【'));
+  const hasContact = structured.length > 0 || /[\w.+-]+@[\w-]+\.[\w.]+|1[3-9]\d{9}/.test(text);
+  push(
+    '联系方式',
+    hasContact,
+    hasContact
+      ? [contact.email, contact.phone].filter((v) => String(v ?? '').trim()).join(' · ') || '文本里有邮箱或手机'
+      : '缺邮箱/手机号 —— 补 profile.json 的 contact 段，否则投了也联系不上',
+  );
 
   const passed = checks.filter((item) => item.ok).length;
   return { score: Math.round((passed / checks.length) * 100), checks };
@@ -227,6 +268,15 @@ export function toMarkdown(resume) {
   const lines = [];
   const title = resume.target ? `${resume.name || '（姓名）'} · ${resume.headline} —— 投递 ${resume.target.company} / ${resume.target.title}` : `${resume.name || '（姓名）'} · ${resume.headline}`;
   lines.push(`# ${title}`, '');
+
+  // 联系方式与教育背景：HR 第一眼看的是这两行，没有就是废纸
+  const contact = contactLine(resume);
+  if (contact) lines.push(contact, '');
+  const education = educationLine(resume);
+  if (education) lines.push(education, '');
+  if (!contact && !education) {
+    lines.push('> ⚠️ 画像里没有联系方式。投出去没人能联系你 —— 先补 data/profile.json 的 contact 段。', '');
+  }
 
   if (resume.skills.length) {
     lines.push('## 技能', resume.skills.join(' · '), '');
@@ -268,6 +318,12 @@ export function toHtml(resume) {
     ? `<p class="target">投递：${escapeHtml(resume.target.company)} · ${escapeHtml(resume.target.title)}${resume.target.city ? `（${escapeHtml(resume.target.city)}）` : ''}</p>`
     : '';
 
+  // 联系方式 + 教育背景：打印出来最上面两行，HR 第一眼看的就是它们
+  const contact = contactLine(resume);
+  const education = educationLine(resume);
+  const contactBlock = contact ? `<p class="contact">${escapeHtml(contact)}</p>` : '<p class="contact missing">⚠️ 缺联系方式：补 data/profile.json 的 contact 段</p>';
+  const educationBlock = education ? `<p class="education">${escapeHtml(education)}</p>` : '';
+
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8" />
 <title>${escapeHtml(resume.name || '简历')} — ${escapeHtml(resume.headline)}</title>
@@ -282,11 +338,16 @@ export function toHtml(resume) {
   ul { margin: 4px 0 0; padding-left: 18px; }
   li { margin: 3px 0; }
   .muted { color: #999; font-size: 12px; }
+  .contact { margin: 2px 0 2px; font-size: 12.5px; color: #222; }
+  .contact.missing { color: #b00; font-weight: 600; }
+  .education { margin: 0 0 10px; font-size: 12px; color: #555; }
   @media print { body { padding: 0; } }
 </style></head>
 <body>
-  <h1>${escapeHtml(resume.name || '（姓名）')}</h1>
+  <h1>${escapeHtml(resume.contact?.name || resume.name || '（姓名）')}</h1>
   <p class="muted">${escapeHtml(resume.headline)}</p>
+  ${contactBlock}
+  ${educationBlock}
   ${target}
   <h2>技能</h2>
   <p>${skills}</p>

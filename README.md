@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-222%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-230%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -113,6 +113,52 @@ jobdesk jobs --min-pay 20000      # 折合月薪 ≥ 2 万；日薪 ×22、年�
 
 第二档最坑：页面返回 200，看起来「绿的」，打开却是空壳。**宁给主页，不给假入口。**
 
+## 先填画像，不然简历是废纸
+
+```bash
+jobdesk profile init     # 生成 data/profile.json
+jobdesk profile          # 看还缺什么
+```
+
+`contact` 段是**必须有**的：姓名 / 邮箱 / 手机 / 学校 / 专业 / 学历 / 毕业年月 / 现居。
+没有它，`resume` 生成的简历投出去 HR 联系不到你 —— 工具不替你编这一栏，
+只会在生成前警告一次、在 ATS 检查里判为失败、在 HTML 里印一行红字。
+
+```json
+{
+  "contact": {
+    "name": "张三", "email": "you@example.com", "phone": "138…",
+    "school": "南京邮电大学", "major": "计算机科学与技术", "degree": "本科",
+    "graduation": "2028-06", "city": "南京",
+    "links": ["github.com/you", "you.dev"]
+  },
+  "headline": "C++ 后端 / 基础架构",
+  "skills": ["…"], "projects": ["…"], "constraints": { "…": "…" }
+}
+```
+
+## 配模型（可选）
+
+```bash
+jobdesk ai --preset deepseek --key sk-xxxx     # 写进 data/ai.json
+jobdesk ai                                     # 看当前配置（key 打码）
+jobdesk score 3                                # 用真实模型打分
+```
+
+不想把 key 写进文件：
+
+```powershell
+$env:JOBDESK_AI_KEY = 'sk-xxxx'                # PowerShell
+jobdesk ai --preset deepseek                   # 地址与模型名仍要配一次
+```
+
+```bash
+export JOBDESK_AI_KEY=sk-xxxx                  # bash
+```
+
+key 只在 `score` 时随那一条岗位的文本发到你配的地址，不上传别处。**不配也能用**——
+`scan / jobs / match / resume / apply / today / report` 全部不需要模型。
+
 ## 一条完整链路
 
 ```bash
@@ -197,7 +243,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**222 条，21 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**230 条，22 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
