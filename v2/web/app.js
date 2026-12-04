@@ -443,18 +443,32 @@ function renderCalendar() {
       el('button', { class: 'btn', text: '＋ 这一天加一件事', onclick: () => openTodoDialog(calendarSelected) }),
     ]),
     dayItems.length
-      ? el('div', { class: 'list' }, dayItems.map((item) =>
-          el('div', { class: 'row' }, [
-            el('span', { class: `pill ${item.tone}` , text: item.kind }),
+      ? el('div', { class: 'list' }, dayItems.map((item) => {
+          // 投递/排期这两类能点开详情（薪资、渠道、原链接都在那里）；
+          // 待办本身没有详情面板，只用「完成 / 删」两个动作。
+          const clickable = Boolean(item.appId);
+          return el('div', {
+            class: `row${clickable ? ' clickable' : ''}`,
+            title: clickable ? '点击查看详情' : undefined,
+            onclick: clickable
+              ? (event) => {
+                  // 行内按钮不能连带打开详情
+                  if (event.target?.closest?.('.mini')) return;
+                  openAppDetail(item.appId);
+                }
+              : undefined,
+          }, [
+            el('span', { class: `pill ${item.tone}`, text: item.kind }),
             el('div', { class: 'who' }, [
               el('b', { text: item.title }),
               el('span', { text: [item.time, item.note].filter(Boolean).join(' · ') }),
             ]),
             el('div', { class: 'spacer' }),
-            item.todoId ? el('button', { class: 'mini', text: '完成', onclick: () => todoDone(item.todoId) }) : null,
-            item.todoId ? el('button', { class: 'mini danger', text: '删', onclick: () => todoDrop(item.todoId) }) : null,
-          ]),
-        ))
+            clickable ? el('span', { class: 'row-open', text: '详情 ›' }) : null,
+            item.todoId ? el('button', { class: 'mini', text: '完成', onclick: (event) => { event.stopPropagation?.(); todoDone(item.todoId); } }) : null,
+            item.todoId ? el('button', { class: 'mini danger', text: '删', onclick: (event) => { event.stopPropagation?.(); todoDrop(item.todoId); } }) : null,
+          ]);
+        }))
       : el('p', { class: 'hint-line', text: '这一天没有安排。' }),
   ]);
 
@@ -493,10 +507,11 @@ function collectCalendarItems() {
   for (const app of state.apps ?? []) {
     if (app.status === 'rejected' || app.status === 'withdrawn' || app.status === 'archived') continue;
     if (app.appliedAt) {
-      push(dayOfLocal(app.appliedAt), { kind: '投递', tone: 'ok', title: `${app.company} · ${app.title}` });
+      // 带上 appId：日历下面板点这一行要能打开投递详情（薪资、链接都在那儿）
+      push(dayOfLocal(app.appliedAt), { kind: '投递', tone: 'ok', title: `${app.company} · ${app.title}`, appId: app.id });
     }
     if (app.due) {
-      push(app.due, { kind: '排期', tone: 'warn', title: `${app.company} · ${app.title}` });
+      push(app.due, { kind: '排期', tone: 'warn', title: `${app.company} · ${app.title}`, appId: app.id });
     }
   }
 

@@ -335,6 +335,54 @@ test('看板卡片上直接能看到薪资（不用点开）', async () => {
   dom.cleanup();
 });
 
+test('日历下面板：投递那一行能点开详情（薪资和链接都能看到）', async () => {
+  const { root, dom } = await loadApp({
+    view: 'calendar',
+    state: {
+      apps: [{
+        id: 'a1', company: '安百拓生产公司', title: '软件开发实习生(通信方向)',
+        city: '南京', salary: '200-220', channel: 'BOSS直聘',
+        url: 'https://www.zhipin.com/job_detail/abc.html',
+        status: 'applied', appliedAt: '2026-12-04T02:00:00.000Z', lastEventAt: '2026-12-04T02:00:00.000Z',
+        due: '', rounds: 0, notes: [],
+      }],
+      history: { a1: [{ at: '2026-12-04T02:00:00.000Z', type: 'capture' }] },
+      todos: [],
+    },
+  });
+
+  const panel = root.byClass('cal-day-panel')[0];
+  const row = panel.byClass('row').find((node) => node.byClass('row-open').length > 0);
+  assert.ok(row, '投递那一行应有「详情 ›」入口');
+
+  row.click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const body = dom.document.getElementById('detail-body');
+  assert.match(body.textContent, /200-220/, '要能看到录入的薪资');
+  const link = body.findAll((node) => node.tagName === 'A')[0];
+  assert.ok(link, '要能跳回原链接');
+  assert.equal(link.getAttribute('href'), 'https://www.zhipin.com/job_detail/abc.html');
+  dom.cleanup();
+});
+
+test('日历下面板：待办行不可点开详情（它没有详情面板），但完成按钮可用', async () => {
+  const { root, dom } = await loadApp({
+    view: 'calendar',
+    state: {
+      apps: [],
+      history: {},
+      todos: [{ id: 't1', title: '改简历', date: '2026-12-04', time: '', note: '', appId: '', doneAt: '', droppedAt: '' }],
+    },
+  });
+  const panel = root.byClass('cal-day-panel')[0];
+  const row = panel.byClass('row')[0];
+  assert.ok(row, '应有待办行');
+  assert.equal(row.byClass('row-open').length, 0, '待办行不该有「详情」入口');
+  assert.ok(row.findAll((node) => node.textContent === '完成').length > 0);
+  dom.cleanup();
+});
+
 test('岗位池页：方向与城市下拉框从数据里生成', async () => {
   const { root, dom } = await loadApp({ view: 'jobs' });
   const selects = root.findAll((node) => node.tagName === 'SELECT');

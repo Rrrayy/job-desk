@@ -487,6 +487,12 @@ kbd {
 .cal-day-head { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; flex-wrap: wrap; }
 .cal-day-head b { font-size: 14px; }
 
+/* 日历下面板里可点开的行（投递 / 排期） */
+.cal-day-panel .row.clickable { cursor: pointer; border-radius: 8px; transition: background var(--t); }
+.cal-day-panel .row.clickable:hover { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.row-open { color: var(--text-3); font-size: 11px; flex: none; }
+.cal-day-panel .row.clickable:hover .row-open { color: var(--accent); }
+
 @media (max-width: 720px) {
   .cal-cell { min-height: 54px; padding: 4px; }
   .cal-item { display: none; }
