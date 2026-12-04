@@ -16,7 +16,7 @@
  */
 
 import { httpText } from './net.mjs';
-import { TITLE_ALLOW, TITLE_DENY, makeLead, staleReason } from './common.mjs';
+import { TITLE_DENY, makeLead, titleAllowed, staleReason } from './common.mjs';
 
 export const id = 'zhaopin';
 export const label = '智联招聘';
@@ -94,7 +94,7 @@ export function parseList(html, now = new Date()) {
       filtered += 1;
       continue;
     }
-    if (!TITLE_ALLOW.test(title)) {
+    if (!titleAllowed(title)) {
       filtered += 1;
       continue;
     }

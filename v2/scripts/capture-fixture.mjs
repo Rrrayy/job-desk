@@ -50,9 +50,48 @@ async function captureZhaopin() {
   console.log(`已写入 ${file}（${body.length} B，${trimmed.length} 条）`);
 }
 
+
+async function captureGreenhouse() {
+  const res = await fetch('https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=false', {
+    headers: { 'User-Agent': UA, Accept: 'application/json' },
+    signal: AbortSignal.timeout(25000),
+  });
+  const payload = await res.json();
+  const keep = ['id', 'title', 'absolute_url', 'updated_at', 'first_published'];
+  const trimmed = (payload.jobs ?? [])
+    .filter((job) => /engineer|developer|backend/i.test(job.title ?? ''))
+    .slice(0, 6)
+    .map((job) => {
+      const row = { location: job.location };
+      for (const key of keep) row[key] = job[key];
+      return row;
+    });
+  const body = JSON.stringify({ jobs: trimmed, meta: { total: payload.jobs?.length ?? 0 } });
+  writeFileSync(join(OUT, 'greenhouse-board.json'), `${body}\n`, 'utf8');
+  console.log(`已写入 greenhouse-board.json（${trimmed.length} 条）`);
+}
+
+async function captureAshby() {
+  const res = await fetch('https://api.ashbyhq.com/posting-api/job-board/openai', {
+    headers: { 'User-Agent': UA, Accept: 'application/json' },
+    signal: AbortSignal.timeout(40000),
+  });
+  const payload = await res.json();
+  const keep = ['id', 'title', 'location', 'workplaceType', 'employmentType', 'jobUrl', 'publishedAt', 'isListed', 'isRemote'];
+  const engineers = (payload.jobs ?? []).filter((job) => /engineer|developer/i.test(job.title ?? ''));
+  // fixture 要同时覆盖「能收」和「要挡」两种情况，否则测试只测到一半
+  const keepable = engineers.filter((job) => /singapore|remote|china|hong kong|taiwan/i.test(job.location ?? ''));
+  const other = engineers.filter((job) => !keepable.includes(job));
+  const trimmed = [...keepable.slice(0, 3), ...other.slice(0, 3)]
+    .map((job) => Object.fromEntries(keep.map((key) => [key, job[key]])));
+  writeFileSync(join(OUT, 'ashby-board.json'), `${JSON.stringify({ jobs: trimmed })}\n`, 'utf8');
+  console.log(`已写入 ashby-board.json（${trimmed.length} 条）`);
+}
 const which = process.argv[2];
 if (which === 'zhaopin') await captureZhaopin();
+else if (which === 'greenhouse') await captureGreenhouse();
+else if (which === 'ashby') await captureAshby();
 else {
-  console.error('用法：node scripts/capture-fixture.mjs zhaopin');
+  console.error('用法：node scripts/capture-fixture.mjs zhaopin|greenhouse|ashby');
   process.exit(1);
 }

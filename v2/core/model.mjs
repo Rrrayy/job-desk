@@ -93,6 +93,8 @@ export function fold(events) {
         salary: String(ev.data.salary ?? ''),
         url: String(ev.data.url ?? ''),
         channel: String(ev.data.channel ?? ''),
+        // 来源 id（meituan / moka / greenhouse…）。没有它就回答不了「哪个源值得刷」。
+        sourceId: String(ev.data.sourceId ?? ''),
         kind: String(ev.data.kind ?? ''),
         status: 'inbox',
         createdAt: ev.at,

@@ -13,7 +13,7 @@
  */
 
 import { httpJson } from './net.mjs';
-import { TITLE_ALLOW, TITLE_DENY, makeLead, staleReason, stripHtml } from './common.mjs';
+import { TITLE_DENY, makeLead, mapLimit, staleReason, stripHtml, titleAllowed } from './common.mjs';
 import tenantsFile from './tenants.json' with { type: 'json' };
 
 export const id = 'moka';
@@ -46,7 +46,7 @@ export function parseList(json, tenant, now = new Date()) {
 
     // 有些公司的岗位池很杂（吉利 2189 条里绝大多数是生产/质量岗）。
     // tenants.json 里标 `only: "tech"` 的，入库前按方向白名单过一遍。
-    if (tenant?.only === 'tech' && (TITLE_DENY.test(title) || !TITLE_ALLOW.test(title))) {
+    if (tenant?.only === 'tech' && (TITLE_DENY.test(title) || !titleAllowed(title))) {
       filtered += 1;
       continue;
     }
@@ -89,36 +89,74 @@ export function parseList(json, tenant, now = new Date()) {
   return { leads, cards: list.length, stale, filtered };
 }
 
+/** 并发上限：23 个租户串行要 8.8 秒（实测），并发 4 路后约 2.5 秒。 */
+const CONCURRENCY = 4;
+
+/** 拉一个租户的全部分页。 */
+async function fetchTenant(tenant, { fetchImpl, now }) {
+  const leads = [];
+  let cards = 0;
+  let stale = 0;
+  let filtered = 0;
+  let offset = 0;
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const url =
+      `https://api.mokahr.com/api-platform/v1/jobs/${encodeURIComponent(tenant.orgId)}` +
+      `?mode=campus&limit=${PAGE_SIZE}&offset=${offset}`;
+
+    const { json } = await httpJson(url, {
+      fetchImpl,
+      headers: { Referer: `https://app.mokahr.com/campus_apply/${tenant.orgId}` },
+    });
+
+    const parsed = parseList(json, tenant, now);
+    cards += parsed.cards;
+    stale += parsed.stale;
+    filtered += parsed.filtered ?? 0;
+    leads.push(...parsed.leads);
+
+    offset += PAGE_SIZE;
+    const total = Number(json?.total);
+    const returned = Array.isArray(json?.jobs) ? json.jobs.length : 0;
+    if (!Number.isFinite(total) || offset >= total || returned < PAGE_SIZE) break;
+  }
+
+  return { leads, cards, stale, filtered };
+}
+
 export async function fetchAll({ fetchImpl, now = new Date() } = {}) {
   const merged = new Map();
   let cards = 0;
   let stale = 0;
   let filtered = 0;
+  const failed = [];
 
-  for (const tenant of TENANTS) {
-    let offset = 0;
-    for (let page = 0; page < MAX_PAGES; page += 1) {
-      const url =
-        `https://api.mokahr.com/api-platform/v1/jobs/${encodeURIComponent(tenant.orgId)}` +
-        `?mode=campus&limit=${PAGE_SIZE}&offset=${offset}`;
-
-      const { json } = await httpJson(url, {
-        fetchImpl,
-        headers: { Referer: `https://app.mokahr.com/campus_apply/${tenant.orgId}` },
-      });
-
-      const parsed = parseList(json, tenant, now);
-      cards += parsed.cards;
-      stale += parsed.stale;
-      filtered += parsed.filtered ?? 0;
-      for (const lead of parsed.leads) if (!merged.has(lead.key)) merged.set(lead.key, lead);
-
-      offset += PAGE_SIZE;
-      const total = Number(json?.total);
-      const returned = Array.isArray(json?.jobs) ? json.jobs.length : 0;
-      if (!Number.isFinite(total) || offset >= total || returned < PAGE_SIZE) break;
+  const outcomes = await mapLimit(TENANTS, CONCURRENCY, async (tenant) => {
+    try {
+      return { tenant, result: await fetchTenant(tenant, { fetchImpl, now }) };
+    } catch (error) {
+      return { tenant, error: String(error?.message ?? error).slice(0, 40) };
     }
+  });
+
+  for (const outcome of outcomes) {
+    if (outcome?.error) {
+      // 单个租户挂掉不该让整个源失败，但要说出来是哪家
+      failed.push(`${outcome.tenant.label}: ${outcome.error}`);
+      continue;
+    }
+    cards += outcome.result.cards;
+    stale += outcome.result.stale;
+    filtered += outcome.result.filtered;
+    for (const lead of outcome.result.leads) if (!merged.has(lead.key)) merged.set(lead.key, lead);
   }
 
-  return { leads: [...merged.values()], cards, stale, filtered };
+  return {
+    leads: [...merged.values()],
+    cards,
+    stale,
+    filtered,
+    warning: failed.length ? `${failed.length} 家租户拉取失败（${failed.slice(0, 2).join('；')}）` : null,
+  };
 }

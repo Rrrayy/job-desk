@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { dedupeLeads } from '../sources/common.mjs';
 import { normalizeCity, normalizeSalary, monthlyPay } from '../core/normalize.mjs';
 import { appendHealth } from './health.mjs';
+import { trackLifecycle } from './lifecycle.mjs';
 
 const DIR = 'leads';
 
@@ -73,10 +74,10 @@ export function sortLeads(leads) {
  * 与其写一个迁移脚本，不如在**每次落盘时补齐** —— 扫描一次就自动升级，不需要用户操作。
  */
 function withNormalized(lead) {
-  if (Array.isArray(lead.cities) && lead.pay !== undefined) return lead;
+  if (lead.normV === 2 && Array.isArray(lead.cities) && lead.pay !== undefined) return lead;
   const place = normalizeCity(lead.city);
   const pay = normalizeSalary(lead.salary);
-  return { ...lead, cities: place.cities, provinces: place.provinces, pay, payMonthly: monthlyPay(pay) };
+  return { ...lead, cities: place.cities, provinces: place.provinces, pay, payMonthly: monthlyPay(pay), normV: 2 };
 }
 
 /**
@@ -171,6 +172,9 @@ export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), 
   // 「每轮扫描都要留痕」这件事，最可靠的实现是放进「每轮扫描都必然经过的那个函数」。
   appendHealth(dataDir, report, { at: now });
 
+  // 生命周期：记「第一次/最后一次见到」，用来算下线与久挂
+  const lifecycle = trackLifecycle(dataDir, leads, { now, scannedSourceIds: [...scannedIds] });
+
   return {
     // 本轮收到的原始条数（去重前）
     received: rawLeads.length,
@@ -181,5 +185,8 @@ export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), 
     added,
     generatedAt: now,
     jd: jdAdded,
+    // 本轮之后新下线 / 新出现
+    gone: lifecycle.gone.length,
+    lifecycleCreated: lifecycle.created,
   };
 }

@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-173%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-212%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -54,6 +54,12 @@ node bin/jobdesk.mjs serve         # 打开本地网页（127.0.0.1）
 | B站招聘 | 校招 + 实习 | 需 csrf + lunar-id 三个头；`workTypeList` 分通道 |
 | 实习僧 | 实习岗 | HTML + PUA 字形解码，字体表每次运行现场解 |
 | **智联招聘** | 校招 + 实习 + 入门社招 | 搜索页内嵌 `__INITIAL_STATE__`；本地剔除 3-5 年以上的岗 |
+| **Greenhouse** | 20 家海外公司的全部岗位 | 一个 token 一家公司；默认只留中国/新加坡/不限地区远程 |
+| **Ashby** | 8 家海外公司（OpenAI、Notion…） | 同上；单家响应最大 14MB，需裁剪分页 |
+
+海外 ATS 源的作用是**远程岗与外企**，不是校招主战场：28 家公司 6626 条原始岗位，
+按方向 + 地点过滤后只剩 **45 条**真正投得到的。默认开，`scan --only greenhouse` 可单独跑。
+想看全量（含旧金山/伦敦）：`scan --all-locations`。
 
 平台类（BOSS直聘 / 猎聘 / 前程无忧 / 牛客）**不登录抓不到**——实测证据与替代方案见 [docs/PLATFORMS.md](v2/docs/PLATFORMS.md)。那四家用 `jobdesk import` 导入：
 
@@ -81,6 +87,8 @@ jobdesk import jobs.tsv
 
 ```
 北京市，上海市  →  cities: ["北京","上海"]
+Singapore (Remote) → cities: ["新加坡"]      Remote, Global → cities: ["远程"]
+Shanghai        →  cities: ["上海"]          深圳市南山区   → cities: ["深圳"]
 18-26K/月·14薪  →  pay: { min: 18000, max: 26000, unit: "month", months: 14 }
 250-400/天      →  pay: { min: 250, max: 400, unit: "day" }   → 折合月薪 7150
 ```
@@ -177,7 +185,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**173 条，17 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**212 条，20 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -234,6 +242,29 @@ node bin/jobdesk.mjs mcp      # stdio，JSON-RPC 2.0
 八个工具：`scan / jobs / match / score / resume / apply / today / add`。走 stdio，所以 Claude Code、Codex、Cursor、Cline、Windsurf 以及任何 MCP 客户端都能接，不存在厂商绑定。接入配置见 [docs/MCP.md](v2/docs/MCP.md)。
 
 接上之后可以直接说：「抓一轮岗位，把新增里后端方向的挑出来，算一下匹配度」——模型会自己排 `scan → jobs → match`。
+
+## 岗位的生命周期
+
+池子只回答「此刻在招什么」，答不了「多少是死岗」。`leads/lifecycle.json` 记每条的第一次/最后一次见到：
+
+```bash
+jobdesk jobs --gone      # 已下线的岗位，附「挂了 N 轮」
+```
+
+只扫一部分源时，别的源的岗位不算下线——这条有测试盯着。
+「挂了很久才下线」往往意味着一直没招到人，是个有用的信号。
+
+## 哪个源值得刷
+
+每条投递事件都带了来源 id，所以这件事一直能算，只是之前没人算：
+
+```bash
+jobdesk report --by source     # 每个来源：记入 / 已投 / 进面 / 面试率
+jobdesk report --by city       # 按城市
+jobdesk report --by kind       # 校招 vs 实习
+```
+
+样本小于 10 时它自己会提示「不要当成结论」。
 
 ## 每天自动跑
 

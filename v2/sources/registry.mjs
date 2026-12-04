@@ -13,8 +13,10 @@ import * as xiaohongshu from './xiaohongshu.mjs';
 import * as bilibili from './bilibili.mjs';
 import * as shixiseng from './shixiseng.mjs';
 import * as zhaopin from './zhaopin.mjs';
+import * as greenhouse from './ats/greenhouse.mjs';
+import * as ashby from './ats/ashby.mjs';
 
-export const SOURCES = [meituan, beisen, moka, kuaishou, xiaohongshu, bilibili, shixiseng, zhaopin];
+export const SOURCES = [meituan, beisen, moka, kuaishou, xiaohongshu, bilibili, shixiseng, zhaopin, greenhouse, ashby];
 
 export function sourceById(id) {
   return SOURCES.find((source) => source.id === id) ?? null;
@@ -26,7 +28,7 @@ export function sourceById(id) {
  * @param {{ only?: string[], fetchImpl?: Function, now?: Date }} opts
  * @returns {Promise<{ leads: Array<object>, report: Array<object> }>}
  */
-export async function scanAll({ only, fetchImpl, now = new Date() } = {}) {
+export async function scanAll({ only, fetchImpl, now = new Date(), allLocations = false } = {}) {
   const targets = only?.length ? SOURCES.filter((source) => only.includes(source.id)) : SOURCES;
   const leads = [];
   const report = [];
@@ -34,7 +36,7 @@ export async function scanAll({ only, fetchImpl, now = new Date() } = {}) {
   for (const source of targets) {
     const started = Date.now();
     try {
-      const result = await source.fetchAll({ fetchImpl, now });
+      const result = await source.fetchAll({ fetchImpl, now, allLocations });
       leads.push(...result.leads);
       report.push({
         id: source.id,

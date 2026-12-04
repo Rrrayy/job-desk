@@ -183,7 +183,7 @@ export function startServer({ port = 5178, logFile, dataDir }) {
         appendEvent(logFile, {
           type: 'capture',
           appId,
-          data: { company: lead.company, title: lead.title, city: lead.city, url: lead.url, channel: lead.channel, kind: lead.kind },
+          data: { company: lead.company, title: lead.title, city: lead.city, url: lead.url, channel: lead.channel, kind: lead.kind, sourceId: lead.sourceId },
         });
         appendEvent(logFile, { type: 'transition', appId, from: 'inbox', to: 'applied' });
         json(res, 200, buildState(logFile));

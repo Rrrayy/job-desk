@@ -46,9 +46,31 @@ export function staleReason(row, now = new Date()) {
 }
 
 /** 岗位方向白名单：这一层决定「汇总」是不是噪声。 */
-export const TITLE_DENY = /(资深|高级|专家|总监|架构师|负责人|经理|主管|VP|合伙人)/;
-export const TITLE_ALLOW =
-  /(后端|服务端|Java|Go|Golang|Python|C\+\+|全栈|Agent|大模型|LLM|数据开发|数据科学|数仓|大数据|基础架构|中间件|运维研发|研发工程师|软件开发|软件工程师|技术)/;
+/** 职级/资历词：命中就丢。中文用包含判断，英文必须按词边界。
+ *
+ * 词边界不是洁癖：`Go` 会命中 `Government`，`Agent` 会命中 `Agents`（这个还行），
+ * 而 `Senior Named Account Executive, Federal Government` 就是被 `Go` 误放进来的
+ * —— 一条销售岗混进了技术岗池子，而它长得完全像技术岗。
+ */
+export const TITLE_DENY =
+  /(资深|高级|专家|总监|架构师|负责人|经理|主管|合伙人|(?<![a-z])(senior|sr\.?|staff|principal|director|head|manager|chief|lead)(?![a-z]))/i;
+
+/** 方向白名单（中文）：包含判断即可。 */
+export const TITLE_ALLOW_CN =
+  /(后端|服务端|全栈|大模型|数据开发|数据科学|数仓|大数据|基础架构|中间件|运维研发|研发工程师|软件开发|软件工程师|技术)/;
+
+/** 方向白名单（英文）：必须按词边界，否则 `Go` 会吃掉 `Government`。 */
+export const TITLE_ALLOW_EN =
+  /(?<![a-z])(java|golang|go|python|c\+\+|cpp|rust|llm|agent|ai|backend|back-end|frontend|full-?stack|infra|infrastructure|middleware|devops|sre|platform|data engineer|software engineer|software developer|developer|engineer)(?![a-z])/i;
+
+/**
+ * 这条岗位标题是否属于我们要的方向。
+ * @param {string} title
+ */
+export function titleAllowed(title) {
+  const text = String(title ?? '');
+  return TITLE_ALLOW_CN.test(text) || TITLE_ALLOW_EN.test(text);
+}
 
 import { normalizeCity, normalizeSalary, monthlyPay } from '../core/normalize.mjs';
 
@@ -72,6 +94,8 @@ export function makeLead({ sourceId, jobId, company, title, city = '', salary = 
     title: String(title ?? '').trim(),
     city: String(city ?? ''),
     cities: place.cities,
+    // 归一化规则的版本号：规则变了要让老数据重算，否则新旧混在一起
+    normV: 2,
     provinces: place.provinces,
     salary: String(salary ?? ''),
     pay,
@@ -86,6 +110,33 @@ export function makeLead({ sourceId, jobId, company, title, city = '', salary = 
   };
 }
 
+/**
+ * 有限并发地跑一组任务，结果按**原顺序**返回。
+ *
+ * 多租户与 ATS 目录都是「一组互不依赖的请求」。串行太慢（Moka 23 家要 8.8 秒），
+ * 全放又对别人的接口不礼貌。这个helper 让两处用同一套并发策略。
+ *
+ * @template T, R
+ * @param {T[]} items
+ * @param {number} limit
+ * @param {(item: T, index: number) => Promise<R>} worker
+ * @returns {Promise<R[]>}
+ */
+export async function mapLimit(items, limit, worker) {
+  const results = new Array(items.length);
+  let cursor = 0;
+
+  async function run() {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      results[index] = await worker(items[index], index);
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  return results;
+}
 /** 把 JD 里的 HTML 去掉，留纯文本。Moka 的 description 是整段 HTML。 */
 export function stripHtml(text) {
   return String(text ?? '')

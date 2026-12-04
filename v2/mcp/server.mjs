@@ -156,7 +156,7 @@ async function toolApply(ctx, args) {
   if (!lead) return { content: [{ type: 'text', text: '找不到这条岗位。' }], isError: true };
 
   const appId = newId();
-  appendEvent(ctx.logFile, { type: 'capture', appId, data: { company: lead.company, title: lead.title, city: lead.city, url: lead.url, channel: lead.channel, kind: lead.kind } });
+  appendEvent(ctx.logFile, { type: 'capture', appId, data: { company: lead.company, title: lead.title, city: lead.city, url: lead.url, channel: lead.channel, kind: lead.kind, sourceId: lead.sourceId } });
   appendEvent(ctx.logFile, { type: 'transition', appId, from: 'inbox', to: 'applied' });
   if (args?.resume) appendEvent(ctx.logFile, { type: 'note', appId, data: { text: `简历：${args.resume}` } });
 

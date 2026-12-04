@@ -11,7 +11,7 @@
  */
 
 import { httpJson } from './net.mjs';
-import { TITLE_ALLOW, TITLE_DENY, makeLead } from './common.mjs';
+import { TITLE_DENY, makeLead, titleAllowed } from './common.mjs';
 
 export const id = 'meituan';
 export const label = '美团招聘官网';
@@ -47,7 +47,7 @@ export function parseList(json) {
     const title = typeof item?.name === 'string' ? item.name : '';
     if (!title) continue;
     if (TITLE_DENY.test(title)) continue;
-    if (!TITLE_ALLOW.test(title)) continue;
+    if (!titleAllowed(title)) continue;
 
     const jobId = item?.jobUnionId === null || item?.jobUnionId === undefined ? '' : String(item.jobUnionId);
     if (!jobId) continue;

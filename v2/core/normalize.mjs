@@ -37,10 +37,32 @@ function stripSuffix(text) {
   return value;
 }
 
+/** 常见外语城市/地名 → 规范中文名。海外 ATS 源会给出英文地名。 */
+const ALIASES = new Map([
+  ['singapore', '新加坡'],
+  ['hong kong', '香港'],
+  ['hongkong', '香港'],
+  ['taipei', '台北'],
+  ['taiwan', '台湾'],
+  ['shanghai', '上海'],
+  ['beijing', '北京'],
+  ['shenzhen', '深圳'],
+  ['hangzhou', '杭州'],
+  ['guangzhou', '广州'],
+  ['chengdu', '成都'],
+  ['wuhan', '武汉'],
+  ['nanjing', '南京'],
+  ['suzhou', '苏州'],
+  ['remote', '远程'],
+  ['anywhere', '远程'],
+  ['distributed', '远程'],
+  ['global', '远程'],
+]);
+
 /**
  * 城市归一化。
  *
- * @param {unknown} raw 原始城市字段（可能是 `北京市，上海市`、`深圳/北京`、`广东`）
+ * @param {unknown} raw 原始城市字段（可能是 `北京市，上海市`、`深圳/北京`、`广东`、`Singapore (Remote)`）
  * @returns {{ raw: string, cities: string[], provinces: string[] }}
  */
 export function normalizeCity(raw) {
@@ -55,9 +77,19 @@ export function normalizeCity(raw) {
     const head = part.split(/[-－—]/)[0].trim();
     if (!head) continue;
 
+    // 「Singapore (Remote)」：括号里的「远程」不是地名的一部分
+    const withoutParen = head.replace(/[（(][^）)]*[）)]/g, '').trim() || head;
+    const key = withoutParen.toLowerCase();
+
+    if (ALIASES.has(key)) {
+      const canonical = ALIASES.get(key);
+      if (!cities.includes(canonical)) cities.push(canonical);
+      continue;
+    }
+
     // 「深圳市南山区」「苏州市工业园区」：截到第一个「市」为止，后面的区县不要
-    const cityEnd = head.indexOf('市');
-    const core = cityEnd > 0 && cityEnd < head.length - 1 ? head.slice(0, cityEnd + 1) : head;
+    const cityEnd = withoutParen.indexOf('市');
+    const core = cityEnd > 0 && cityEnd < withoutParen.length - 1 ? withoutParen.slice(0, cityEnd + 1) : withoutParen;
     const name = stripSuffix(core);
     if (!name) continue;
 

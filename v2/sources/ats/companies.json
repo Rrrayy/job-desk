@@ -1,0 +1,52 @@
+{
+  "$comment": [
+    "ATS 公司目录：一行一个公司。加公司 = 加一行，不改代码。",
+    "",
+    "为什么这条路值得做：Greenhouse / Ashby 的 board 接口是公开的，只要一个公司 token 就能拉全量岗位。",
+    "实测（2026-12-04）：Greenhouse 猜 25 家命中 20 家，Ashby 猜 15 家命中 8 家。",
+    "",
+    "字段：",
+    "  token    board 标识（拼在 URL 里）",
+    "  label    公司名，写进岗位的 company 字段",
+    "  region   'global' | 'cn'，仅用于展示与统计",
+    "  source   这一行是怎么验证的",
+    "",
+    "注意：这些是海外公司，绝大多数岗位要求当地工作许可。",
+    "sources/ats/location.mjs 会按地点过滤，只留「中国/亚太/不限地区远程」的。",
+    "想看全量就 `scan --only greenhouse --all-locations`。"
+  ],
+
+  "greenhouse": [
+    { "token": "stripe", "label": "Stripe", "region": "global", "source": "实测 761 条" },
+    { "token": "figma", "label": "Figma", "region": "global", "source": "实测 135 条" },
+    { "token": "reddit", "label": "Reddit", "region": "global", "source": "实测 163 条" },
+    { "token": "gitlab", "label": "GitLab", "region": "global", "source": "实测 237 条（全远程公司）" },
+    { "token": "discord", "label": "Discord", "region": "global", "source": "实测 32 条" },
+    { "token": "duolingo", "label": "Duolingo", "region": "global", "source": "实测 58 条" },
+    { "token": "datadog", "label": "Datadog", "region": "global", "source": "实测 388 条" },
+    { "token": "cloudflare", "label": "Cloudflare", "region": "global", "source": "实测 538 条" },
+    { "token": "databricks", "label": "Databricks", "region": "global", "source": "实测 856 条" },
+    { "token": "instacart", "label": "Instacart", "region": "global", "source": "实测 101 条" },
+    { "token": "robinhood", "label": "Robinhood", "region": "global", "source": "实测 179 条" },
+    { "token": "affirm", "label": "Affirm", "region": "global", "source": "实测 214 条" },
+    { "token": "coinbase", "label": "Coinbase", "region": "global", "source": "实测 265 条" },
+    { "token": "twitch", "label": "Twitch", "region": "global", "source": "实测 51 条" },
+    { "token": "pinterest", "label": "Pinterest", "region": "global", "source": "实测 149 条" },
+    { "token": "dropbox", "label": "Dropbox", "region": "global", "source": "实测 73 条" },
+    { "token": "asana", "label": "Asana", "region": "global", "source": "实测 106 条" },
+    { "token": "airtable", "label": "Airtable", "region": "global", "source": "实测 9 条" },
+    { "token": "mongodb", "label": "MongoDB", "region": "global", "source": "实测 428 条" },
+    { "token": "elastic", "label": "Elastic", "region": "global", "source": "实测 367 条" }
+  ],
+
+  "ashby": [
+    { "token": "openai", "label": "OpenAI", "region": "global", "source": "实测 885 条（单次响应 14MB，需裁剪）" },
+    { "token": "linear", "label": "Linear", "region": "global", "source": "实测 31 条" },
+    { "token": "ramp", "label": "Ramp", "region": "global", "source": "实测 179 条" },
+    { "token": "posthog", "label": "PostHog", "region": "global", "source": "实测 9 条" },
+    { "token": "notion", "label": "Notion", "region": "global", "source": "实测 177 条" },
+    { "token": "replit", "label": "Replit", "region": "global", "source": "实测 38 条" },
+    { "token": "modal", "label": "Modal", "region": "global", "source": "实测 54 条" },
+    { "token": "perplexity", "label": "Perplexity", "region": "global", "source": "实测 143 条" }
+  ]
+}

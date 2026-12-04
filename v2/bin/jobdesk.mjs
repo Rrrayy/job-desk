@@ -25,6 +25,7 @@ import { buildDigest } from '../core/digest.mjs';
 import { describeHealth, readHealth, summarizeHealth } from '../store/health.mjs';
 import { appendEvent, newId, readEvents } from '../store/log.mjs';
 import { commitScan, readLeads, saveJd, sortLeads } from '../store/leads.mjs';
+import { readGone, readLongRunning } from '../store/lifecycle.mjs';
 import { scanAll } from '../sources/registry.mjs';
 import { parseImport } from '../sources/import.mjs';
 import { AiError, PRESETS, chat, loadAiConfig, saveAiConfig } from '../core/ai.mjs';
@@ -309,12 +310,54 @@ function cmdToday() {
   }
 }
 
-function cmdReport() {
+/**
+ * 分组统计。回答的是「哪个源/哪个城市/哪类岗位值得花时间」——
+ * 数据早就在事件流里（每条 apply 都带了 sourceId），只是之前没人算。
+ */
+function cmdReport({ flags }) {
   const { apps } = loadState();
   const f = funnel(apps);
   const problems = checkInvariants(apps);
   const now = nowIso();
   const view = snapshot([], apps, { now });
+
+  const by = flags.by ? String(flags.by) : null;
+
+  if (by) {
+    const keyOf = (app) => {
+      if (by === 'source') return app.sourceId || '(未知来源)';
+      if (by === 'city') return (app.city || '').split(/[，,、/]/)[0].trim() || '(未知城市)';
+      if (by === 'kind') return app.kind === 'intern' ? '实习' : app.kind === 'campus' ? '校招' : '(未知)';
+      if (by === 'channel') return app.channel || '(未知渠道)';
+      return '?';
+    };
+
+    const groups = new Map();
+    for (const app of apps) {
+      const key = keyOf(app);
+      if (!groups.has(key)) groups.set(key, { key, total: 0, applied: 0, interviewed: 0, offered: 0, rejected: 0 });
+      const entry = groups.get(key);
+      entry.total += 1;
+      if (app.appliedAt) entry.applied += 1;
+      if (app.rounds > 0 || app.status === 'offer') entry.interviewed += 1;
+      if (app.status === 'offer') entry.offered += 1;
+      if (app.status === 'rejected') entry.rejected += 1;
+    }
+
+    const rows = [...groups.values()].sort((a, b) => b.applied - a.applied || b.total - a.total);
+    console.log(bold(`\n按${by === 'source' ? '来源' : by === 'city' ? '城市' : by === 'kind' ? '通道' : '渠道'}统计\n`));
+    console.log(dim(`${pad('分组', 22)}${pad('记入', 8)}${pad('已投', 8)}${pad('进面', 8)}${pad('面试率', 10)}Offer`));
+    for (const row of rows) {
+      const rate = row.applied ? `${Math.round((row.interviewed / row.applied) * 100)}%` : '—';
+      console.log(`${pad(row.key, 22)}${pad(String(row.total), 8)}${pad(String(row.applied), 8)}${pad(String(row.interviewed), 8)}${pad(rate, 10)}${row.offered || ''}`);
+    }
+    if (!apps.length) {
+      console.log(dim('\n  还没有投递记录。jobdesk apply <序号> 之后这里才有数。'));
+    } else {
+      console.log(dim('\n  面试率 = 进面 / 已投。样本小于 10 时不要当成结论。'));
+    }
+    return;
+  }
 
   console.log(bold('\n漏斗\n'));
   for (const state of STATES) {
@@ -334,6 +377,7 @@ function cmdReport() {
   } else {
     console.log(green('\n  不变量全部成立'));
   }
+  console.log(dim('\n  按来源看转化：jobdesk report --by source'));
 }
 
 function cmdCheck() {
@@ -439,7 +483,7 @@ async function cmdScan({ flags }) {
   const only = flags.only ? String(flags.only).split(',').map((s) => s.trim()).filter(Boolean) : undefined;
   console.log(dim(`扫描 ${only ? only.join(' / ') : '全部源'} …\n`));
 
-  const { leads, report } = await scanAll({ only });
+  const { leads, report } = await scanAll({ only, allLocations: Boolean(flags['all-locations']) });
   for (const item of report) {
     const mark = item.ok ? green('✔') : red('✖');
     const extra = item.ok
@@ -463,6 +507,25 @@ function cmdJobs({ flags }) {
   const { leads, generatedAt } = readLeads(DATA_DIR);
   if (!leads.length) {
     console.log(dim('岗位池是空的。先跑 jobdesk scan'));
+    return;
+  }
+
+  // --gone：看已经下线的岗位（最后一轮没再出现）
+  if (flags.gone) {
+    const gone = readGone(DATA_DIR, generatedAt);
+    if (!gone.length) {
+      console.log(dim('没有下线的岗位（要么只扫过一轮，要么它们都还在）。'));
+      return;
+    }
+    console.log(dim(`${gone.length} 条已下线（最后见到时间早于本轮抓取）\n`));
+    console.log(dim(`${pad('公司', 22)}${pad('岗位', 34)}${pad('城市', 12)}${pad('挂了', 8)}最后见到`));
+    for (const item of gone.slice(0, Number(flags.limit ?? 30))) {
+      console.log(
+        `${pad(clip(item.company, 20), 22)}${pad(clip(item.title, 32), 34)}${pad(item.city || '—', 12)}` +
+          `${pad(`${item.runs} 轮`, 8)}${item.last.slice(0, 10)}`,
+      );
+    }
+    console.log(dim(`\n  「挂了 N 轮」= 它在池子里待过几轮。挂很久才下线，往往说明一直没招到人。`));
     return;
   }
 
@@ -916,7 +979,7 @@ function cmdApply({ positional, flags }) {
   appendEvent(LOG_FILE, {
     type: 'capture',
     appId,
-    data: { company: lead.company, title: lead.title, city: lead.city, url: lead.url, channel: lead.channel, kind: lead.kind },
+    data: { company: lead.company, title: lead.title, city: lead.city, url: lead.url, channel: lead.channel, kind: lead.kind, sourceId: lead.sourceId },
   }, nowIso());
   appendEvent(LOG_FILE, { type: 'transition', appId, from: 'inbox', to: 'applied' }, nowIso());
   if (flags.resume) {
@@ -1149,9 +1212,11 @@ async function main() {
   schedule <id> --at YYYY-MM-DD     排一个截止/面试
   list [--status applied]           列表
   today                             今天该干什么
-  report                            漏斗 + 不变量体检
-  scan [--only meituan,kuaishou]    抓一轮岗位（美团 / 北森 / Moka / 快手 / 小红书 / B站）
+  report [--by source|city|kind|channel]  漏斗 / 分组转化 + 不变量体检
+  scan [--only greenhouse]          抓一轮岗位（10 个源：公司官网 + 平台 + 海外 ATS）
+      [--all-locations]             海外 ATS 不限地点（默认只留中国 / 新加坡 / 不限地区远程）
   jobs [--new] [--q 词] [--kind intern] [--city 南京] [--min-pay 15000] [--limit N]
+      [--gone]                   看已下线的岗位（挂了多久、什么时候消失）
   import <文件>                     导入从任何平台复制出来的数据（JSON / CSV / TSV）
   ai --preset deepseek --key sk-xx  配置模型（OpenAI 兼容）
   score <序号> [--jd 文件]          让模型判断这条值不值得投

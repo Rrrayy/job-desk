@@ -214,7 +214,7 @@ sources/
 | ~~P0~~ | ~~腾讯校招源~~ | **未做**：实测 `careers.tencent.com` 是社招站（48 条里只有 4 条「经验不限」），校园站在 join.qq.com 且接口藏在 SPA 里，成本高于收益。见下方「复查」 | — |
 | ~~P0~~ | ~~城市 / 薪资归一化~~ | **已完成**（`core/normalize.mjs`）：95 种写法 → 25 个规范城市；`--city` / `--min-pay` 生效 | ✅ |
 | ~~P0~~ | ~~多租户扩表~~ | **已完成**：Moka 租户 9 → 23 家（新增中兴、大疆、寒武纪、壁仞、吉利、知乎、搜狐、大华、TP-LINK、云从、蚂蚁…），全部实测可用 | ✅ |
-| **P1** | ATS 家族（Greenhouse + Ashby 先做）+ companies.json | 实测命中率高；一个适配器 = 上百家公司。注意 Ashby 响应 14.6MB，要裁剪 | 2 天 |
+| ~~P1~~ | ~~ATS 家族 + companies.json~~ | **已完成**：Greenhouse 20 家 / Ashby 8 家；`sources/ats/` 三个文件 + `companies.json` | ✅ |
 | **P1** | 源 ROI 视图 | 零新数据，纯派生；给"该刷哪个源"一个答案 | 0.5 天 |
 | **P1** | 岗位生命周期（下线/重发） | 补上"池子里有多少是死岗"这个盲区 | 1 天 |
 | **P2** | 邮件导入（订阅邮件 → 岗位） | 覆盖订阅型平台，零风控 | 1 天 |
@@ -280,3 +280,35 @@ sources/
 - ATS 家族 + `companies.json`（Greenhouse / Ashby 已验证命中率高）
 - 源 ROI 视图
 - 岗位生命周期
+---
+
+## 十四、P1 复查（2026-12-04 晚）
+
+### 做完了
+
+1. **ATS 家族** —— `sources/ats/{greenhouse,ashby,location}.mjs` + `companies.json`（20 + 8 家）。
+   加公司 = 加一行 JSON。
+2. **源 ROI** —— `report --by source|city|kind|channel`。为此让 capture 事件带上 `sourceId`
+   （之前只记了渠道，算不出「哪个源值得刷」）。
+3. **岗位生命周期** —— `leads/lifecycle.json` 记 first/last/runs，`jobs --gone` 看已下线 + 挂了多久。
+
+### 三个必须记下来的坑
+
+**① `Go` 会命中 `Government`。** 方向白名单原来是纯子串匹配，于是
+`Senior Named Account Executive, Federal Government (Ottawa)` 被判成技术岗放进了池子。
+现在英文按词边界匹配，中文仍用包含判断。
+
+**② `isRemote` 不能说真话。** Ashby 里 OpenAI 的岗位 `isRemote: true` 但 `workplaceType: "Hybrid"`，
+直接拼 `Remote` 前缀会把「旧金山混合办公」当成「不限地区远程」。
+
+**③ 远程地点的反例列举不完。** `Remote, US`、`United States - Remote`、`Remote - California`、
+`Remote (EMEA)` —— 用「remote 后面跟什么」去匹配永远漏。改成反过来：把地点串拆成词，
+**除了 remote/global/apac 这类中性词以外还剩东西，就是有限制**。
+
+### 效果与代价
+
+- 28 家公司、6626 条原始岗位 → 过滤后 **45 条**（中国/新加坡/不限地区远程 + 技术方向）
+- 全量扫描从 13 秒涨到 **27 秒**（Moka 23 租户 8.8→4.3 秒，靠并发 4 路；Ashby 单家 14MB 仍需 8 秒）
+
+**结论要诚实**：ATS 对国内校招的帮助很小 —— 它是「远程/外企」这条支线的补充，不是主战场。
+价值主要在架构：以后加第 3 个 ATS、第 100 家公司，成本是加一行。
