@@ -29,6 +29,7 @@ const TITLES = {
   funnel: ['漏斗', '转化率与口径是否自洽'],
   daily: ['日报', '这一轮抓到了什么、今天该做什么'],
   resume: ['简历', '按岗位生成，检查 ATS，再让 AI 挑毛病'],
+  settings: ['设置', '接上你自己的模型；数据放在哪'],
 };
 
 let current = 'today';
@@ -87,7 +88,12 @@ function el(tag, props = {}, children = []) {
     else if (key === 'text') node.textContent = value;
     else if (key === 'style') node.setAttribute('style', value);
     else if (key.startsWith('on')) node.addEventListener(key.slice(2).toLowerCase(), value);
-    else node.setAttribute(key, value);
+    else if (key === 'value') {
+      // <textarea> 的内容不能用 value 属性设置 —— 浏览器里那个属性只是「默认值」，
+      // 真正显示的是元素的文本内容。之前就用错了，结果编辑器打开是一片空白。
+      node.value = value;
+      if (String(node.tagName).toLowerCase() === 'textarea') node.textContent = String(value);
+    } else node.setAttribute(key, value);
   }
   // 深度展平：children 里可能混着 `.map()` 出来的数组。
   // 只用 [].concat 只展一层，嵌套数组会被 append 当成字符串印成 "[object ...]"。
@@ -1529,9 +1535,16 @@ async function loadAiStatus() {
 function aiSetupHint() {
   return el('div', { class: 'ai-setup' }, [
     el('h3', { text: '还没接上模型' }),
-    el('p', { class: 'hint', text: '在终端里配一次就行（key 只存在本机 data/ai.json，不会上传到别处）：' }),
-    el('pre', { class: 'ai-cmd', text: 'jobdesk ai --preset deepseek --key sk-xxxx' }),
-    el('p', { class: 'hint', text: '配完回到这一页点「AI 审阅」。不配也能用：简历可以本地生成，ATS 检查也是本地的。' }),
+    el('p', { class: 'hint', text: '模型用你自己的 API key，费用在你自己的账号上 —— 本工具不提供 key，也不代转请求。' }),
+    el('div', { class: 'toolbar' }, [
+      el('button', {
+        class: 'btn primary',
+        text: '去设置里接入',
+        onclick: () => switchView('settings'),
+      }),
+      el('span', { class: 'hint', text: '也可以走终端：jobdesk ai --preset deepseek --key sk-xxx' }),
+    ]),
+    el('p', { class: 'hint', text: '不接也能用：简历本地生成、ATS 检查、规则匹配都不需要模型。' }),
   ]);
 }
 
@@ -1597,6 +1610,408 @@ function renderAnalysisPanel(payload) {
     fixes,
     analysis.strategy ? el('p', { class: 'ai-strategy', text: `怎么投：${analysis.strategy}` }) : null,
     payload?.at ? el('p', { class: 'ai-meta', text: `${String(payload.at).slice(0, 16).replace('T', ' ')} · ${payload.model ?? ''}` }) : null,
+  ]);
+}
+
+/* ------------------------------ 设置：接入你自己的模型 ------------------------------ */
+
+/**
+ * AI 表单的临时状态。
+ *
+ * 为什么不每次输入都 render()：整页重绘会丢焦点（之前薪资输入框就吃过这个亏）。
+ * 输入只更新这里，只有「换预设 / 保存 / 测试」才重绘。
+ */
+let aiForm = { baseUrl: '', model: '', apiKey: '' };
+/** 上一次「测试连接」的结果，展示用。 */
+let aiTest = null;
+/** 保存/测试是否正在进行。 */
+let aiBusy = false;
+
+/**
+ * 设置页：把「用你自己的 key 接模型」这件事做成能点的界面。
+ *
+ * 之前只在终端里配（jobdesk ai --preset …），网页上永远是「去终端跑」——
+ * 用户找不到入口，也说不清 key 是谁的、费用算谁的。
+ */
+function renderSettings() {
+  if (!aiStatus) return el('div', { class: 'skeleton' }, [el('i'), el('i'), el('i')]);
+
+  const presets = aiStatus.presets ?? [];
+  // 首次进入时用已保存的配置填充表单
+  if (!aiForm.baseUrl && aiStatus.configured) {
+    aiForm = { baseUrl: aiStatus.baseUrl, model: aiStatus.model, apiKey: '' };
+  }
+
+  const statusLine = aiStatus.configured
+    ? el('p', { class: 'settings-status ok' }, [
+        el('span', { class: 'pill ok', text: '已接入' }),
+        el('span', { text: `${aiStatus.model}　${aiStatus.baseUrl}` }),
+        aiStatus.maskedKey ? el('span', { class: 'hint', text: `密钥 ${aiStatus.maskedKey}` }) : null,
+        aiStatus.fromEnv ? el('span', { class: 'pill', text: '来自环境变量' }) : null,
+      ])
+    : el('p', { class: 'settings-status' }, [
+        el('span', { class: 'pill warn', text: '未接入' }),
+        el('span', { text: '填下面的表单就能用；不接也能用本地功能（简历生成、ATS 检查、规则匹配）。' }),
+      ]);
+
+  const presetSelect = el('select', {
+    class: 'select',
+    'aria-label': '选择模型服务商',
+    onchange: (event) => {
+      const picked = presets.find((item) => item.key === event.target.value);
+      if (picked) {
+        aiForm.baseUrl = picked.baseUrl;
+        aiForm.model = picked.model;
+      }
+      render();
+    },
+  }, [
+    el('option', { value: '', text: '自定义（自己填地址和模型）', selected: true }),
+    ...presets.map((item) =>
+      el('option', {
+        value: item.key,
+        text: `${item.key}${item.vision ? '（支持看图）' : ''} — ${item.model}`,
+      }),
+    ),
+  ]);
+
+  const field = (label, key, options = {}) =>
+    el('label', { class: 'settings-field' }, [
+      el('span', { text: label }),
+      el('input', {
+        class: 'text-input',
+        value: aiForm[key],
+        placeholder: options.placeholder ?? '',
+        type: options.type ?? 'text',
+        autocomplete: 'off',
+        spellcheck: 'false',
+        'aria-label': label,
+        oninput: (event) => {
+          aiForm[key] = event.target.value;
+        },
+      }),
+      options.hint ? el('span', { class: 'hint', text: options.hint }) : null,
+    ]);
+
+  const saveButton = el('button', {
+    class: 'btn primary',
+    text: aiBusy ? '处理中…' : '保存',
+    disabled: aiBusy,
+    onclick: async () => {
+      aiBusy = true;
+      aiTest = null;
+      render();
+      try {
+        const payload = await postJson('/api/ai/config', {
+          baseUrl: aiForm.baseUrl,
+          model: aiForm.model,
+          apiKey: aiForm.apiKey,
+        });
+        aiStatus = payload;
+        aiForm.apiKey = '';
+        toast('已保存');
+      } catch (error) {
+        toast(error.message, true);
+      }
+      aiBusy = false;
+      render();
+    },
+  });
+
+  const testButton = el('button', {
+    class: 'btn',
+    text: aiBusy ? '测试中…' : '测试连接',
+    disabled: aiBusy || !aiStatus.configured,
+    title: aiStatus.configured ? '发一次真实请求，确认地址/模型/key 都对' : '先保存配置才能测试',
+    onclick: async () => {
+      aiBusy = true;
+      render();
+      try {
+        aiTest = await postJson('/api/ai/test', {});
+      } catch (error) {
+        aiTest = { ok: false, error: error.message };
+      }
+      aiBusy = false;
+      render();
+    },
+  });
+
+  const testResult = aiTest
+    ? aiTest.ok
+      ? el('p', { class: 'settings-status ok' }, [
+          el('span', { class: 'pill ok', text: '连通' }),
+          el('span', { text: `${aiTest.ms}ms　模型回了「${aiTest.reply}」` }),
+        ])
+      : el('p', { class: 'settings-status bad' }, [
+          el('span', { class: 'pill bad', text: '不通' }),
+          el('span', { text: aiTest.error ?? '未知错误' }),
+        ])
+    : null;
+
+  const aiSection = el('section', { class: 'section' }, [
+    el('div', { class: 'section-head' }, [el('h2', { text: 'AI 模型' }), el('span', { text: aiStatus.model || '未接入' })]),
+    el('p', { class: 'hint', text: '模型用你自己的 API key，费用记在你自己的账号上。本工具不提供、不代理、不上传任何密钥 —— 密钥只写进本机的 data/ai.json。' }),
+    statusLine,
+    el('div', { class: 'settings-form' }, [
+      el('label', { class: 'settings-field' }, [el('span', { text: '服务商' }), presetSelect]),
+      field('接口地址', 'baseUrl', { placeholder: 'https://api.deepseek.com/v1' }),
+      field('模型名', 'model', { placeholder: 'deepseek-chat' }),
+      field('API Key', 'apiKey', {
+        type: 'password',
+        placeholder: aiStatus.hasKey ? `已保存 ${aiStatus.maskedKey}，留空表示不修改` : 'sk-…',
+        hint: '只存在本机；也可以改设环境变量 JOBDESK_AI_KEY，不落盘。',
+      }),
+    ]),
+    el('div', { class: 'toolbar' }, [saveButton, testButton]),
+    testResult,
+    el('p', { class: 'hint-line', text: '想看图的模型（识别招聘截图）选带「支持看图」的，例如 qwen-vl。' }),
+  ]);
+
+  const dataSection = el('section', { class: 'section' }, [
+    el('div', { class: 'section-head' }, [el('h2', { text: '数据在哪' })]),
+    el('div', { class: 'detail-rows' }, [
+      el('div', { class: 'detail-row' }, [el('span', { class: 'detail-k', text: '投递与待办' }), el('span', { class: 'detail-v' }, [el('code', { text: 'data/events.jsonl' })])]),
+      el('div', { class: 'detail-row' }, [el('span', { class: 'detail-k', text: '岗位池' }), el('span', { class: 'detail-v' }, [el('code', { text: 'data/leads/latest.json' })])]),
+      el('div', { class: 'detail-row' }, [el('span', { class: 'detail-k', text: '画像' }), el('span', { class: 'detail-v' }, [el('code', { text: 'data/profile.json' })])]),
+      el('div', { class: 'detail-row' }, [el('span', { class: 'detail-k', text: '简历模板' }), el('span', { class: 'detail-v' }, [el('code', { text: 'data/resumes/templates.json' })])]),
+      el('div', { class: 'detail-row' }, [el('span', { class: 'detail-k', text: '模型配置' }), el('span', { class: 'detail-v' }, [el('code', { text: 'data/ai.json' })])]),
+    ]),
+    el('p', { class: 'hint', text: '全部在本机，没有云端账号。备份：终端里跑 jobdesk backup；换电脑时把 data/ 一起带走。' }),
+  ]);
+
+  return el('div', {}, [aiSection, dataSection]);
+}
+
+/* ------------------------------ 我的简历（最多 5 份） ------------------------------ */
+
+/** 我的简历状态：列表、上限、正在编辑哪份。 */
+let mineState = null; // { limit, used, resumes: [] }
+let mineEditing = null; // { id, title, markdown } | null
+let mineBusy = '';
+
+async function loadMine() {
+  mineState = await api('/api/resume/mine');
+  return mineState;
+}
+
+/** 把一个文件读成 base64（去掉 data: 前缀）。 */
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? '');
+      resolve(result.slice(result.indexOf(',') + 1));
+    };
+    reader.onerror = () => reject(new Error('读不了这个文件'));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** 触发一次浏览器下载。 */
+async function downloadExport({ id = '', markdown = '', format, filename = '简历' }) {
+  const res = await fetch('/api/resume/export', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id, markdown, format }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error ?? `导出失败（HTTP ${res.status}）`);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${filename}.${format === 'md' ? 'md' : format}`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** 我的简历列表 + 编辑器。 */
+function renderMineSection() {
+  const state = mineState ?? { limit: 5, used: 0, resumes: [] };
+  const full = state.used >= state.limit;
+
+  const rows = state.resumes.map((item) =>
+    el('div', { class: 'mine-row' }, [
+      el('div', { class: 'mine-name' }, [
+        el('b', { text: item.title }),
+        item.importedFrom ? el('span', { class: 'pill', text: `来自 ${item.importedFrom}` }) : null,
+      ]),
+      el('div', { class: 'mine-meta', text: `${item.chars} 字　${String(item.updatedAt).slice(0, 10)}` }),
+      el('div', { class: 'spacer' }),
+      el('button', {
+        class: 'mini',
+        text: '编辑',
+        onclick: async () => {
+          const detail = await api(`/api/resume/mine/one?id=${encodeURIComponent(item.id)}`);
+          mineEditing = { id: detail.id, title: detail.title, markdown: detail.markdown };
+          render();
+        },
+      }),
+      el('select', {
+        class: 'select mine-export',
+        'aria-label': `导出 ${item.title}`,
+        onchange: async (event) => {
+          const format = event.target.value;
+          event.target.value = '';
+          if (!format) return;
+          mineBusy = 'export';
+          render();
+          try {
+            await downloadExport({ id: item.id, format, filename: item.title });
+            toast(`已导出 ${format}`);
+          } catch (error) {
+            toast(error.message, true);
+          }
+          mineBusy = '';
+          render();
+        },
+      }, [
+        el('option', { value: '', text: '导出 ▾' }),
+        el('option', { value: 'pdf', text: 'PDF（投递用）' }),
+        el('option', { value: 'docx', text: 'Word（学校系统常用）' }),
+        el('option', { value: 'html', text: 'HTML（可再编辑）' }),
+        el('option', { value: 'md', text: 'Markdown' }),
+      ]),
+      el('button', {
+        class: 'mini danger',
+        text: '删除',
+        onclick: async () => {
+          try {
+            await postJson('/api/resume/mine/delete', { id: item.id });
+            mineState = await loadMine();
+            if (mineEditing?.id === item.id) mineEditing = null;
+            toast('已删除');
+          } catch (error) {
+            toast(error.message, true);
+          }
+          render();
+        },
+      }),
+    ]),
+  );
+
+  const importInput = el('input', {
+    type: 'file',
+    accept: '.md,.markdown,.txt,.html,.htm,.docx,.pdf',
+    style: 'display:none',
+    onchange: async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      mineBusy = 'import';
+      render();
+      try {
+        const data = await fileToBase64(file);
+        const parsed = await postJson('/api/resume/import', { name: file.name, data });
+        const saved = await postJson('/api/resume/mine', {
+          title: parsed.name.replace(/\.[^.]+$/, ''),
+          markdown: parsed.markdown,
+          source: 'imported',
+          importedFrom: parsed.format,
+        });
+        mineState = await loadMine();
+        toast(parsed.notice ? `已导入（${parsed.notice}）` : '已导入');
+      } catch (error) {
+        toast(error.message, true);
+      }
+      mineBusy = '';
+      render();
+    },
+  }, []);
+
+  const editor = mineEditing
+    ? el('div', { class: 'mine-editor' }, [
+        el('label', { class: 'settings-field' }, [
+          el('span', { text: '标题' }),
+          el('input', {
+            class: 'text-input',
+            value: mineEditing.title,
+            'aria-label': '简历标题',
+            oninput: (event) => {
+              mineEditing.title = event.target.value;
+            },
+          }),
+        ]),
+        el('textarea', {
+          class: 'mine-textarea',
+          'aria-label': '简历正文（Markdown）',
+          value: mineEditing.markdown,
+          oninput: (event) => {
+            mineEditing.markdown = event.target.value;
+          },
+        }, []),
+        el('div', { class: 'toolbar' }, [
+          el('button', {
+            class: 'btn primary',
+            text: mineBusy === 'save' ? '保存中…' : '保存',
+            disabled: mineBusy === 'save',
+            onclick: async () => {
+              mineBusy = 'save';
+              render();
+              try {
+                await postJson('/api/resume/mine/update', {
+                  id: mineEditing.id,
+                  title: mineEditing.title,
+                  markdown: mineEditing.markdown,
+                });
+                mineState = await loadMine();
+                toast('已保存');
+              } catch (error) {
+                toast(error.message, true);
+              }
+              mineBusy = '';
+              render();
+            },
+          }),
+          el('button', {
+            class: 'btn ghost',
+            text: '关闭',
+            onclick: () => {
+              mineEditing = null;
+              render();
+            },
+          }),
+        ]),
+      ])
+    : null;
+
+  return el('section', { class: 'section' }, [
+    el('div', { class: 'section-head' }, [
+      el('h2', { text: '我的简历' }),
+      el('span', { text: `${state.used} / ${state.limit}` }),
+    ]),
+    el('p', { class: 'hint', text: '最多 5 份。可以导入 md / html / docx / pdf，在应用里改完再导出 PDF 或 Word。' }),
+    rows.length ? el('div', { class: 'mine-list' }, rows) : el('p', { class: 'hint-line', text: '还没有简历。导入一份，或从下面的方向模板里挑一份「存到我的简历」。' }),
+    el('div', { class: 'toolbar' }, [
+      el('label', { class: `btn${full ? ' is-disabled' : ''}`, title: full ? '最多 5 份，先删一份' : '导入 md / html / docx / pdf' }, [
+        mineBusy === 'import' ? '导入中…' : '＋ 导入文件',
+        importInput,
+      ]),
+      el('button', {
+        class: 'btn',
+        text: '＋ 新建空白',
+        disabled: full,
+        title: full ? '最多 5 份，先删一份' : '从空白开始写',
+        onclick: async () => {
+          try {
+            const saved = await postJson('/api/resume/mine', {
+              title: '未命名简历',
+              markdown: '# 姓名\n\n求职意向\n\n## 教育背景\n\n## 项目经历\n\n## 技能',
+              source: 'manual',
+            });
+            mineState = await loadMine();
+            mineEditing = { id: saved.resume.id, title: saved.resume.title, markdown: saved.resume.markdown };
+            toast('已新建');
+          } catch (error) {
+            toast(error.message, true);
+          }
+          render();
+        },
+      }),
+      full ? el('span', { class: 'hint', text: '已到上限，删一份才能再加。' }) : null,
+    ]),
+    editor,
   ]);
 }
 
@@ -1864,7 +2279,7 @@ function renderResume() {
   else if (!aiStatus.profileReady) {
     body.push(el('p', { class: 'phase-line', text: '还没有画像：终端里跑 jobdesk profile init，生成出来的模板才会带你的经历。' }));
   }
-  body.push(templatesSection, jdSection, fitSection);
+  body.push(renderMineSection(), templatesSection, jdSection, fitSection);
 
   return el('div', {}, body);
 }
@@ -1942,6 +2357,14 @@ function renderChrome() {
   for (const node of tabsEl.querySelectorAll('[data-badge]')) {
     const value = badges[node.dataset.badge];
     node.textContent = value ? String(value) : '';
+  }
+
+  // 没接模型时，导航上的「设置」亮一个点 —— 否则用户根本找不到入口
+  try {
+    const badge = document.querySelector('[data-badge="settings"]');
+    if (badge) badge.className = aiStatus && !aiStatus.configured ? 'on' : '';
+  } catch {
+    /* 没有就算了 */
   }
 
   if (state) {
@@ -2024,6 +2447,14 @@ async function render() {
   if (current === 'resume' && (!aiStatus || !resumeTemplates)) {
     appEl.replaceChildren(el('div', { class: 'skeleton' }, [el('i'), el('i'), el('i')]));
     if (!aiStatus) await loadAiStatus();
+    if (!mineState) {
+      try {
+        mineState = await loadMine();
+      } catch (error) {
+        mineState = { limit: 5, used: 0, resumes: [] };
+        toast('读不到我的简历：' + error.message, true);
+      }
+    }
     if (!resumeTemplates) {
       try {
         const payload = await api('/api/resume/templates');
@@ -2053,6 +2484,9 @@ async function render() {
       break;
     case 'resume':
       view = renderResume();
+      break;
+    case 'settings':
+      view = renderSettings();
       break;
     case 'funnel':
       view = renderFunnel();
@@ -2100,8 +2534,50 @@ async function move(id, to) {
   }
 }
 
+/**
+ * 视图与地址栏同步。
+ *
+ * 为什么要有：视图只存在内存里的话，按 Ctrl+R 就会掉回「今天」——
+ * 用户正在看岗位池，刷新一下回到首页，等于每次刷新都在丢上下文。
+ *
+ * 做法是最朴素的那种：`#/jobs` 这样的 hash 就是当前视图。
+ * 顺带得到两个好处：地址可以存书签，浏览器前进/后退也能用。
+ */
+const VIEW_KEYS = ['today', 'board', 'calendar', 'jobs', 'resume', 'funnel', 'daily', 'settings'];
+
+/** 从地址里读出视图；不认识就返回 null（交给默认值）。 */
+function viewFromHash() {
+  let raw = '';
+  try {
+    raw = String(globalThis.location?.hash ?? '');
+  } catch {
+    return null;
+  }
+  const key = raw.replace(/^#\/?/, '').trim();
+  return VIEW_KEYS.includes(key) ? key : null;
+}
+
+/** 把当前视图写回地址栏。replace=true 用于初始化，不制造历史记录。 */
+function syncHash(view, { replace = false } = {}) {
+  const next = `#/${view}`;
+  try {
+    if (globalThis.location?.hash === next) return;
+    if (typeof globalThis.history?.pushState !== 'function') {
+      // 没有 history（测试环境）：退化成直接改 hash
+      if (globalThis.location) globalThis.location.hash = next;
+      return;
+    }
+    if (replace) globalThis.history.replaceState(null, '', next);
+    else globalThis.history.pushState(null, '', next);
+  } catch {
+    /* 地址栏被限制时不该影响使用 */
+  }
+}
+
 function switchView(view) {
+  if (!VIEW_KEYS.includes(view)) return;
   current = view;
+  syncHash(view);
   render();
 }
 
@@ -2109,6 +2585,19 @@ tabsEl.addEventListener('click', (event) => {
   const item = event.target.closest('[data-view]');
   if (item) switchView(item.dataset.view);
 });
+
+// 浏览器前进/后退（或手动改 hash）时，视图跟着走
+try {
+  globalThis.addEventListener?.('hashchange', () => {
+    const next = viewFromHash();
+    if (next && next !== current) {
+      current = next;
+      render();
+    }
+  });
+} catch {
+  /* 没有 window 事件就跳过 */
+}
 
 document.getElementById('open-add').addEventListener('click', () => {
   form.reset();
@@ -2308,6 +2797,10 @@ function startConnectionWatch() {
 }
 
 async function boot() {
+  // 刷新后回到原来那一页：地址栏里是什么就渲染什么
+  current = viewFromHash() ?? current;
+  syncHash(current, { replace: true });
+
   try {
     state = await api('/api/state');
     for (const item of state.directions ?? []) directionLabels.set(item.key, item.label);

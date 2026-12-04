@@ -97,3 +97,23 @@ test('文案里不要用中点拼接元信息（模板痕迹）', () => {
   const joins = [...js.matchAll(/join\(' · '\)/g)];
   assert.equal(joins.length, 0, `用 metaLine() 或全角空格代替中点拼接：找到 ${joins.length} 处`);
 });
+test('日历：格子样式必须挂在 .cal-cell 上，不能挂到 .cal-day（那只是日期数字）', () => {
+  const css = read('styles.css');
+  const js = read('app.js');
+
+  // JS 的约定：按钮 = .cal-cell，日期数字 = .cal-day
+  assert.match(js, /'cal-cell'/, 'JS 里格子用 cal-cell');
+  assert.match(js, /class: 'cal-day'/, 'JS 里日期数字用 cal-day');
+
+  // 格子级尺寸必须在 .cal-cell 上
+  const cellRule = /\.cal-cell\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.match(cellRule, /min-height/, '.cal-cell 才是格子，尺寸写在这里');
+
+  // .cal-day 只是数字：不许出现格子级属性
+  const dayRule = /\.cal-day\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.doesNotMatch(
+    dayRule,
+    /min-height|border-right|flex-direction/,
+    '.cal-day 是日期数字，挂上格子样式会把数字撑出格子（真踩过）',
+  );
+});

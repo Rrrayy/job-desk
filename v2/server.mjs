@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { appendEvent, appendEvents, newId, readEvents } from './store/log.mjs';
 import { commitScan, readLeads } from './store/leads.mjs';
 import { scanAll } from './sources/registry.mjs';
-import { AiError, chat, loadAiConfig } from './core/ai.mjs';
+import { AiError, PRESETS, chat, loadAiConfig, saveAiConfig } from './core/ai.mjs';
 import { buildScoreMessages, parseScore } from './core/score.mjs';
 import { buildAnalyzeMessages, parseAnalysis } from './core/analyze.mjs';
 import { buildResumeReviewMessages, parseResumeReview } from './core/resume-ai.mjs';
@@ -22,6 +22,10 @@ import { buildResume, checkAts, toMarkdown, contactLine } from './core/resume.mj
 import { RESUME_DIRECTIONS, buildAllTemplates, buildTemplate, findDirection, mergeTemplates } from './core/resume-templates.mjs';
 import { buildJdImageMessages, buildJdTextMessages, looksLikeJd, normalizeJdText, parseJdExtract } from './core/jd-import.mjs';
 import { buildFitMessages, parseFit } from './core/resume-fit.mjs';
+import { MAX_RESUMES, addResume, findResume, readMine, removeResume, updateResume } from './core/resume-store.mjs';
+import { importToMarkdown } from './core/resume-import.mjs';
+import { exportResume, markdownToHtml } from './core/resume-export.mjs';
+import { htmlToPdf } from './core/pdf-print.mjs';
 import { isTemplate, profileToText } from './core/profile.mjs';
 import { fold, canTransition, LABEL, STATES, nextStates, checkInvariants } from './core/model.mjs';
 import { snapshot } from './core/views.mjs';
@@ -135,6 +139,18 @@ function json(res, status, body) {
     'cache-control': 'no-store',
   });
   res.end(text);
+}
+
+/** 下载类响应（导出简历用）：把二进制直接写回去，带文件名。 */
+function binary(res, status, buffer, { mime, filename }) {
+  res.writeHead(status, {
+    'content-type': mime,
+    'content-length': buffer.length,
+    'cache-control': 'no-store',
+    // 中文文件名走 RFC 5987 的 filename*，否则浏览器会显示成一串乱码
+    'content-disposition': `attachment; filename="resume.${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+  });
+  res.end(buffer);
 }
 
 function readBody(req) {
@@ -331,10 +347,27 @@ function aiStatus(dataDir) {
     configured: Boolean(config?.baseUrl && config?.model),
     model: config?.model ?? '',
     baseUrl: config?.baseUrl ?? '',
-    // 绝不把 key 回给前端，只说有没有
+    // 绝不把 key 回给前端，只说「有没有」和「长什么样」
     hasKey: Boolean(config?.apiKey),
+    maskedKey: maskKey(config?.apiKey),
+    fromEnv: Boolean(config?.fromEnv),
     profileReady: profileText(dataDir).trim().length > 0,
+    // 预设清单给前端做下拉：用户选一个，地址和模型自动填好
+    presets: Object.entries(PRESETS).map(([key, value]) => ({
+      key,
+      baseUrl: value.baseUrl,
+      model: value.model,
+      vision: Boolean(value.vision),
+    })),
   };
+}
+
+/** 只露头尾，中间打码：`sk-a…6201`。密钥本身永远不出服务端。 */
+function maskKey(key) {
+  const text = String(key ?? '');
+  if (!text) return '';
+  if (text.length <= 8) return '••••';
+  return `${text.slice(0, 4)}…${text.slice(-4)}`;
 }
 
 /** AI 岗位分析落盘（按岗位 key）。 */
@@ -511,6 +544,65 @@ export function startServer({ port = 5178, logFile, dataDir }) {
       // 3. 结果落盘，重新打开页面不用再花一次调用；
       // 4. 画像为空时照常分析，但 prompt 里会要求一律记「未提供」——
       //    绝不拿示例画像冒充用户。
+
+      if (req.method === 'POST' && url.pathname === '/api/ai/config') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+
+        const baseUrl = String(body.baseUrl ?? '').trim();
+        const model = String(body.model ?? '').trim();
+        const apiKeyInput = String(body.apiKey ?? '').trim();
+
+        if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
+          json(res, 400, { error: '接口地址要以 http:// 或 https:// 开头' });
+          return;
+        }
+        if (!model) {
+          json(res, 400, { error: '模型名不能为空（例如 deepseek-chat）' });
+          return;
+        }
+
+        const existing = loadAiConfig(dataDir);
+        // 留空表示「不改 key」：用户不该被迫为了换个模型重新粘贴一遍密钥
+        const apiKey = apiKeyInput || existing?.apiKey || '';
+
+        const saved = saveAiConfig(dataDir, {
+          baseUrl: baseUrl.replace(/\/+$/, ''),
+          model,
+          apiKey,
+        });
+
+        json(res, 200, { ...aiStatus(dataDir), saved: { baseUrl: saved.baseUrl, model: saved.model } });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/ai/test') {
+        const config = loadAiConfig(dataDir);
+        if (!config) {
+          json(res, 400, { error: '还没配置模型：先在上面填地址、模型和 key 并保存' });
+          return;
+        }
+        const started = Date.now();
+        try {
+          // 最小的一次真实调用：能回话就说明地址、模型、key 三者都对
+          const reply = await chat(config, [
+            { role: 'user', content: '只回复两个字：可用' },
+          ], { timeoutMs: 20000 });
+          json(res, 200, {
+            ok: true,
+            ms: Date.now() - started,
+            model: config.model,
+            reply: String(reply).trim().slice(0, 40),
+          });
+        } catch (error) {
+          json(res, 400, {
+            ok: false,
+            ms: Date.now() - started,
+            error: error instanceof AiError ? error.message : String(error?.message ?? error),
+          });
+        }
+        return;
+      }
 
       if (req.method === 'GET' && url.pathname === '/api/ai') {
         json(res, 200, aiStatus(dataDir));
@@ -790,6 +882,142 @@ export function startServer({ port = 5178, logFile, dataDir }) {
         }
 
         json(res, 400, { error: '要么给 text（贴的 JD），要么给 image（截图的 data URL）' });
+        return;
+      }
+
+      // ── 我的简历：最多 5 份，导入 / 编辑 / 导出 ──────────────────
+
+      if (req.method === 'GET' && url.pathname === '/api/resume/mine') {
+        const store = readMine(dataDir);
+        json(res, 200, {
+          limit: MAX_RESUMES,
+          used: store.resumes.length,
+          resumes: store.resumes.map((item) => ({
+            id: item.id,
+            title: item.title,
+            source: item.source,
+            importedFrom: item.importedFrom,
+            chars: item.markdown.length,
+            createdAt: item.createdAt,
+            updatedAt: item.updatedAt,
+          })),
+        });
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/resume/mine/one') {
+        const resume = findResume(dataDir, url.searchParams.get('id') ?? '');
+        if (!resume) {
+          json(res, 404, { error: '找不到这份简历' });
+          return;
+        }
+        json(res, 200, resume);
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/resume/mine') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+        try {
+          const resume = addResume(dataDir, {
+            title: body.title,
+            markdown: body.markdown,
+            source: body.source ?? 'manual',
+            importedFrom: body.importedFrom ?? '',
+          });
+          json(res, 200, { resume, used: readMine(dataDir).resumes.length, limit: MAX_RESUMES });
+        } catch (error) {
+          // 到上限是「预期内的拒绝」，给 409 + 可操作的信息
+          if (error?.name === 'ResumeLimitError') {
+            json(res, 409, { error: error.message, ...error.detail });
+            return;
+          }
+          json(res, 400, { error: String(error?.message ?? error) });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/resume/mine/update') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+        if (!body.id) {
+          json(res, 400, { error: '缺少简历 id' });
+          return;
+        }
+        try {
+          const resume = updateResume(dataDir, String(body.id), {
+            title: body.title,
+            markdown: body.markdown,
+          });
+          json(res, 200, { resume, used: readMine(dataDir).resumes.length, limit: MAX_RESUMES });
+        } catch (error) {
+          json(res, 400, { error: String(error?.message ?? error) });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/resume/mine/delete') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+        try {
+          const removed = removeResume(dataDir, String(body.id ?? ''));
+          json(res, 200, { removed: { id: removed.id, title: removed.title }, used: readMine(dataDir).resumes.length, limit: MAX_RESUMES });
+        } catch (error) {
+          json(res, 404, { error: String(error?.message ?? error) });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/resume/import') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+
+        const name = String(body.name ?? '');
+        const base64 = String(body.data ?? '');
+        if (!base64) {
+          json(res, 400, { error: '没有收到文件内容' });
+          return;
+        }
+        try {
+          // base64 体积上限 12MB：再大就不是简历了
+          const buffer = Buffer.from(base64, 'base64');
+          if (buffer.length > 12 * 1024 * 1024) {
+            json(res, 400, { error: '文件太大了（超过 12MB）' });
+            return;
+          }
+          const result = importToMarkdown({ name, buffer });
+          json(res, 200, { ...result, name, chars: result.markdown.length });
+        } catch (error) {
+          json(res, 400, { error: String(error?.message ?? error) });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/resume/export') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+
+        const format = String(body.format ?? 'md');
+        // 支持「导出存好的那份」或「导出当前编辑内容」
+        const resume = body.id ? findResume(dataDir, String(body.id)) : null;
+        const markdown = resume?.markdown ?? String(body.markdown ?? '');
+        if (!markdown.trim()) {
+          json(res, 400, { error: resume ? '这份简历是空的' : '没有要导出的内容' });
+          return;
+        }
+
+        try {
+          if (format === 'pdf') {
+            const html = markdownToHtml(markdown, { title: resume?.title ?? '简历' });
+            const pdf = htmlToPdf(html);
+            binary(res, 200, pdf, { mime: 'application/pdf', filename: 'pdf' });
+            return;
+          }
+          const out = exportResume(markdown, format, { title: resume?.title ?? '简历' });
+          binary(res, 200, out.buffer, { mime: out.mime, filename: out.ext });
+        } catch (error) {
+          json(res, 400, { error: String(error?.message ?? error) });
+        }
         return;
       }
 

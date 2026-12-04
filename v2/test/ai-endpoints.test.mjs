@@ -429,3 +429,79 @@ test('简历诊断：JD 太短 400；模板不存在 404；没配模型 400', as
     assert.match((await res.json()).error, /还没配置模型/);
   }, { withAi: false });
 });
+test('GET /api/ai：给前端预设清单，密钥只露头尾', async () => {
+  await withServer(async ({ base }) => {
+    const status = await (await fetch(`${base}/api/ai`)).json();
+
+    assert.equal(status.configured, true);
+    assert.ok(Array.isArray(status.presets) && status.presets.length >= 4, '要给出可选服务商');
+    assert.ok(status.presets.every((item) => item.key && item.baseUrl && item.model));
+    assert.ok(status.presets.some((item) => item.vision), '要有支持看图的预设');
+
+    // 密钥只露头尾，绝不回传完整值
+    // 短 key 打全码，长 key 露头尾；两种都不能是原文
+    assert.match(status.maskedKey, /…|••••/);
+    assert.ok(status.maskedKey.length < 20, '打码后的长度要短于原文');
+    assert.equal(JSON.stringify(status).includes('sk-test'), false, '完整 key 不能出现在响应里');
+  });
+});
+
+test('POST /api/ai/config：保存地址与模型；key 留空表示不改', async () => {
+  await withServer(async ({ base, dir }) => {
+    const saved = await post(base, '/api/ai/config', {
+      baseUrl: 'https://example.com/v1/',
+      model: 'demo-model',
+      apiKey: 'sk-new-key-123456',
+    });
+    assert.equal(saved.status, 200, await saved.clone().text());
+    const status = await saved.json();
+    assert.equal(status.model, 'demo-model');
+    assert.equal(status.baseUrl, 'https://example.com/v1', '结尾斜杠要去掉');
+    assert.equal(status.hasKey, true);
+
+    // 再存一次但 key 留空 → 沿用旧 key
+    const again = await post(base, '/api/ai/config', { baseUrl: 'https://example.com/v2', model: 'demo-2', apiKey: '' });
+    assert.equal(again.status, 200);
+    const after = await again.json();
+    assert.equal(after.hasKey, true, '留空不该把 key 清掉');
+    assert.equal(after.maskedKey.endsWith('3456'), true, '还是原来那把 key');
+
+    const onDisk = JSON.parse(readFileSync(join(dir, 'ai.json'), 'utf8'));
+    assert.equal(onDisk.apiKey, 'sk-new-key-123456', 'key 落盘到 data/ai.json');
+  });
+});
+
+test('POST /api/ai/config：地址或模型不合法时 400，且不改动已有配置', async () => {
+  await withServer(async ({ base, dir }) => {
+    const before = readFileSync(join(dir, 'ai.json'), 'utf8');
+
+    const badUrl = await post(base, '/api/ai/config', { baseUrl: 'api.deepseek.com', model: 'x' });
+    assert.equal(badUrl.status, 400);
+    assert.match((await badUrl.json()).error, /http/);
+
+    const noModel = await post(base, '/api/ai/config', { baseUrl: 'https://example.com/v1', model: '' });
+    assert.equal(noModel.status, 400);
+    assert.match((await noModel.json()).error, /模型名/);
+
+    assert.equal(readFileSync(join(dir, 'ai.json'), 'utf8'), before, '校验失败不该写盘');
+  });
+});
+
+test('POST /api/ai/test：真的发一次请求，成功返回耗时', async () => {
+  await withServer(async ({ base }) => {
+    const res = await post(base, '/api/ai/test', {});
+    assert.equal(res.status, 200, await res.clone().text());
+    const payload = await res.json();
+    assert.equal(payload.ok, true);
+    assert.ok(payload.ms >= 0);
+    assert.ok(payload.reply.length > 0, '要把模型的回话带回来');
+  });
+});
+
+test('POST /api/ai/test：没配置时 400，而不是假装连通', async () => {
+  await withServer(async ({ base }) => {
+    const res = await post(base, '/api/ai/test', {});
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /还没配置模型/);
+  }, { withAi: false });
+});

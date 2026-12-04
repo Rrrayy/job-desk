@@ -34,7 +34,7 @@ const PROFILE = {
   constraints: { graduationYear: 2028 },
 };
 
-test('方向模板：每个方向都能从同一份画像生成，且取舍不同', () => {
+test('方向模板：同一份画像生成六份，内容必须真的不同', () => {
   const templates = buildAllTemplates(PROFILE, { now: new Date('2026-12-04T00:00:00Z') });
   assert.equal(templates.length, RESUME_DIRECTIONS.length);
   assert.ok(templates.length >= 4, '固定几个方向，不该只有一两个');
@@ -42,14 +42,73 @@ test('方向模板：每个方向都能从同一份画像生成，且取舍不�
   for (const template of templates) {
     assert.ok(template.markdown.includes('示例同学'), `${template.id} 应包含基本信息`);
     assert.equal(template.edited, false);
-    assert.ok(template.bullets > 0, `${template.id} 应该有入选的 bullet`);
+    assert.ok(template.target, `${template.id} 要写求职意向`);
   }
 
-  // 后端方向应优先选 RPC 项目，而不是前端项目
+  // 六份内容两两不同（第一版是 94% 相同的，这里把它钉死）
+  const markdowns = templates.map((item) => item.markdown);
+  assert.equal(new Set(markdowns).size, markdowns.length, '六份模板不该有重复内容');
+
+  // 求职意向也不同
+  const intents = templates.map((item) => item.target);
+  assert.equal(new Set(intents).size, intents.length, '每个方向投的岗位名应该不同');
+});
+
+test('方向模板：取舍不同 —— 后端留服务类项目，基础架构留底层项目', () => {
+  const templates = buildAllTemplates(PROFILE);
   const backend = templates.find((item) => item.id === 'backend');
+  const infra = templates.find((item) => item.id === 'infra');
+
+  assert.ok(backend.keepProjects.length > 0, '后端方向应该留得下项目');
+  assert.ok(infra.keepProjects.length > 0, '基础架构方向应该留得下项目');
+
+  // 后端项目里的「服务发现 / 请求 / 校验」类内容，和后端的 terms 对得上
+  assert.match(backend.markdown, /后端开发工程师/);
+  assert.match(infra.markdown, /基础架构/);
+
+  // 技能主栈不同：后端认 API/FastAPI，基础架构认 epoll/内存
+  const mainOf = (markdown) => (markdown.match(/\*\*主栈\*\*：(.*)/) ?? [])[1] ?? '';
+  assert.notEqual(mainOf(backend.markdown), mainOf(infra.markdown), '主栈应该按方向不同');
+});
+
+test('方向模板：画像里没料的方向，明说没料而不是硬凑', () => {
+  // 这个画像里只有后端/网络项目，没有任何算法或 AI 素材
+  const profile = {
+    name: '同学',
+    skills: ['C++', 'Linux'],
+    projects: [{ name: '网络框架', stack: ['C++'], bullets: ['实现服务发现与接口封装'] }],
+  };
+  const templates = buildAllTemplates(profile);
+  const algorithm = templates.find((item) => item.id === 'algorithm');
+  const llm = templates.find((item) => item.id === 'llm');
+
+  assert.equal(algorithm.bullets, 0, '画像里没有算法素材');
+  assert.match(algorithm.notice, /没有「算法/);
+  assert.equal(llm.bullets, 0);
+  assert.match(llm.notice, /没有「大模型/);
+
+  // 关键：它不能拿别的方向的项目凑数
+  assert.equal(algorithm.keepProjects.length, 0);
+});
+
+test('方向模板：有料的方向不能被误判成没料', () => {
+  // 夹具里有一个「前端看板（Vue / TypeScript）」项目，前端方向就该用上
+  const frontend = buildAllTemplates(PROFILE).find((item) => item.id === 'frontend');
+  assert.ok(frontend.bullets > 0, '画像里确实有前端项目，不该判成没料');
+  assert.equal(frontend.notice, '');
+  assert.ok(frontend.keepProjects.some((name) => name.includes('前端')), '应该保留前端那个项目');
+});
+
+test('方向模板：英文关键词按词边界匹配，不误伤（React ≠ Reactor）', () => {
+  // 这是实测踩到的坑：muduo 的「多 Reactor」被当成 React 前端素材
+  const profile = {
+    name: '甲',
+    skills: ['C++'],
+    projects: [{ name: '网络框架', stack: ['muduo'], bullets: ['基于多 Reactor 实现事件循环'] }],
+  };
+  const templates = buildAllTemplates(profile);
   const frontend = templates.find((item) => item.id === 'frontend');
-  assert.match(backend.markdown, /RPC/);
-  assert.ok(backend.markdown !== frontend.markdown, '不同方向应该产出不同取舍');
+  assert.equal(frontend.bullets, 0, 'Reactor 不能被当成 React');
 });
 
 test('方向模板：未知方向直接报错，不静默返回空简历', () => {
@@ -173,22 +232,30 @@ test('方向模板：画像里没料的方向要明确警告，而不是给一�
     name: '同学',
     headline: '后端',
     skills: ['C++', 'Linux', 'Redis'],
-    projects: [{ name: 'RPC', bullets: ['实现了一个 C++ 网络服务'] }],
+    // bullet 里要有后端的技术词，否则它本来就该被判成「没料」
+    projects: [{ name: 'RPC', bullets: ['实现服务发现与接口封装，处理异步回调'] }],
   };
   const templates = buildAllTemplates(profile);
   const backend = templates.find((item) => item.id === 'backend');
   const frontend = templates.find((item) => item.id === 'frontend');
 
   assert.ok(backend.relevance.hits > 0, '后端方向应该命中关键词');
-  assert.equal(backend.notice, '');
+  assert.equal(backend.notice, '', '有料就不该报警');
+  assert.ok(backend.bullets > 0, '有料就该留下 bullet');
   assert.equal(frontend.relevance.hits, 0);
   assert.match(frontend.notice, /画像里没有/, '没料的方向必须说实话');
 });
 
-test('方向模板：标题要带方向，六份一眼可辨', () => {
+test('方向模板：标题与求职意向都要带方向，六份一眼可辨', () => {
   const templates = buildAllTemplates(PROFILE);
   for (const template of templates) {
-    assert.match(template.markdown.split('\\n')[0], new RegExp(template.name.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')));
+    const block = template.markdown.split('\n');
+    assert.ok(block[0].includes('示例同学'), '第一行是姓名');
+    // 第二行是求职意向，必须写清这个方向投什么岗
+    assert.ok(
+      block[1].includes(template.target),
+      `${template.id} 的求职意向应该是「${template.target}」，实际：${block[1]}`,
+    );
   }
   assert.equal(new Set(templates.map((item) => item.markdown)).size, templates.length, '每份都应该不同');
 });

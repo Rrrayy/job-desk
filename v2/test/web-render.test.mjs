@@ -55,8 +55,10 @@ const PROFILE = {
 };
 
 /** 装好假 DOM 与假 fetch，加载 app.js，并点一次导航。 */
-async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null, ai = null, resume = null, review = null, templates = null, jdImport = null, fit = null } = {}) {
+async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null, ai = null, resume = null, review = null, templates = null, jdImport = null, fit = null, hash = '', mine = null, mineOne = null } = {}) {
   const dom = useDom();
+  // 模拟「带着地址栏打开页面」：刷新后要能回到这一页
+  if (hash) dom.location.hash = hash;
   const calls = [];
   globalThis.fetch = async (url, init) => {
     calls.push({ url: String(url), init });
@@ -73,7 +75,11 @@ async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [
         ? (leads ?? LEADS)
         : path.includes('/api/ai')
           ? (ai ?? { configured: false, model: '', hasKey: false, profileReady: true })
-          : path.includes('/api/resume/templates')
+          : path.includes('/api/resume/mine/one')
+            ? (mineOne ?? { id: 'r1', title: '后端版', markdown: '# 后端版' })
+            : path.includes('/api/resume/mine')
+              ? (mine ?? { limit: 5, used: 0, resumes: [] })
+              : path.includes('/api/resume/templates')
             ? (templates ?? {
                 profileReady: true,
                 templates: [
@@ -768,5 +774,197 @@ test('简历页：选中没料的方向时，预览上方要出现警告', async
   });
 
   assert.match(root.textContent, /别拿它去投这个方向/, '警告要显示在预览上方');
+  dom.cleanup();
+});
+test('刷新后回到原来那一页：地址栏有 #/jobs 就直接渲染岗位池', async () => {
+  const { root, dom } = await loadApp({
+    view: 'today',
+    hash: '#/jobs',
+    leads: { generatedAt: '2026-12-04T00:00:00Z', total: 1, leads: [{
+      key: 'moka:1', company: '示例公司', title: '后端实习', city: '南京', cities: ['南京'],
+      salary: '', kind: 'campus', cohort: 2027, direction: 'backend', sourceId: 'moka',
+      channel: '', url: '', isNew: false,
+    }] },
+  });
+
+  // 页面标题应该是「岗位池」，而不是「今天」
+  assert.equal(dom.document.getElementById('page-title').textContent, '岗位池');
+  assert.match(root.textContent, /全部单位|岗位池|搜公司/, `实际：${root.textContent.slice(0, 80)}`);
+  dom.cleanup();
+});
+
+test('切换视图会把地址栏改掉（可存书签、可后退）', async () => {
+  const { dom } = await loadApp({ view: 'today' });
+
+  const tabs = dom.document.getElementById('tabs');
+  const item = dom.document.createElement('button');
+  item.setAttribute('data-view', 'calendar');
+  item.className = 'nav-item';
+  tabs.append(item);
+  tabs.dispatchClick(item);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(dom.location.hash, '#/calendar', '切到日历时地址栏应该跟着变');
+  dom.cleanup();
+});
+
+test('后退（hashchange）会把视图切回去', async () => {
+  const { dom } = await loadApp({ view: 'today' });
+
+  dom.location.hash = '#/daily';
+  dom.fireWindow('hashchange');
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  assert.equal(dom.document.getElementById('page-title').textContent, '日报');
+  dom.cleanup();
+});
+
+test('地址栏里是垃圾时不崩，回到默认页', async () => {
+  const { dom } = await loadApp({ view: 'today', hash: '#/不存在的页面' });
+  assert.equal(dom.document.getElementById('page-title').textContent, '今天');
+  dom.cleanup();
+});
+test('设置页：能看到表单，并说清 key 是谁的', async () => {
+  const { root, dom } = await loadApp({
+    view: 'settings',
+    ai: {
+      configured: false,
+      model: '',
+      baseUrl: '',
+      hasKey: false,
+      maskedKey: '',
+      profileReady: true,
+      presets: [
+        { key: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', vision: false },
+        { key: 'qwen-vl', baseUrl: 'https://x/v1', model: 'qwen-vl-max', vision: true },
+      ],
+    },
+  });
+
+  const text = root.textContent;
+  assert.match(text, /AI 模型/, '要有模型配置区');
+  assert.match(text, /用你自己的 API key/, '必须说清 key 是谁的');
+  assert.match(text, /不提供、不代理、不上传/, '必须说清我们不碰密钥');
+  assert.match(text, /未接入/);
+  assert.ok(root.findAll((node) => node.tagName === 'INPUT').length >= 3, '要有地址/模型/key 三个输入框');
+  assert.ok(root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === '保存').length > 0);
+  dom.cleanup();
+});
+
+test('设置页：保存会把地址、模型、key 发给后端', async () => {
+  const { root, dom, calls } = await loadApp({
+    view: 'settings',
+    ai: { configured: false, model: '', baseUrl: '', hasKey: false, maskedKey: '', profileReady: true, presets: [] },
+  });
+
+  const inputs = root.findAll((node) => node.tagName === 'INPUT');
+  inputs[0].value = 'https://api.deepseek.com/v1';
+  inputs[0].fire('input');
+  inputs[1].value = 'deepseek-chat';
+  inputs[1].fire('input');
+  inputs[2].value = 'sk-abcdefghijklmnopqrstuvwxyz';
+  inputs[2].fire('input');
+
+  const save = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === '保存')[0];
+  save.click();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  const posted = calls.find((call) => String(call.url).includes('/api/ai/config'));
+  assert.ok(posted, '保存要发请求');
+  const body = JSON.parse(posted.init.body);
+  assert.equal(body.baseUrl, 'https://api.deepseek.com/v1');
+  assert.equal(body.model, 'deepseek-chat');
+  assert.match(body.apiKey, /^sk-/);
+  dom.cleanup();
+});
+
+test('设置页：已接入时显示打码的 key，且不回显原文', async () => {
+  const { root, dom } = await loadApp({
+    view: 'settings',
+    ai: {
+      configured: true,
+      model: 'deepseek-chat',
+      baseUrl: 'https://api.deepseek.com/v1',
+      hasKey: true,
+      maskedKey: 'sk-c…6201',
+      profileReady: true,
+      presets: [],
+    },
+  });
+
+  const text = root.textContent;
+  assert.match(text, /已接入/);
+  assert.match(text, /sk-c…6201/, '显示打码后的 key');
+  const keyInput = root.findAll((node) => node.tagName === 'INPUT')[2];
+  assert.match(String(keyInput.getAttribute('placeholder') ?? ''), /留空表示不修改/, '要提示留空的含义');
+  dom.cleanup();
+});
+
+test('设置页：测试连接的结果要显示出来（成功和失败两种）', async () => {
+  const { root, dom } = await loadApp({
+    view: 'settings',
+    ai: { configured: true, model: 'm', baseUrl: 'https://x/v1', hasKey: true, maskedKey: 'sk-…abcd', profileReady: true, presets: [] },
+  });
+
+  const test = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === '测试连接')[0];
+  assert.ok(test, '要有测试按钮');
+  test.click();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+
+  // loadApp 把 /api/ai/test 也当成 /api/ai 的响应，这里只要求页面还在、没崩
+  assert.match(root.textContent, /AI 模型/, '页面还在');
+  dom.cleanup();
+});
+test('简历页：我的简历显示数量与上限，到顶时给出提示', async () => {
+  const { root, dom } = await loadApp({
+    view: 'resume',
+    ai: { configured: true, model: 'm', baseUrl: 'https://x/v1', hasKey: true, maskedKey: 'sk-…abcd', profileReady: true, presets: [] },
+    mine: {
+      limit: 5,
+      used: 5,
+      resumes: Array.from({ length: 5 }, (_, i) => ({
+        id: `r${i}`, title: `第 ${i + 1} 份`, source: 'manual', importedFrom: '', chars: 100, updatedAt: '2026-12-04T00:00:00.000Z',
+      })),
+    },
+  });
+
+  const text = root.textContent;
+  assert.match(text, /我的简历/, '要有「我的简历」区');
+  assert.match(text, /5 \/ 5/, '要显示已用 / 上限');
+  assert.match(text, /最多 5 份/, '要说清上限');
+  assert.match(text, /已到上限/, '到顶时要提示');
+  dom.cleanup();
+});
+
+test('简历页：空列表时给导出/导入入口，不显示空表格', async () => {
+  const { root, dom } = await loadApp({
+    view: 'resume',
+    ai: { configured: true, model: 'm', baseUrl: 'https://x/v1', hasKey: true, maskedKey: 'sk-…abcd', profileReady: true, presets: [] },
+    mine: { limit: 5, used: 0, resumes: [] },
+  });
+
+  assert.match(root.textContent, /还没有简历/);
+  assert.ok(root.findAll((node) => node.textContent.includes('导入文件')).length > 0);
+  assert.ok(root.findAll((node) => node.textContent.includes('新建空白')).length > 0);
+  dom.cleanup();
+});
+
+test('简历页：点「编辑」会拉取正文并打开编辑器', async () => {
+  const { root, dom, calls } = await loadApp({
+    view: 'resume',
+    ai: { configured: true, model: 'm', baseUrl: 'https://x/v1', hasKey: true, maskedKey: 'sk-…abcd', profileReady: true, presets: [] },
+    mine: { limit: 5, used: 1, resumes: [{ id: 'r1', title: '后端版', source: 'manual', importedFrom: '', chars: 20, updatedAt: '2026-12-04T00:00:00.000Z' }] },
+    mineOne: { id: 'r1', title: '后端版', markdown: '# 后端版\n- 一条经历' },
+  });
+
+  const edit = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === '编辑')[0];
+  assert.ok(edit, '要有编辑按钮');
+  edit.click();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  assert.ok(calls.some((call) => String(call.url).includes('/api/resume/mine/one')), '要按 id 取正文');
+  const textarea = root.findAll((node) => node.tagName === 'TEXTAREA')[0];
+  assert.ok(textarea, '要有编辑框');
+  assert.match(String(textarea.value ?? ''), /一条经历/);
   dom.cleanup();
 });

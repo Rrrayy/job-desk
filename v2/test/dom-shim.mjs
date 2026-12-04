@@ -273,34 +273,79 @@ export function installDom() {
     body,
     documentElement: new El('html'),
   };
+  /**
+   * 地址栏。视图同步（#/jobs）依赖它：没有 location / history 的话，
+   * 「刷新回到原来那一页」这条逻辑在测试里根本跑不到。
+   */
+  const location = { hash: '', href: 'http://127.0.0.1/', pathname: '/' };
+  /** '#/jobs' 这种写法要能被 history 接受 */
+  const normalizeHash = (url) => {
+    const text = String(url ?? '');
+    return text.startsWith('#') ? text : `#${text}`;
+  };
+  const windowHandlers = new Map();
   const window = {
     addEventListener: (type, handler) => {
-      if (!handlers.has(type)) handlers.set(type, []);
-      handlers.get(type).push(handler);
+      if (!windowHandlers.has(type)) windowHandlers.set(type, []);
+      windowHandlers.get(type).push(handler);
     },
     matchMedia: () => ({ matches: false, addEventListener: () => {} }),
-    location: { hash: '' },
+    location,
+    history: {
+      pushState: (_state, _title, url) => {
+        location.hash = normalizeHash(url);
+        for (const handler of windowHandlers.get('hashchange') ?? []) handler({ type: 'hashchange' });
+      },
+      replaceState: (_state, _title, url) => {
+        location.hash = normalizeHash(url);
+      },
+    },
     localStorage: { getItem: () => null, setItem: () => {} },
   };
-  return { document, window, ids, dispatch: (type) => document.dispatch(type) };
+  return {
+    document,
+    window,
+    ids,
+    location,
+    dispatch: (type) => document.dispatch(type),
+    /** 派发 window 级事件（hashchange / online…）。 */
+    fireWindow: (type) => {
+      for (const handler of windowHandlers.get(type) ?? []) handler({ type });
+    },
+  };
 }
 
 /** 把假 DOM 装到全局，返回清理函数。 */
 export function useDom() {
-  const { document, window, ids } = installDom();
+  const { document, window, ids, location, fireWindow } = installDom();
   const saved = {
     document: globalThis.document,
     window: globalThis.window,
+    location: globalThis.location,
+    history: globalThis.history,
+    addEventListener: globalThis.addEventListener,
   };
   globalThis.document = document;
   globalThis.window = window;
+  globalThis.location = location;
+  globalThis.history = window.history;
+  // app.js 用 globalThis.addEventListener 注册 hashchange；Node 里没有，补一个
+  globalThis.addEventListener = window.addEventListener;
+
   return {
     document,
     window,
+    location,
+    ids,
     root: () => document.getElementById('app'),
+    /** 派发 window 级事件（hashchange / online…）。 */
+    fireWindow,
     cleanup: () => {
       globalThis.document = saved.document;
       globalThis.window = saved.window;
+      globalThis.location = saved.location;
+      globalThis.history = saved.history;
+      globalThis.addEventListener = saved.addEventListener;
     },
   };
 }

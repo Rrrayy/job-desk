@@ -852,20 +852,26 @@ ul { margin: 0; padding: 0; list-style: none; }
   width: 180px;
 }
 
-.job-row { gap: 9px; }
+/* 岗位行里要塞下：公司/岗位、几个标签、操作按钮、AI 打分面板。
+   允许换行，否则一窄就被内容顶出容器（实测 375px 下超出 123px）。 */
+.job-row { gap: 9px; flex-wrap: wrap; }
+.job-row .who { flex: 1 1 200px; }
 .job-row .who b { font-size: var(--t-md); }
 .job-row .acts { opacity: 0; transition: opacity var(--t-fast); }
 .job-row:hover .acts,
 .job-row:focus-within .acts { opacity: 1; }
 @media (hover: none) { .job-row .acts { opacity: 1; } }
 
-/* AI 打分：像批注，写在行下面 */
+/* AI 打分：像批注，写在整行下面（独占一行，不挤进 flex 行里） */
 .score-panel {
-  margin: 2px 0 8px 30px;
+  flex: 1 0 100%;
+  min-width: 0;
+  margin: 2px 0 8px 0;
   padding: 8px 11px;
   border-left: 2px solid var(--rule-strong);
   background: var(--paper-sunk);
   font-size: var(--t-sm);
+  overflow-wrap: anywhere;
 }
 .score-panel.ok { border-left-color: var(--ok); }
 .score-panel.warn { border-left-color: var(--warn); }
@@ -920,23 +926,41 @@ ul { margin: 0; padding: 0; list-style: none; }
   text-align: center;
 }
 
-.cal-day {
+/**
+ * 日历格子。
+ *
+ * 注意类名对应关系（踩过一次）：JS 里
+ *   按钮 = .cal-cell（整格），日期数字 = .cal-day，数量角标 = .cal-count。
+ * 第一版把 .cal-day 当成整格来写样式，于是「10」这个数字被按 74px 高的格子排版，
+ * 直接撑出边框挤到格子外面。
+ */
+.cal-cell {
+  position: relative;
   min-height: 74px;
   padding: 5px 6px;
-  border-right: 1px solid var(--rule);
-  border-bottom: 1px solid var(--rule);
   display: flex;
   flex-direction: column;
   gap: 2px;
+  /* 它是 <button>：把浏览器默认样式清掉，只留下网格线 */
+  background: transparent;
+  border: 0;
+  border-right: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  font: inherit;
+  color: inherit;
+  text-align: left;
   cursor: pointer;
+  overflow: hidden;
   transition: background var(--t-fast);
 }
-.cal-day:hover { background: var(--paper-sunk); }
-.cal-day.is-out { background: var(--paper-sunk); color: var(--ink-3); }
-.cal-day.is-today .num { color: var(--seal); font-weight: 700; }
-.cal-day.is-sel { box-shadow: inset 0 0 0 2px var(--ink); background: var(--paper-sunk); }
+.cal-cell:hover { background: var(--paper-sunk); }
+.cal-cell.dim { background: var(--paper-sunk); }
+.cal-cell.dim .cal-day { color: var(--ink-3); }
+.cal-cell.today .cal-day { color: var(--seal); font-weight: 700; }
+.cal-cell.selected { box-shadow: inset 0 0 0 2px var(--ink); background: var(--paper-sunk); }
 
-.cal-day .num {
+/* 日期数字：只是格子里的一行字 */
+.cal-day {
   font-family: var(--serif);
   font-size: var(--t-sm);
   color: var(--ink-2);
@@ -966,10 +990,14 @@ ul { margin: 0; padding: 0; list-style: none; }
 .cal-item.warn .cal-kind { color: var(--warn); }
 .cal-item.info .cal-kind { color: var(--ink-3); }
 
+/* 数量角标：钉在格子右上角，别和事项抢那一列的高度 */
 .cal-count {
-  margin-left: auto;
+  position: absolute;
+  top: 4px;
+  right: 6px;
   font-size: 9.5px;
   color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .cal-day-panel {
@@ -1020,7 +1048,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 /* 日报                                                                */
 /* ------------------------------------------------------------------ */
 
-.md { max-width: 74ch; font-size: var(--t-md); line-height: 1.72; }
+.md { max-width: 74ch; font-size: var(--t-md); line-height: 1.72; overflow-wrap: anywhere; }
 .md h1 {
   font-size: var(--t-lg);
   margin: 0 0 10px;
@@ -1035,8 +1063,10 @@ ul { margin: 0; padding: 0; list-style: none; }
 }
 .md h3 { font-size: var(--t-md); margin: 14px 0 5px; }
 .md p { margin: 6px 0; color: var(--ink-2); }
-.md ul { margin: 6px 0; display: grid; gap: 3px; }
-.md li { padding-left: 14px; position: relative; color: var(--ink-2); }
+/* 列表项里常有一整条带 URL 的岗位，必须允许断行 ——
+   `display:grid` 的默认列宽是 max-content，一个长链接就能把整列撑出容器。 */
+.md ul { margin: 6px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.md li { padding-left: 14px; position: relative; color: var(--ink-2); min-width: 0; overflow-wrap: anywhere; }
 .md li::before {
   content: "";
   position: absolute;
@@ -1574,6 +1604,49 @@ dialog menu {
 .fit-now { font-size: var(--t-sm); color: var(--ok); }
 
 /* ------------------------------------------------------------------ */
+/* 设置页                                                             */
+/* ------------------------------------------------------------------ */
+
+.settings-form {
+  display: grid;
+  gap: 12px;
+  max-width: 560px;
+  margin: 14px 0 16px;
+}
+
+.settings-field {
+  display: grid;
+  gap: 4px;
+  font-size: var(--t-sm);
+  color: var(--ink-2);
+}
+.settings-field > span:first-child {
+  font-size: var(--t-xs);
+  color: var(--ink-3);
+}
+.settings-field .text-input,
+.settings-field .select {
+  width: 100%;
+  min-width: 0;
+}
+
+.settings-status {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  margin: 10px 0;
+  border-left: 2px solid var(--rule-strong);
+  background: var(--paper-sunk);
+  font-size: var(--t-sm);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.settings-status.ok { border-left-color: var(--ok); }
+.settings-status.bad { border-left-color: var(--bad); }
+
+/* ------------------------------------------------------------------ */
 /* 窄屏                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -1616,3 +1689,34 @@ dialog menu {
     transition-duration: 0.001ms !important;
   }
 }
+/* 我的简历：列表 + 编辑器 */
+.mine-list { border-top: 1px solid var(--rule); margin: 10px 0 12px; }
+.mine-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+.mine-name { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.mine-name b { font-size: var(--t-md); font-weight: 560; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mine-meta { font-size: var(--t-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mine-export { padding: 2px 6px; font-size: var(--t-xs); }
+
+.mine-editor { display: grid; gap: 10px; margin-top: 12px; }
+.mine-textarea {
+  width: 100%;
+  min-height: 420px;
+  padding: 14px 16px;
+  background: var(--paper);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--t-sm);
+  line-height: 1.75;
+  resize: vertical;
+}
+.mine-textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.btn.is-disabled { opacity: 0.5; pointer-events: none; }
