@@ -1,8 +1,8 @@
 /**
- * scripts/mock-ai.mjs —— 本地假模型端点，只为验证 `jobdesk score` 的整条链路。
+ * scripts/mock-ai.mjs —— 本地假模型端点。
  *
- * 用途：没有 API key 时也能确认「配置 → 请求 → 解析 → 落盘 → 显示」都通。
- * 它返回固定内容，**不是模型**，不要拿它当真的求职建议。
+ * 用途：没有 API key 时也能验证「配置 → 请求 → 解析 → 落盘 → 显示」整条链路。
+ * 它按 system prompt 判断要哪种回复，返回固定内容 —— **不是模型**，别拿它当求职建议。
  *
  *   node scripts/mock-ai.mjs 5199
  *   # 另开一个终端
@@ -14,7 +14,8 @@ import { createServer } from 'node:http';
 
 const port = Number(process.argv[2] ?? 5199);
 
-const reply = {
+/** 打分（旧接口）。 */
+const scoreReply = {
   verdict: '先补再投',
   summary: '方向对口，但这条 JD 把 Rust 写成了硬要求',
   why: [
@@ -23,6 +24,57 @@ const reply = {
   ],
   gaps: ['JD 要求 Rust，画像里没有；两周内补到能写小工具不现实，建议改成「了解 Rust 语法」再投'],
 };
+
+/** 岗位分析（新接口）。 */
+const analyzeReply = {
+  summary: '方向对口，但学历门槛卡住了，先别投',
+  verdict: '暂不建议投递',
+  gates: [
+    { item: '硕士及以上', status: '未满足', note: 'JD 写明硕士及以上' },
+    { item: '2027 届以前毕业', status: '待确认', note: 'JD 没写届别' },
+  ],
+  matrix: [
+    { requirement: 'C++ 多线程', weight: '核心', evidence: '画像：epoll + 线程池', status: '已匹配', next: '' },
+    { requirement: '编译原理基础', weight: '核心', evidence: '未提供', status: '真实缺口', next: '用 LLVM 写一个 pass 放 GitHub' },
+    { requirement: '性能调优经验', weight: '加分', evidence: '画像提到 QPS 从 1k 到 4k', status: '表达缺口', next: '把压测方法和瓶颈定位写进 bullet' },
+  ],
+  fixes: [
+    { kind: '调整表达', action: '把 QPS 提升那段写成「定位瓶颈 → 改连接复用 → 复测」' },
+    { kind: '补证据', action: '给线程池项目加一页设计说明，放进简历链接' },
+  ],
+  strategy: '等硕士门槛放宽，或换本科可投的岗位；技术栈是够的。',
+};
+
+/** 简历审阅（新接口）。 */
+const reviewReply = {
+  summary: '网络编程这一块能立住，但项目描述没有把「决策」写出来',
+  positioning: '后端 / 基础架构方向',
+  rewrites: [
+    {
+      original: '用 C++ 写了一个支持 epoll 的连接池，QPS 从 1k 提到 4k',
+      suggested: '用 C++ 实现基于 epoll 的连接池：定位到原实现的重复注册开销后改为一次性注册，压测 QPS 从 1k 提升到 4k',
+      evidence: '原简历该条 + 画像里的 epoll',
+      boundary: '压测工具不是个人成果，别写成「我设计了压测框架」',
+    },
+    {
+      original: '熟悉 Linux',
+      suggested: '熟悉 Linux 常用排查手段（top / perf / strace），能定位连接数打满的问题',
+      evidence: '画像：Linux 日常使用',
+      boundary: '没有线上环境经验，不要写「线上故障排查」',
+    },
+  ],
+  gaps: ['缺一个可点开的代码或文档链接'],
+  opener: {
+    short: '您好，我是南京邮电大学计算机专业本科生，做过 C++ 高并发连接池（QPS 1k→4k），想投后端实习。',
+    full: '您好，我是南京邮电大学计算机科学与技术专业本科生，方向是后端与基础架构。做过一个 C++ epoll 连接池项目，把压测 QPS 从 1k 提到 4k；也写过 FastAPI 服务。想投贵校后端实习岗，方便的话我把项目说明发您看看。',
+  },
+};
+
+function pickReply(systemText) {
+  if (systemText.includes('简历')) return { kind: 'resume', reply: reviewReply };
+  if (systemText.includes('要求矩阵') || systemText.includes('硬门槛')) return { kind: 'analyze', reply: analyzeReply };
+  return { kind: 'score', reply: scoreReply };
+}
 
 const server = createServer((req, res) => {
   let body = '';
@@ -38,6 +90,17 @@ const server = createServer((req, res) => {
       res.end(JSON.stringify({ error: 'not found' }));
       return;
     }
+
+    let systemText = '';
+    try {
+      const parsed = JSON.parse(body);
+      systemText = String(parsed?.messages?.[0]?.content ?? '');
+    } catch {
+      /* 不是 JSON 就按打分回复 */
+    }
+
+    const { kind, reply } = pickReply(systemText);
+    console.log(`[mock-ai] 按 ${kind} 回复`);
 
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(

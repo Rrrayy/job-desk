@@ -16,6 +16,10 @@ import { commitScan, readLeads } from './store/leads.mjs';
 import { scanAll } from './sources/registry.mjs';
 import { AiError, chat, loadAiConfig } from './core/ai.mjs';
 import { buildScoreMessages, parseScore } from './core/score.mjs';
+import { buildAnalyzeMessages, parseAnalysis } from './core/analyze.mjs';
+import { buildResumeReviewMessages, parseResumeReview } from './core/resume-ai.mjs';
+import { buildResume, checkAts, toMarkdown, contactLine } from './core/resume.mjs';
+import { isTemplate, profileToText } from './core/profile.mjs';
 import { fold, canTransition, LABEL, STATES, nextStates, checkInvariants } from './core/model.mjs';
 import { snapshot } from './core/views.mjs';
 import { buildDigest } from './core/digest.mjs';
@@ -230,10 +234,120 @@ function buildLeads(dataDir) {
 }
 
 /** 画像：优先 data/profile.md，否则用一句话兜底。 */
+/**
+ * 我的能力画像（喂给模型的纯文本）。
+ *
+ * 为什么不再有「示例画像」兜底：以前这里在画像缺失时会返回一段写死的示范文本
+ * （某个具体学生的技术栈）。那会让 AI 分析**拿假画像当真**，输出看起来很有道理、
+ * 实际全是臆测的建议。现在画像缺失就返回空串，prompt 里会明确写「画像为空 → 一律记未提供」。
+ */
 function profileText(dataDir) {
-  const file = join(dataDir, 'profile.md');
-  if (existsSync(file)) return readFileSync(file, 'utf8');
-  return '南京邮电大学计算机科学与技术本科，2028 届；C++17/20、Linux、epoll、多线程、RPC；Python/FastAPI；PostgreSQL/Redis。可 2027-01 起连续实习 6 个月。';
+  const file = join(dataDir, 'profile.json');
+  if (!existsSync(file)) return '';
+  try {
+    const profile = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    if (!profile || isTemplate(profile)) return '';
+    return profileToText(profile);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 读一个 JSON 请求体；失败时已经回过 400，返回 null 让调用方直接 return。
+ *
+ * 三个新接口都是「读 body → 解析 → 回结果」，把这段抽出来，
+ * 免得每个接口重复一遍 try/catch 还各自漏一种情况。
+ */
+async function readJsonBody(req, res) {
+  const raw = await readBody(req);
+  if (!raw) {
+    json(res, 400, { error: '请求体为空' });
+    return null;
+  }
+  try {
+    const body = JSON.parse(raw);
+    if (!body || typeof body !== 'object') {
+      json(res, 400, { error: '请求体得是一个 JSON 对象' });
+      return null;
+    }
+    return body;
+  } catch {
+    json(res, 400, { error: '不是合法 JSON' });
+    return null;
+  }
+}
+
+/** 岗位池里已存的 JD 正文（key → 文本）。 */
+function readJd(dataDir) {
+  const file = join(dataDir, 'leads', 'jd.json');
+  if (!existsSync(file)) return {};
+  try {
+    const value = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    return value && typeof value === 'object' ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+/** 画像 JSON（用于生成简历）；没有或还是模板就当没有。 */
+function readProfileJson(dataDir) {
+  const file = join(dataDir, 'profile.json');
+  if (!existsSync(file)) return null;
+  try {
+    const profile = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    if (!profile || isTemplate(profile)) return null;
+    return profile;
+  } catch {
+    return null;
+  }
+}
+
+/** 「能不能用 AI」的统一判断：配置、模型、key 是否到位。 */
+function aiStatus(dataDir) {
+  const config = loadAiConfig(dataDir);
+  return {
+    configured: Boolean(config?.baseUrl && config?.model),
+    model: config?.model ?? '',
+    baseUrl: config?.baseUrl ?? '',
+    // 绝不把 key 回给前端，只说有没有
+    hasKey: Boolean(config?.apiKey),
+    profileReady: profileText(dataDir).trim().length > 0,
+  };
+}
+
+/** AI 岗位分析落盘（按岗位 key）。 */
+function readAnalysis(dataDir) {
+  const file = join(dataDir, 'leads', 'analysis.json');
+  if (!existsSync(file)) return {};
+  try {
+    return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return {};
+  }
+}
+
+function writeAnalysis(dataDir, value) {
+  const file = join(dataDir, 'leads', 'analysis.json');
+  mkdirSync(join(dataDir, 'leads'), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+}
+
+/** AI 简历审阅落盘（按岗位 key；没有目标岗位时用 __general__）。 */
+function readResumeReview(dataDir) {
+  const file = join(dataDir, 'resumes', 'review.json');
+  if (!existsSync(file)) return {};
+  try {
+    return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    return {};
+  }
+}
+
+function writeResumeReview(dataDir, value) {
+  const dir = join(dataDir, 'resumes');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'review.json'), `${JSON.stringify(value, null, 2)}\n`, 'utf8');
 }
 
 export function startServer({ port = 5178, logFile, dataDir }) {
@@ -365,6 +479,154 @@ export function startServer({ port = 5178, logFile, dataDir }) {
         });
         appendEvent(logFile, { type: 'transition', appId, from: 'inbox', to: 'applied' });
         json(res, 200, buildState(logFile));
+        return;
+      }
+
+      // ── AI：状态 / 岗位分析 / 简历 ────────────────────────────────
+      //
+      // 四个共用约束：
+      // 1. 没配模型时返回 400 + 一句能照做的话，前端把它显示成引导而不是报错；
+      // 2. key 永远不回给前端；
+      // 3. 结果落盘，重新打开页面不用再花一次调用；
+      // 4. 画像为空时照常分析，但 prompt 里会要求一律记「未提供」——
+      //    绝不拿示例画像冒充用户。
+
+      if (req.method === 'GET' && url.pathname === '/api/ai') {
+        json(res, 200, aiStatus(dataDir));
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/analysis') {
+        const key = url.searchParams.get('key') ?? '';
+        const cached = readAnalysis(dataDir)[key];
+        if (!cached) {
+          json(res, 404, { error: '这条岗位还没做过 AI 分析' });
+          return;
+        }
+        json(res, 200, cached);
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/analyze') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+
+        const { leads } = readLeads(dataDir);
+        const lead = leads.find((item) => item.key === body?.key);
+        if (!lead) {
+          json(res, 404, { error: '岗位池里没有这条' });
+          return;
+        }
+
+        const config = loadAiConfig(dataDir);
+        if (!config) {
+          json(res, 400, { error: '还没配置模型：终端里跑 jobdesk ai --preset deepseek --key sk-xxx' });
+          return;
+        }
+
+        try {
+          const jdMap = readJd(dataDir);
+          const jd = jdMap[lead.key] ?? '';
+          const content = await chat(config, buildAnalyzeMessages({ lead, jd, profile: profileText(dataDir) }), { json: true });
+          const analysis = parseAnalysis(content);
+          const cached = { key: lead.key, analysis, at: new Date().toISOString(), model: config.model, hasJd: Boolean(jd) };
+          const all = readAnalysis(dataDir);
+          all[lead.key] = cached;
+          writeAnalysis(dataDir, all);
+          json(res, 200, cached);
+        } catch (error) {
+          json(res, 400, { error: error instanceof AiError ? error.message : String(error?.message ?? error) });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/resume') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+
+        const profile = readProfileJson(dataDir);
+        if (!profile) {
+          json(res, 400, { error: '还没有画像：终端里跑 jobdesk profile init，或先在简历页填一份' });
+          return;
+        }
+
+        const { leads } = readLeads(dataDir);
+        const lead = body?.key ? leads.find((item) => item.key === body.key) : null;
+        if (body?.key && !lead) {
+          json(res, 404, { error: '岗位池里没有这条' });
+          return;
+        }
+
+        const jd = lead ? (readJd(dataDir)[lead.key] ?? '') : '';
+        const resume = buildResume({ profile, lead, jd, maxBullets: Number(body?.maxBullets) || 6 });
+        const markdown = toMarkdown(resume);
+        const ats = checkAts(resume, { jd });
+        json(res, 200, {
+          key: lead?.key ?? '',
+          target: lead ? { company: lead.company, title: lead.title } : null,
+          markdown,
+          ats,
+          contact: contactLine(resume),
+          hasJd: Boolean(jd),
+          hasContact: Boolean(contactLine(resume).trim()),
+        });
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/resume/review') {
+        const key = url.searchParams.get('key') ?? '';
+        const cached = readResumeReview(dataDir)[key || '__general__'];
+        if (!cached) {
+          json(res, 404, { error: '这份简历还没做过 AI 审阅' });
+          return;
+        }
+        json(res, 200, cached);
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/resume/review') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+
+        const profile = readProfileJson(dataDir);
+        if (!profile) {
+          json(res, 400, { error: '还没有画像：终端里跑 jobdesk profile init，或先在简历页填一份' });
+          return;
+        }
+
+        const { leads } = readLeads(dataDir);
+        const lead = body?.key ? leads.find((item) => item.key === body.key) : null;
+        if (body?.key && !lead) {
+          json(res, 404, { error: '岗位池里没有这条' });
+          return;
+        }
+
+        const config = loadAiConfig(dataDir);
+        if (!config) {
+          json(res, 400, { error: '还没配置模型：终端里跑 jobdesk ai --preset deepseek --key sk-xxx' });
+          return;
+        }
+
+        const jd = lead ? (readJd(dataDir)[lead.key] ?? '') : '';
+        const resume = buildResume({ profile, lead, jd, maxBullets: Number(body?.maxBullets) || 6 });
+        const resumeMarkdown = toMarkdown(resume);
+
+        try {
+          const content = await chat(
+            config,
+            buildResumeReviewMessages({ resumeMarkdown, profile: profileText(dataDir), lead, jd }),
+            { json: true },
+          );
+          const review = parseResumeReview(content);
+          const slot = lead?.key ?? '__general__';
+          const cached = { key: slot, review, at: new Date().toISOString(), model: config.model };
+          const all = readResumeReview(dataDir);
+          all[slot] = cached;
+          writeResumeReview(dataDir, all);
+          json(res, 200, cached);
+        } catch (error) {
+          json(res, 400, { error: error instanceof AiError ? error.message : String(error?.message ?? error) });
+        }
         return;
       }
 

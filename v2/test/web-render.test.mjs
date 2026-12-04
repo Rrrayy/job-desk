@@ -55,7 +55,7 @@ const PROFILE = {
 };
 
 /** 装好假 DOM 与假 fetch，加载 app.js，并点一次导航。 */
-async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null } = {}) {
+async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null, ai = null, resume = null, review = null } = {}) {
   const dom = useDom();
   const calls = [];
   globalThis.fetch = async (url, init) => {
@@ -71,13 +71,21 @@ async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [
       ? { ...STATE, ...state }
       : path.includes('/api/leads')
         ? (leads ?? LEADS)
-        : path.includes('/api/digest')
-          ? (digest ?? { markdown: '# 简报\n\n正文', stats: { newLeads: 3, todo: 1 } })
-          : path.includes('/api/health')
-            ? (health ?? { rounds: 1, sources: [] })
-            : path.includes('/api/profile')
-              ? PROFILE
-              : {};
+        : path.includes('/api/ai')
+          ? (ai ?? { configured: false, model: '', hasKey: false, profileReady: true })
+          : path.includes('/api/resume/review')
+            ? (review ?? { review: { summary: '', rewrites: [], gaps: [], opener: {} } })
+            : path.includes('/api/resume')
+              ? (resume ?? { key: '', target: null, markdown: '# 简历', ats: { checks: [] }, hasContact: true })
+              : path.includes('/api/analyze')
+                ? (resume?.analysis ?? { analysis: { summary: '', verdict: '谨慎投递', gates: [], matrix: [], fixes: [] } })
+                : path.includes('/api/digest')
+                  ? (digest ?? { markdown: '# 简报\n\n正文', stats: { newLeads: 3, todo: 1 } })
+                  : path.includes('/api/health')
+                    ? (health ?? { rounds: 1, sources: [] })
+                    : path.includes('/api/profile')
+                      ? PROFILE
+                      : {};
     return { ok: true, status: 200, json: async () => body };
   };
 
@@ -555,6 +563,129 @@ test('自动重连：一直不通时横幅保留，但不会把页面弄崩', as
   const banner = dom.document.getElementById('conn-banner');
   assert.match(banner.textContent ?? '', /正在自动重连/);
   assert.match(root.textContent, /读不到简报/, '错误界面还在，但页面没崩');
+  dom.cleanup();
+});
+
+test('简历页：没配模型时给引导，而不是报错', async () => {
+  const { root, dom } = await loadApp({ view: 'resume', ai: { configured: false, model: '', hasKey: false, profileReady: true } });
+
+  const text = root.textContent;
+  assert.match(text, /还没接上模型/, '要有引导，不是红字报错');
+  assert.match(text, /jobdesk ai --preset/, '要给出可照做的命令');
+  assert.match(text, /本地生成/, '要说清不配模型也能用');
+  dom.cleanup();
+});
+
+test('简历页：配置好之后能本地生成，显示 ATS 与预览', async () => {
+  const { root, dom } = await loadApp({
+    view: 'resume',
+    ai: { configured: true, model: 'deepseek-chat', hasKey: true, profileReady: true },
+    resume: {
+      key: '',
+      target: null,
+      markdown: '# 示例同学\n\n## 项目经历\n- 用 C++ 写了连接池',
+      ats: {
+        checks: [
+          { name: '联系方式', ok: true, fix: '' },
+          { name: '关键词覆盖', ok: false, fix: '补上 JD 里的「多线程」' },
+        ],
+      },
+      hasContact: true,
+    },
+  });
+
+  // 点「生成简历」
+  const build = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === '生成简历')[0];
+  assert.ok(build, '要有生成按钮');
+  build.click();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+
+  const text = root.textContent;
+  assert.match(text, /ATS 检查/);
+  assert.match(text, /关键词覆盖/, '要列出检查项');
+  assert.match(text, /补上 JD 里的「多线程」/, '没通过的项要给怎么改');
+  assert.match(text, /简历预览/);
+  assert.match(text, /连接池/, '预览里要有简历正文');
+  dom.cleanup();
+});
+
+test('简历页：AI 审阅显示改写建议、依据与开场白', async () => {
+  const { root, dom } = await loadApp({
+    view: 'resume',
+    ai: { configured: true, model: 'deepseek-chat', hasKey: true, profileReady: true },
+    review: {
+      review: {
+        summary: '网络编程能立住',
+        positioning: '后端 / 基础架构',
+        rewrites: [{ original: '熟悉 Linux', suggested: '熟悉 Linux 排查手段', evidence: '画像：Linux', boundary: '别写线上' }],
+        gaps: ['缺代码链接'],
+        opener: { short: '您好，我是…', full: '更完整的一版' },
+      },
+      model: 'deepseek-chat',
+    },
+  });
+
+  const reviewButton = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === 'AI 审阅')[0];
+  assert.ok(reviewButton, '要有 AI 审阅按钮');
+  assert.equal(reviewButton.disabled, false, '配置了模型就不该禁用');
+
+  reviewButton.click();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+
+  const text = root.textContent;
+  assert.match(text, /网络编程能立住/);
+  assert.match(text, /原句/);
+  assert.match(text, /改成/);
+  assert.match(text, /依据/);
+  assert.match(text, /别写线上/, '必须显示边界提醒');
+  assert.match(text, /开场白/);
+  dom.cleanup();
+});
+
+test('岗位详情：AI 分析面板显示门槛、矩阵、补强（不给裸分数）', async () => {
+  const lead = {
+    key: 'moka:1', company: '示例芯片公司', title: '编译工具链工程师', city: '上海',
+    cities: ['上海'], salary: '25-40K/月', kind: 'campus', cohort: 2027, direction: 'infra',
+    sourceId: 'moka', channel: '官网', url: 'https://example.com/1', isNew: false,
+    jd: '要求硕士及以上，熟悉 C++',
+  };
+  const { root, dom } = await loadApp({
+    view: 'jobs',
+    leads: { generatedAt: '2026-12-04T00:00:00Z', total: 1, leads: [lead] },
+    ai: { configured: true, model: 'deepseek-chat', hasKey: true, profileReady: true },
+    resume: {
+      analysis: {
+        analysis: {
+          summary: '学历门槛卡住，先别投',
+          verdict: '暂不建议投递',
+          gates: [{ item: '硕士及以上', status: '未满足', note: 'JD 写明硕士' }],
+          matrix: [{ requirement: 'C++ 多线程', weight: '核心', evidence: '画像：epoll', status: '已匹配', next: '' }],
+          fixes: [{ kind: '补证据', action: '加一页设计说明' }],
+          strategy: '换本科可投的岗位',
+        },
+        at: '2026-12-04T10:00:00.000Z',
+        model: 'deepseek-chat',
+      },
+    },
+  });
+
+  root.byClass('job-row')[0].click();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  const analyze = dom.document.getElementById('lead-body').findAll((node) => node.tagName === 'BUTTON' && node.textContent.includes('AI 分析'))[0];
+  assert.ok(analyze, '详情里要有 AI 分析按钮');
+
+  analyze.click();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+
+  const text = dom.document.getElementById('lead-body').textContent;
+  assert.match(text, /暂不建议投递/);
+  assert.match(text, /硬门槛/);
+  assert.match(text, /硕士及以上/);
+  assert.match(text, /要求与证据/);
+  assert.match(text, /画像：epoll/);
+  assert.match(text, /优先补强/);
+  assert.doesNotMatch(text, /\d+%/, '不许出现百分比匹配度');
   dom.cleanup();
 });
 

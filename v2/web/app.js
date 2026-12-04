@@ -28,6 +28,7 @@ const TITLES = {
   jobs: ['岗位池', '各厂官网抓来的在招岗位'],
   funnel: ['漏斗', '转化率与口径是否自洽'],
   daily: ['日报', '这一轮抓到了什么、今天该做什么'],
+  resume: ['简历', '按岗位生成，检查 ATS，再让 AI 挑毛病'],
 };
 
 let current = 'today';
@@ -944,6 +945,60 @@ function renderLeadDetail(lead) {
     ]),
     el('div', { class: 'detail-rows' }, rows),
     el('div', { class: 'detail-block' }, [el('h3', { text: 'JD 正文' }), body]),
+    renderLeadAiBlock(lead),
+  ]);
+}
+
+/**
+ * 岗位详情里的 AI 区块：分析结果 + 触发按钮。
+ *
+ * 为什么放在弹窗里而不是单独一页：分析是「针对这一条岗位」的判断，
+ * 离开这条岗位就没有意义；放在一起才不用来回跳。
+ */
+function renderLeadAiBlock(lead) {
+  const cached = analysisByKey.get(lead.key);
+  const configured = Boolean(aiStatus?.configured);
+
+  const runButton = el('button', {
+    class: 'btn',
+    text: analysisByKey.has(lead.key) ? '重新分析' : 'AI 分析这条岗位',
+    title: configured ? '让模型对照你的画像逐条判断' : '还没配模型：终端里跑 jobdesk ai --preset deepseek --key sk-xxx',
+    disabled: !configured || lead.__analyzing === true,
+    onclick: async (event) => {
+      const button = event.target;
+      button.disabled = true;
+      button.textContent = '分析中…';
+      try {
+        const payload = await postJson('/api/analyze', { key: lead.key });
+        analysisByKey.set(lead.key, payload);
+        leadBody.replaceChildren(renderLeadDetail(lead));
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = 'AI 分析这条岗位';
+        toast(error.message, true);
+      }
+    },
+  });
+
+  const resumeButton = el('button', {
+    class: 'btn',
+    text: '用这条岗位改简历',
+    onclick: () => {
+      resumeState = { key: lead.key, result: null, error: '', busy: false };
+      resumeReview = null;
+      leadDialog.close();
+      switchView('resume');
+    },
+  });
+
+  const panel = cached ? renderAnalysisPanel(cached) : null;
+
+  return el('div', { class: 'detail-block ai-block-wrap' }, [
+    el('h3', { text: 'AI 岗位分析' }),
+    configured
+      ? el('div', { class: 'toolbar' }, [runButton, resumeButton])
+      : el('p', { class: 'hint-line', text: '还没配模型。终端里跑 jobdesk ai --preset deepseek --key sk-xxx 之后就能用；现在也能用「本地匹配」看规则判断。' }),
+    panel,
   ]);
 }
 
@@ -1438,6 +1493,249 @@ function renderDaily() {
   return el('div', {}, [toolbar, sources, el('section', { class: 'section' }, [renderMarkdown(dailyState.markdown)]), provenance]);
 }
 
+/* ------------------------------ AI：简历与分析 ------------------------------ */
+
+/** AI 能力状态（是否配了模型 / 有没有画像），进入页面时拉一次。 */
+let aiStatus = null;
+/** 简历页当前状态：目标岗位 + 生成结果 + 错误。 */
+let resumeState = null;
+/** AI 简历审阅结果（按目标岗位缓存）。 */
+let resumeReview = null;
+/** 岗位 AI 分析缓存：lead.key → { analysis, at, model }。 */
+const analysisByKey = new Map();
+
+async function loadAiStatus() {
+  try {
+    aiStatus = await api('/api/ai');
+  } catch {
+    aiStatus = { configured: false, model: '', hasKey: false, profileReady: false };
+  }
+  return aiStatus;
+}
+
+/** 模型没配好时，给一句能照做的话，而不是抛一个红字。 */
+function aiSetupHint() {
+  return el('div', { class: 'ai-setup' }, [
+    el('h3', { text: '还没接上模型' }),
+    el('p', { class: 'hint', text: '在终端里配一次就行（key 只存在本机 data/ai.json，不会上传到别处）：' }),
+    el('pre', { class: 'ai-cmd', text: 'jobdesk ai --preset deepseek --key sk-xxxx' }),
+    el('p', { class: 'hint', text: '配完回到这一页点「AI 审阅」。不配也能用：简历可以本地生成，ATS 检查也是本地的。' }),
+  ]);
+}
+
+/** 岗位 AI 分析面板：门槛 → 要求矩阵 → 补强。 */
+function renderAnalysisPanel(payload) {
+  const analysis = payload?.analysis ?? payload;
+  if (!analysis) return null;
+
+  const blocking = (analysis.gates ?? []).filter((gate) => gate.status === '未满足');
+  const tone = blocking.length ? 'bad' : analysis.verdict === '建议投递' ? 'ok' : 'warn';
+
+  const gates = (analysis.gates ?? []).length
+    ? el('div', { class: 'ai-block' }, [
+        el('h4', { text: '硬门槛' }),
+        el('div', { class: 'ai-gates' }, (analysis.gates ?? []).map((gate) =>
+          el('div', { class: `ai-gate ${gate.status === '未满足' ? 'bad' : gate.status === '已满足' ? 'ok' : ''}` }, [
+            el('span', { class: 'ai-gate-item', text: gate.item }),
+            el('span', { class: 'pill', text: gate.status }),
+            el('span', { class: 'ai-gate-note', text: gate.note }),
+          ]),
+        )),
+      ])
+    : null;
+
+  const matrix = (analysis.matrix ?? []).length
+    ? el('div', { class: 'ai-block' }, [
+        el('h4', { text: '要求与证据' }),
+        el('div', { class: 'ai-matrix' }, (analysis.matrix ?? []).map((row) =>
+          el('div', { class: 'ai-row' }, [
+            el('div', { class: 'ai-req' }, [
+              el('b', { text: row.requirement }),
+              row.weight ? el('span', { class: 'pill', text: row.weight }) : null,
+            ]),
+            el('div', { class: 'ai-ev' }, [
+              el('span', { class: 'ai-ev-label', text: '证据' }),
+              el('span', { text: row.evidence }),
+            ]),
+            el('div', { class: 'ai-status' }, [
+              el('span', { class: `pill ${row.status === '已匹配' ? 'ok' : row.status === '真实缺口' ? 'bad' : 'warn'}`, text: row.status }),
+              row.next ? el('span', { class: 'ai-next', text: row.next }) : null,
+            ]),
+          ]),
+        )),
+      ])
+    : null;
+
+  const fixes = (analysis.fixes ?? []).length
+    ? el('div', { class: 'ai-block' }, [
+        el('h4', { text: '优先补强' }),
+        el('ul', { class: 'ai-fixes' }, (analysis.fixes ?? []).map((fix) =>
+          el('li', {}, [el('span', { class: 'pill', text: fix.kind }), el('span', { text: fix.action })]),
+        )),
+      ])
+    : null;
+
+  return el('div', { class: `ai-panel ${tone}` }, [
+    el('div', { class: 'ai-head' }, [
+      el('span', { class: `pill ${tone}`, text: analysis.verdict }),
+      el('b', { text: analysis.summary }),
+    ]),
+    gates,
+    matrix,
+    fixes,
+    analysis.strategy ? el('p', { class: 'ai-strategy', text: `怎么投：${analysis.strategy}` }) : null,
+    payload?.at ? el('p', { class: 'ai-meta', text: `${String(payload.at).slice(0, 16).replace('T', ' ')} · ${payload.model ?? ''}` }) : null,
+  ]);
+}
+
+/** 简历页：选目标 → 本地生成 → ATS → AI 审阅。 */
+function renderResume() {
+  if (!aiStatus) return el('div', { class: 'skeleton' }, [el('i'), el('i'), el('i')]);
+
+  const targets = (leadsState?.leads ?? []).slice(0, 40);
+  const currentKey = resumeState?.key ?? '';
+  const result = resumeState?.result ?? null;
+
+  const picker = el('select', {
+    class: 'select',
+    'aria-label': '选择目标岗位',
+    onchange: (event) => {
+      const key = event.target.value;
+      resumeState = { key, result: null, error: '', busy: false };
+      resumeReview = null;
+      render();
+    },
+  }, [
+    el('option', { value: '', text: '通用版（不针对具体岗位）', selected: currentKey === '' }),
+    ...targets.map((lead) =>
+      el('option', {
+        value: lead.key,
+        text: `${lead.company}｜${lead.title}`,
+        selected: lead.key === currentKey,
+      }),
+    ),
+  ]);
+
+  const actions = el('div', { class: 'toolbar' }, [
+    picker,
+    el('button', {
+      class: 'btn primary',
+      text: resumeState?.busy ? '生成中…' : '生成简历',
+      disabled: Boolean(resumeState?.busy),
+      onclick: async () => {
+        resumeState = { key: currentKey, result: null, error: '', busy: true };
+        render();
+        try {
+          const payload = await postJson('/api/resume', { key: currentKey || undefined });
+          resumeState = { key: currentKey, result: payload, error: '', busy: false };
+        } catch (error) {
+          resumeState = { key: currentKey, result: null, error: error.message, busy: false };
+        }
+        render();
+      },
+    }),
+    el('button', {
+      class: 'btn',
+      text: 'AI 审阅',
+      title: aiStatus.configured ? '让模型挑毛病并给改写建议' : '还没配模型',
+      disabled: !aiStatus.configured || Boolean(resumeState?.busy),
+      onclick: async () => {
+        resumeState = { ...(resumeState ?? {}), busy: true, error: '' };
+        render();
+        try {
+          const payload = await postJson('/api/resume/review', { key: currentKey || undefined });
+          resumeReview = payload;
+          // AI 审阅会顺带生成一份简历，一并显示，省一次点击
+          if (!resumeState?.result) {
+            const built = await postJson('/api/resume', { key: currentKey || undefined });
+            resumeState = { key: currentKey, result: built, error: '', busy: false };
+          } else {
+            resumeState = { ...resumeState, busy: false };
+          }
+        } catch (error) {
+          resumeState = { ...(resumeState ?? {}), busy: false, error: error.message };
+        }
+        render();
+      },
+    }),
+  ]);
+
+  const body = [];
+
+  if (!aiStatus.configured) body.push(aiSetupHint());
+  else if (!aiStatus.profileReady) {
+    body.push(el('p', { class: 'phase-line', text: '还没有画像：终端里跑 jobdesk profile init（或直接编辑 data/profile.json），生成出来的简历才会带你的经历。' }));
+  }
+
+  if (resumeState?.error) {
+    body.push(el('div', { class: 'empty load-error' }, [
+      el('div', { class: 'load-error-title', text: '生成失败' }),
+      el('div', { class: 'load-error-detail', text: resumeState.error }),
+    ]));
+  }
+
+  if (result) {
+    const ats = result.ats ?? {};
+    body.push(
+      el('section', { class: 'section' }, [
+        el('div', { class: 'section-head' }, [
+          el('h2', { text: 'ATS 检查' }),
+          el('span', { text: `通过 ${(ats.checks ?? []).filter((c) => c.ok).length} / ${(ats.checks ?? []).length}` }),
+        ]),
+        el('div', { class: 'ats-list' }, (ats.checks ?? []).map((check) =>
+          el('div', { class: `ats-item ${check.ok ? 'ok' : 'bad'}` }, [
+            el('span', { class: 'ats-mark', text: check.ok ? '通过' : '问题' }),
+            el('span', { class: 'ats-name', text: check.name }),
+            el('span', { class: 'ats-fix', text: check.ok ? '' : check.fix }),
+          ]),
+        )),
+        result.hasContact ? null : el('p', { class: 'hint-line', text: '简历里还没有联系方式 —— 投出去没人能联系你。补 data/profile.json 的 contact 段。' }),
+      ]),
+      el('section', { class: 'section' }, [
+        el('div', { class: 'section-head' }, [el('h2', { text: '简历预览' }), el('span', { text: result.target ? `${result.target.company}｜${result.target.title}` : '通用版' })]),
+        el('pre', { class: 'resume-preview', text: result.markdown }),
+      ]),
+    );
+  }
+
+  if (resumeReview?.review) {
+    const review = resumeReview.review;
+    body.push(
+      el('section', { class: 'section' }, [
+        el('div', { class: 'section-head' }, [el('h2', { text: 'AI 审阅' }), el('span', { text: resumeReview.model ?? '' })]),
+        el('p', { class: 'ai-summary', text: review.summary }),
+        review.positioning ? el('p', { class: 'hint', text: `定位：${review.positioning}` }) : null,
+        el('div', { class: 'ai-rewrites' }, (review.rewrites ?? []).map((item) =>
+          el('div', { class: 'ai-rewrite' }, [
+            el('div', { class: 'ai-was' }, [el('span', { class: 'ai-label', text: '原句' }), el('span', { text: item.original })]),
+            el('div', { class: 'ai-now' }, [el('span', { class: 'ai-label', text: '改成' }), el('span', { text: item.suggested })]),
+            el('div', { class: 'ai-basis' }, [
+              el('span', { class: 'ai-label', text: '依据' }),
+              el('span', { text: item.evidence }),
+              item.boundary ? el('span', { class: 'ai-boundary', text: `注意：${item.boundary}` }) : null,
+            ]),
+          ]),
+        )),
+        (review.gaps ?? []).length
+          ? el('div', { class: 'ai-block' }, [
+              el('h4', { text: '还缺什么' }),
+              el('ul', { class: 'ai-fixes' }, (review.gaps ?? []).map((gap) => el('li', { text: gap }))),
+            ])
+          : null,
+        review.opener?.short
+          ? el('div', { class: 'ai-block' }, [
+              el('h4', { text: '开场白' }),
+              el('pre', { class: 'ai-opener', text: review.opener.short }),
+              review.opener.full ? el('pre', { class: 'ai-opener', text: review.opener.full }) : null,
+            ])
+          : null,
+      ]),
+    );
+  }
+
+  return el('div', {}, [actions, ...body]);
+}
+
 /* ------------------------------ 渲染 ------------------------------ */
 
 function renderChrome() {
@@ -1541,6 +1839,13 @@ async function render() {
     }
   }
 
+  if (current === 'resume' && !aiStatus) {
+    appEl.replaceChildren(el('div', { class: 'skeleton' }, [el('i'), el('i'), el('i')]));
+    await loadAiStatus();
+    // 简历页要有岗位可选；没进过岗位池的话这里补一次
+    if (!leadsState) leadsState = await api('/api/leads').catch(() => null);
+  }
+
   // 用 switch 而不是嵌套三元：视图一多，嵌套三元会很快看不懂
   let view;
   switch (current) {
@@ -1555,6 +1860,9 @@ async function render() {
       break;
     case 'daily':
       view = renderDaily();
+      break;
+    case 'resume':
+      view = renderResume();
       break;
     case 'funnel':
       view = renderFunnel();
@@ -1810,6 +2118,8 @@ async function boot() {
     state = await api('/api/state');
     for (const item of state.directions ?? []) directionLabels.set(item.key, item.label);
     leadsState = await api('/api/leads').catch(() => null);
+    // AI 状态：拿不到就当没配置（页面会显示引导，而不是报错）
+    await loadAiStatus();
     // 画像里的毕业年份决定「默认隐藏哪些届别的岗」；阶段由服务端算好
     const profile = await api('/api/profile').catch(() => null);
     const year = Number(profile?.constraints?.graduationYear);

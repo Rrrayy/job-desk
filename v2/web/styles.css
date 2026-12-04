@@ -1296,6 +1296,185 @@ dialog menu {
 }
 
 /* ------------------------------------------------------------------ */
+/* AI：岗位分析 / 简历                                                 */
+/* ------------------------------------------------------------------ */
+
+/* 未配置模型时的引导：像一页说明，不像报错 */
+.ai-setup {
+  padding: 14px 16px;
+  margin-bottom: 20px;
+  border: 1px solid var(--rule-strong);
+  border-left: 3px solid var(--seal);
+  background: var(--seal-soft);
+}
+.ai-setup h3 {
+  font-size: var(--t-base);
+  margin-bottom: 6px;
+}
+.ai-setup .hint { margin-bottom: 8px; }
+.ai-cmd {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--t-sm);
+  overflow-x: auto;
+}
+
+/* 分析面板：结论 + 门槛 + 矩阵 + 补强 */
+.ai-panel {
+  margin-top: 14px;
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+}
+.ai-panel .ai-head {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.ai-panel .ai-head b {
+  font-family: var(--serif);
+  font-size: var(--t-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ai-block { margin-top: 14px; }
+.ai-block h4 {
+  font-size: var(--t-xs);
+  color: var(--ink-3);
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+/* 硬门槛：一行一个，未满足的标红 */
+.ai-gates { display: grid; gap: 0; border-top: 1px solid var(--rule-soft); }
+.ai-gate {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) auto;
+  gap: 4px 10px;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--rule-soft);
+  font-size: var(--t-sm);
+}
+.ai-gate.bad .ai-gate-item { color: var(--bad); font-weight: 560; }
+.ai-gate-note { grid-column: 1 / -1; color: var(--ink-3); font-size: var(--t-xs); }
+
+/* 要求矩阵 */
+.ai-matrix { display: grid; gap: 0; border-top: 1px solid var(--rule-soft); }
+.ai-row {
+  display: grid;
+  gap: 3px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule-soft);
+}
+.ai-req { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
+.ai-req b { font-size: var(--t-sm); font-weight: 560; color: var(--ink); }
+.ai-ev { display: flex; gap: 6px; font-size: var(--t-sm); color: var(--ink-2); }
+.ai-ev-label,
+.ai-label {
+  flex: none;
+  color: var(--ink-3);
+  font-size: var(--t-xs);
+  min-width: 26px;
+}
+.ai-status { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
+.ai-next { font-size: var(--t-xs); color: var(--warn); }
+
+.ai-fixes { display: grid; gap: 5px; }
+.ai-fixes li {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+  font-size: var(--t-sm);
+  color: var(--ink-2);
+}
+.ai-strategy {
+  margin-top: 12px;
+  padding: 9px 11px;
+  background: var(--paper-sunk);
+  border-left: 2px solid var(--rule-strong);
+  font-size: var(--t-sm);
+  color: var(--ink-2);
+}
+.ai-meta {
+  margin-top: 8px;
+  font-size: var(--t-xs);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 简历页 */
+.ats-list { display: grid; gap: 0; border-top: 1px solid var(--rule-soft); }
+.ats-item {
+  display: grid;
+  grid-template-columns: 44px minmax(140px, 200px) 1fr;
+  gap: 10px;
+  align-items: baseline;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--rule-soft);
+  font-size: var(--t-sm);
+}
+.ats-mark { font-size: var(--t-xs); color: var(--ink-3); }
+.ats-item.ok .ats-mark { color: var(--ok); }
+.ats-item.bad .ats-mark { color: var(--bad); }
+.ats-name { color: var(--ink); }
+.ats-fix { color: var(--ink-3); font-size: var(--t-xs); }
+
+.resume-preview {
+  margin: 0;
+  padding: 16px 18px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  font-family: var(--sans);
+  font-size: var(--t-sm);
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 520px;
+  overflow: auto;
+}
+
+.ai-summary {
+  font-family: var(--serif);
+  font-size: var(--t-base);
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+
+.ai-rewrites { display: grid; gap: 12px; margin-top: 10px; }
+.ai-rewrite {
+  padding: 10px 12px;
+  border: 1px solid var(--rule-soft);
+  border-left: 2px solid var(--seal);
+  background: var(--paper-sunk);
+  display: grid;
+  gap: 5px;
+  font-size: var(--t-sm);
+}
+.ai-was { color: var(--ink-3); display: flex; gap: 6px; }
+.ai-was span:last-child { text-decoration: line-through; text-decoration-thickness: 1px; }
+.ai-now { color: var(--ink); display: flex; gap: 6px; }
+.ai-basis { color: var(--ink-2); font-size: var(--t-xs); display: flex; gap: 6px; flex-wrap: wrap; }
+.ai-boundary { color: var(--warn); }
+
+.ai-opener {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  font-family: var(--sans);
+  font-size: var(--t-sm);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ------------------------------------------------------------------ */
 /* 窄屏                                                               */
 /* ------------------------------------------------------------------ */
 

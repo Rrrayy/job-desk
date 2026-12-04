@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [十一个源](#十一个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-368%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-401%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -381,7 +381,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**368 条，42 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**401 条，46 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -624,6 +624,37 @@ jobdesk restore <目录> --force     # 恢复；会先把当前状态再备份�
 ```
 
 这一整套都在 `.gitignore` 里——**你的画像和简历不会进版本库**。
+
+## AI 能做什么
+
+网页里三处用得上模型，都不花钱就能试：
+
+| 位置 | 做什么 | 需要模型吗 |
+| :--- | :--- | :--- |
+| 岗位池 → 点开岗位 → **AI 分析** | 把 JD 拆成要求，逐条对照画像：硬门槛 / 要求矩阵 / 优先补强 | 要 |
+| **简历**页 → AI 审阅 | 改写建议（原句 → 改成 → 依据 → 边界）+ 缺口 + HR 开场白 | 要 |
+| **简历**页 → 生成简历 / ATS 检查 | 按岗位重组 bullet、技能按 JD 重排、8 项 ATS 检查 | **不要**，纯本地 |
+
+配置一次即可（key 只存在本机 `data/ai.json`）：
+
+```bash
+jobdesk ai --preset deepseek --key sk-xxxx      # 也支持 moonshot / zhipu / qwen / ollama / openai
+```
+
+### 三条硬约束（都写进了 prompt，也有测试盯着）
+
+1. **不给裸分数**。「匹配度 87%」没有信息量也没法反驳；输出的是「要求 → 证据」矩阵，
+   每条证据必须指回画像原文，指不到就写「未提供」。
+2. **硬门槛单独列**。学历、届别、年限这类门槛不能被「技术栈对口」抵消 ——
+   合在一起算总分就会出现「92 分但你投不了」。
+3. **不许编造**。没有的数字不写百分比，没做过的事不写「主导」；
+   每条改写都要注明「边界」（例如：团队成果不能写成个人成果）。
+
+状态取值固定为：`已匹配 / 表达缺口 / 证据不足 / 真实缺口 / 待确认`，
+结论四选一：`建议投递 / 补充材料后投递 / 谨慎投递 / 暂不建议投递`。
+
+> 画像为空时不会拿示例数据冒充你 —— 以前 `server.mjs` 里有一段写死的示范画像兜底，
+> 那会让分析结果看起来很有道理、实际全是臆测。现在画像缺失就照实说「未提供」。
 
 ## 界面为什么长这样
 
