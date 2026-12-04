@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-140%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-173%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -149,10 +149,12 @@ inbox → shortlisted → applied → screening → interviewing → offer → a
 ## 测试
 
 ```bash
-npm test          # = node --test "test/*.test.mjs"
+npm test            # 173 条
+
+npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**140 条，14 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**173 条，17 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -169,6 +171,10 @@ npm test          # = node --test "test/*.test.mjs"
 | 手动导入 | 引号里的逗号不切碎字段；表头认不出时报错；同一文件导两次 key 稳定 |
 | MCP 协议 | 通知不回复；`id` 原样回传；未知方法走 `-32601` |
 | 备份 | 篡改与缺失都能发现；恢复前先给自己再做一份 |
+| 端到端 | 真起子进程跑 CLI，断言退出码与 stdout；真起服务打 HTTP；并发 20 条不丢 |
+| 健壮性 | 数据文件被写坏、BOM、事件坏行、超长字段与 emoji、5000 条规模 |
+
+完整的测试范围、10 个已修缺陷与**未覆盖的部分**见 [docs/TEST-REPORT.md](v2/docs/TEST-REPORT.md)。
 
 `npm test` 默认用 `--test-isolation=none`（同一进程跑完，0.5 秒）。这在限制 `spawn` 的沙箱里也能过——默认命令应该是「刚克隆下来就能跑」的那个。`npm run test:isolated` 会为每个文件各起一个进程，能抓出「A 文件污染 B 文件」这类看不见的问题，代价几秒；CI 两种都跑。
 
