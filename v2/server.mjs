@@ -88,9 +88,27 @@ export function buildState(logFile, silenceDays = 7) {
   const data = snapshot(events, apps, { now: new Date().toISOString(), silenceDays });
   const todos = foldTodos(events);
   const today = localDay(new Date());
+
+  // 每条投递的事件轨迹：详情面板要显示「什么时候记的、什么时候投的、说过什么」。
+  // 只保留必要字段，避免把整个事件流塞进 /api/state。
+  const history = {};
+  for (const event of events) {
+    const appId = event?.appId;
+    if (!appId) continue;
+    if (!history[appId]) history[appId] = [];
+    history[appId].push({
+      at: event.at,
+      type: event.type,
+      to: event.to ?? '',
+      text: event.data?.text ?? '',
+      dueAt: event.data?.at ?? '',
+    });
+  }
+
   return {
     ...data,
     bad,
+    history,
     unknown: unknown ?? 0,
     states: STATES,
     labels: LABEL,

@@ -235,6 +235,106 @@ test('日历页：翻月后选中日也跟着进新月份（面板不能停在�
   dom.cleanup();
 });
 
+test('看板卡片点得开：详情里要有薪资和可点的原链接', async () => {
+  const { root, dom } = await loadApp({
+    view: 'board',
+    state: {
+      apps: [{
+        id: 'a1',
+        company: '安百拓生产公司',
+        title: '软件开发实习生(通信方向)',
+        city: '南京',
+        salary: '200-220',
+        channel: 'BOSS直聘',
+        url: 'https://www.zhipin.com/job_detail/abc.html',
+        status: 'applied',
+        appliedAt: '2026-12-04T02:00:00.000Z',
+        lastEventAt: '2026-12-04T02:00:00.000Z',
+        due: '',
+        rounds: 0,
+        notes: [],
+      }],
+      history: { a1: [{ at: '2026-12-04T02:00:00.000Z', type: 'capture' }, { at: '2026-12-04T02:00:01.000Z', type: 'transition', to: 'applied' }] },
+    },
+  });
+
+  const card = root.byClass('card')[0];
+  assert.ok(card, '看板上应有卡片');
+  card.click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const body = dom.document.getElementById('detail-body');
+  assert.ok(body.children.length > 0, '点开卡片应渲染详情');
+  const text = body.textContent;
+  assert.match(text, /安百拓/, '详情要显示公司');
+  assert.match(text, /200-220/, '详情要显示录入的薪资');
+  assert.match(text, /BOSS直聘/, '详情要显示渠道');
+
+  const link = body.findAll((node) => node.tagName === 'A')[0];
+  assert.ok(link, '有链接就要给一个可点的入口');
+  assert.equal(link.getAttribute('href'), 'https://www.zhipin.com/job_detail/abc.html');
+  assert.equal(link.getAttribute('target'), '_blank');
+  assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
+  dom.cleanup();
+});
+
+test('非 http(s) 链接不会变成可点链接（防 javascript: 注入）', async () => {
+  const { root, dom } = await loadApp({
+    view: 'board',
+    state: {
+      apps: [{
+        id: 'a9', company: '可疑公司', title: '后端', city: '', salary: '', channel: '',
+        url: 'javascript:alert(1)', status: 'applied',
+        appliedAt: '2026-12-04T02:00:00.000Z', lastEventAt: '2026-12-04T02:00:00.000Z',
+        due: '', rounds: 0, notes: [],
+      }],
+      history: {},
+    },
+  });
+  root.byClass('card')[0].click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const body = dom.document.getElementById('detail-body');
+  assert.equal(body.findAll((node) => node.tagName === 'A').length, 0, '不能把 javascript: 变成链接');
+  assert.match(body.textContent, /不是 http\(s\)/);
+  dom.cleanup();
+});
+
+test('投递很多时泳道折叠：只显示前 4 条 + 「还有 N 条」', async () => {
+  const apps = Array.from({ length: 9 }, (_, n) => ({
+    id: `m${n}`, company: `公司${n}`, title: '实习', city: '', salary: '', channel: '', url: '',
+    status: 'applied', appliedAt: '2026-12-04T02:00:00.000Z', lastEventAt: '2026-12-04T02:00:00.000Z',
+    due: '', rounds: 0, notes: [],
+  }));
+  const { root, dom } = await loadApp({ view: 'board', state: { apps, history: {} } });
+
+  assert.equal(root.byClass('card').length, 4, '默认只显示 4 条');
+  const more = root.byClass('col-more')[0];
+  assert.ok(more, '应有「还有 N 条」入口');
+  assert.match(more.textContent, /还有 5 条/);
+
+  more.click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(root.byClass('card').length, 9, '展开后全部显示');
+  dom.cleanup();
+});
+
+test('看板卡片上直接能看到薪资（不用点开）', async () => {
+  const { root, dom } = await loadApp({
+    view: 'board',
+    state: {
+      apps: [{
+        id: 'a1', company: '某公司', title: '后端', city: '南京', salary: '200-400/天', channel: '',
+        url: '', status: 'applied', appliedAt: '2026-12-04T02:00:00.000Z', lastEventAt: '2026-12-04T02:00:00.000Z',
+        due: '', rounds: 0, notes: [],
+      }],
+      history: {},
+    },
+  });
+  assert.match(root.byClass('card')[0].textContent, /200-400\/天/);
+  dom.cleanup();
+});
+
 test('岗位池页：方向与城市下拉框从数据里生成', async () => {
   const { root, dom } = await loadApp({ view: 'jobs' });
   const selects = root.findAll((node) => node.tagName === 'SELECT');

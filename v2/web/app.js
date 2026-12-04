@@ -10,6 +10,10 @@ const tabsEl = document.getElementById('tabs');
 const dialog = document.getElementById('add-dialog');
 const todoDialog = document.getElementById('todo-dialog');
 const todoForm = document.getElementById('todo-form');
+const detailDialog = document.getElementById('detail-dialog');
+const detailBody = document.getElementById('detail-body');
+/** 当前详情面板对应的投递 id（加备注时要它）。 */
+let detailAppId = null;
 const form = document.getElementById('add-form');
 const titleEl = document.getElementById('page-title');
 const subEl = document.getElementById('page-sub');
@@ -547,29 +551,136 @@ async function todoDrop(id) {
   }
 }
 
+/**
+ * 一条投递的详情。看板卡片点开就是这个。
+ *
+ * 为什么要它：手动记的岗位带了薪资、渠道、链接，但卡片上只显示公司/岗位/城市，
+ * 链接更是完全看不到 —— 记进去的东西没法用，等于白记。
+ */
+function renderAppDetail(app) {
+  const rows = [];
+  const row = (label, value, extra = null) => {
+    if (!value && !extra) return;
+    rows.push(el('div', { class: 'detail-row' }, [
+      el('span', { class: 'detail-k', text: label }),
+      el('span', { class: 'detail-v' }, [extra ?? String(value)]),
+    ]));
+  };
+
+  row('状态', LABEL()[app.status] ?? app.status);
+  row('公司', app.company);
+  row('岗位', app.title);
+  row('城市', app.city);
+  row('薪资', app.salary);
+  row('渠道', app.channel);
+  row('投递日期', app.appliedAt ? dayOfLocal(app.appliedAt) : '');
+  row('最后活动', app.lastEventAt ? dayOfLocal(app.lastEventAt) : '');
+  if (app.rounds) row('面到', `第 ${app.rounds} 轮`);
+  if (app.due) row('下一个时间点', app.due);
+
+  // 链接：只渲染 http(s)，别的协议（javascript: 之类）一律不变成可点链接
+  const safeUrl = /^https?:\/\//i.test(String(app.url ?? '')) ? String(app.url) : '';
+  if (safeUrl) {
+    row('链接', safeUrl, el('a', {
+      class: 'detail-link',
+      href: safeUrl,
+      target: '_blank',
+      rel: 'noopener noreferrer',
+      text: '打开原岗位 ↗',
+    }));
+  } else if (app.url) {
+    row('链接', '这条链接不是 http(s)，没有变成可点链接');
+  }
+
+  const notes = (app.notes ?? []).map((note) =>
+    el('div', { class: 'detail-note-row' }, [
+      el('span', { class: 'detail-note-at', text: dayOfLocal(note.at).slice(5) }),
+      el('span', { text: note.text }),
+    ]),
+  );
+
+  const history = (state.history?.[app.id] ?? []).map((event) => {
+    const label =
+      event.type === 'capture' ? '记下这条岗位'
+        : event.type === 'transition' ? `→ ${LABEL()[event.to] ?? event.to}`
+          : event.type === 'schedule' ? `排期 ${event.dueAt}`
+            : event.type === 'note' ? `备注：${event.text}`
+              : event.type;
+    return el('div', { class: 'detail-hist-row' }, [
+      el('span', { class: 'detail-note-at', text: String(event.at).slice(5, 10) }),
+      el('span', { text: label }),
+    ]);
+  });
+
+  return el('div', {}, [
+    el('div', { class: 'detail-head' }, [
+      avatar(app.company, 30),
+      el('div', {}, [
+        el('h2', { text: app.company }),
+        el('p', { class: 'detail-sub', text: app.title }),
+      ]),
+    ]),
+    el('div', { class: 'detail-rows' }, rows),
+    notes.length ? el('div', { class: 'detail-block' }, [el('h3', { text: '备注' }), ...notes]) : null,
+    history.length ? el('div', { class: 'detail-block' }, [el('h3', { text: '轨迹' }), ...history]) : null,
+  ]);
+}
+
+/** 打开某条投递的详情。 */
+function openAppDetail(id) {
+  const app = (state.apps ?? []).find((item) => item.id === id);
+  if (!app) return;
+  detailAppId = id;
+  detailBody.replaceChildren(renderAppDetail(app));
+  document.getElementById('detail-note-input').value = '';
+  detailDialog.showModal();
+}
+
 /* ------------------------------ 看板 ------------------------------ */
+
+/** 每个泳道默认先显示几条；超出的折叠起来，避免一屏放不下。 */
+const COL_PREVIEW = 4;
+/** 被用户展开过的泳道（状态 key）。 */
+const expandedCols = new Set();
 
 function boardCard(app) {
   const quiet = daysSince(app.lastEventAt);
   const meta = el('div', { class: 'meta' });
   if (app.city) meta.append(el('span', { class: 'pill', text: app.city }));
+  if (app.salary) meta.append(el('span', { class: 'pill ok', text: app.salary }));
   if (app.appliedAt) meta.append(el('span', { class: 'pill', text: `投 ${dayOfLocal(app.appliedAt).slice(5, 10)}` }));
   if (app.rounds) meta.append(el('span', { class: 'pill warn', text: `第 ${app.rounds} 轮` }));
   if (quiet >= 7 && app.status !== 'archived') meta.append(el('span', { class: 'pill', text: `静 ${quiet}d` }));
 
-  const acts = el('div', { class: 'acts' });
-  for (const next of EDGES(app.status)) {
-    acts.append(
-      el('button', {
-        class: `mini${next === 'rejected' || next === 'withdrawn' ? ' danger' : ''}`,
-        text: LABEL()[next] ?? next,
-        onclick: () => move(app.id, next),
-      }),
-    );
-  }
+  const acts = el('div', { class: 'acts' }, EDGES(app.status).map((next) =>
+    el('button', {
+      class: `mini${next === 'rejected' || next === 'withdrawn' ? ' danger' : ''}`,
+      text: LABEL()[next] ?? next,
+      // 卡片整体可点（看详情），所以操作按钮必须阻止冒泡，否则会同时打开详情
+      onclick: (event) => {
+        event.stopPropagation?.();
+        move(app.id, next);
+      },
+    }),
+  ));
 
-  return el('article', { class: 'card' }, [
-    el('div', { class: 'top' }, [avatar(app.company, 22), el('h3', { text: app.company })]) ,
+  return el('article', {
+    class: 'card',
+    tabindex: '0',
+    title: '点击查看详情',
+    onclick: () => openAppDetail(app.id),
+    onkeydown: (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault?.();
+        openAppDetail(app.id);
+      }
+    },
+  }, [
+    el('div', { class: 'top' }, [
+      avatar(app.company, 20),
+      el('h3', { text: app.company }),
+      app.url ? el('span', { class: 'link-dot', text: '↗', title: '有链接' }) : null,
+    ]),
     el('div', { class: 'sub', text: app.title }),
     meta.children.length ? meta : null,
     acts,
@@ -582,9 +693,34 @@ function renderBoard() {
     const list = state.apps.filter((app) => app.status === status);
     if (!list.length && status !== 'inbox') continue;
 
+    const expanded = expandedCols.has(status);
+    const visible = expanded ? list : list.slice(0, COL_PREVIEW);
+    const hidden = list.length - visible.length;
+
     const body = el('div', { class: 'col-body' });
     if (!list.length) body.append(el('div', { class: 'empty', text: '空' }));
-    for (const app of list) body.append(boardCard(app));
+    for (const app of visible) body.append(boardCard(app));
+
+    // 超过阈值时折叠，给一个「还有 N 条」的入口 —— 投递一多，一屏放不下会很难用
+    if (hidden > 0) {
+      body.append(el('button', {
+        class: 'col-more',
+        text: `还有 ${hidden} 条 ▾`,
+        onclick: () => {
+          expandedCols.add(status);
+          render();
+        },
+      }));
+    } else if (expanded && list.length > COL_PREVIEW) {
+      body.append(el('button', {
+        class: 'col-more',
+        text: '收起 ▴',
+        onclick: () => {
+          expandedCols.delete(status);
+          render();
+        },
+      }));
+    }
 
     board.append(
       el('section', { class: 'col' }, [
@@ -1293,6 +1429,22 @@ document.getElementById('open-add').addEventListener('click', () => {
 
 document.getElementById('add-cancel').addEventListener('click', () => dialog.close());
 document.getElementById('todo-cancel').addEventListener('click', () => todoDialog.close());
+document.getElementById('detail-close').addEventListener('click', () => detailDialog.close());
+document.getElementById('detail-note-add').addEventListener('click', async () => {
+  const input = document.getElementById('detail-note-input');
+  const text = String(input.value ?? '').trim();
+  if (!text || !detailAppId) return;
+  try {
+    state = await postJson('/api/events', { type: 'note', appId: detailAppId, data: { text } });
+    render();
+    const app = (state.apps ?? []).find((item) => item.id === detailAppId);
+    if (app) detailBody.replaceChildren(renderAppDetail(app));
+    input.value = '';
+    toast('备注已记下');
+  } catch (error) {
+    toast(error.message, true);
+  }
+});
 document.getElementById('todo-submit').addEventListener('click', async () => {
   if (!todoForm.reportValidity()) return;
   const data = Object.fromEntries(new FormData(todoForm).entries());
