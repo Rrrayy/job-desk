@@ -6,20 +6,20 @@
   <img src="assets/v2-banner-light.svg" alt="Job Desk v2" width="100%">
 </picture>
 
-**把投递当事件流管的求职管线。八个招聘源，零依赖，数据只在你机器上。**
+**把投递当事件流管的求职管线。十个招聘源，零依赖，数据只在你机器上。**
 
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-212%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-221%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
 </div>
 
-<img src="assets/terminal.svg" alt="jobdesk 命令行：扫描八个源 → 看岗位池 → 本地匹配 → 记为已投" width="100%">
+<img src="assets/terminal.svg" alt="jobdesk 命令行：扫描十个源 → 看岗位池 → 本地匹配 → 记为已投" width="100%">
 
-<sub>上面是真实输出（2026-12-03 实跑）：八个源一轮 2006 条岗位，其中 1048 条带 JD 正文。动画只是逐行显示，数字没有修饰。</sub>
+<sub>上面是真实输出：十个源一轮 2183 条岗位，其中 1222 条（56%）带 JD 正文。动画只是逐行显示，数字没有修饰；这个数字每天会变。</sub>
 
 ---
 
@@ -42,7 +42,7 @@ node bin/jobdesk.mjs serve         # 打开本地网页（127.0.0.1）
 
 不需要 `npm install`。Node 22+ 即可，没有构建步骤，没有前端框架。
 
-## 八个源
+## 十个源
 
 | 源 | 覆盖 | 要点 |
 | :--- | :--- | :--- |
@@ -53,7 +53,7 @@ node bin/jobdesk.mjs serve         # 打开本地网页（127.0.0.1）
 | 小红书招聘 | 校招 + 实习 | 详情页是**真路由**，链接可直接打开 |
 | B站招聘 | 校招 + 实习 | 需 csrf + lunar-id 三个头；`workTypeList` 分通道 |
 | 实习僧 | 实习岗 | HTML + PUA 字形解码，字体表每次运行现场解 |
-| **智联招聘** | 校招 + 实习 + 入门社招 | 搜索页内嵌 `__INITIAL_STATE__`；本地剔除 3-5 年以上的岗 |
+| **智联招聘** | 校招 + 实习 + 入门社招 | 搜索页内嵌 `__INITIAL_STATE__`；**列表接口直接给 JD 正文**；本地剔除 3-5 年 / 硕士要求的岗 |
 | **Greenhouse** | 20 家海外公司的全部岗位 | 一个 token 一家公司；默认只留中国/新加坡/不限地区远程 |
 | **Ashby** | 8 家海外公司（OpenAI、Notion…） | 同上；单家响应最大 14MB，需裁剪分页 |
 
@@ -120,10 +120,22 @@ jobdesk scan                      # 抓一轮
 jobdesk jobs --new                # 只看新增
 jobdesk match 3                   # 本地算覆盖率：缺哪几项（不用模型）
 jobdesk score 3                   # 模型判断该不该投（可选，需自己配 key）
-jobdesk resume 3 --max 4          # 按 JD 挑证据，出定向简历（md + 可打印 html）
+jobdesk resume 3 --max 4 --check     # 按 JD 挑证据 + ATS 检查（能不能被机器解析）
 jobdesk apply 3                   # 记为已投，投递日期自动产生
 jobdesk follow <id>               # 一周没动静，生成追问话术
 ```
+
+`resume --check` 是 8 项确定性检查，不是模型打分——答案在文本里是客观的：
+
+```
+ATS 检查：75 分（6/8 通过）
+  ✔ 姓名与方向：张三 · C++ 后端
+  ✔ JD 关键词覆盖：4/4（100%）
+  ✔ 单条证据 ≤ 60 字：2 条都合格
+  ✖ 联系方式：缺邮箱/手机号 —— 生成后必须手动补，否则投了也联系不上
+```
+
+最后一项是它真正抓出来的问题：工具能生成漂亮的结构，但**联系方式它不替你编**。
 
 `match` 与 `score` 的分工是刻意的：
 
@@ -185,7 +197,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**212 条，20 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**221 条，21 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 

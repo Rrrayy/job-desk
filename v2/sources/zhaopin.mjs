@@ -38,6 +38,9 @@ const MAX_PAGES = 2;
 /** 学生投不了的工作年限表述。`经验不限` / `1-3年` / `在校/应届` 保留。 */
 const TOO_SENIOR = /(3-5年|5-10年|10年以上|3年及以上|5年以上)/;
 
+/** 学生投不了的学历要求。本科及以下、学历不限都保留。 */
+const TOO_HIGH = /(硕士|研究生|博士|MBA)/;
+
 /**
  * 从 HTML 里抠出 `__INITIAL_STATE__` 那段 JSON。
  *
@@ -102,6 +105,11 @@ export function parseList(html, now = new Date()) {
       filtered += 1;
       continue;
     }
+    // 学历：智联的 education 是「硕士」「本科」「学历不限」。本科生死在硕士岗上没有意义。
+    if (TOO_HIGH.test(String(item?.education ?? ''))) {
+      filtered += 1;
+      continue;
+    }
     if (staleReason({ title, updatedAt: item?.publishTime }, now)) {
       stale += 1;
       continue;
@@ -124,6 +132,9 @@ export function parseList(html, now = new Date()) {
         channel,
         kind: toKind(title),
         postedAt: typeof item?.publishTime === 'string' ? item.publishTime.replace(' ', 'T') : null,
+        // 智联的列表接口**直接给 JD 正文**（实测 jobDescription 有内容），顺手存下来，
+        // 用户就不用去详情页复制粘贴了。jobSkillTags 也有，但 match 吃的是正文。
+        jd: typeof item?.jobDescription === 'string' ? item.jobDescription : '',
       }),
     );
   }

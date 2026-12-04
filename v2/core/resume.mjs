@@ -135,6 +135,85 @@ export function buildResume({ profile, lead = null, jd = '', maxBullets = 6 }) {
   };
 }
 
+/**
+ * 简历可解析性检查（ATS 友好度）。
+ *
+ * 为什么能做成确定性检查而不是靠模型打分：这些问题的答案在文本里是客观的 ——
+ * 关键词在不在、字数多少、有没有占位符残留。给一个「ATS 评分 87」不如给 7 条能改的具体项。
+ *
+ * 不做的事：不检查排版（我们生成的 HTML 结构固定，没有表格与图片，天然可解析）。
+ *
+ * @param {object} resume buildResume 的结果
+ * @param {{ jd?: string, maxChars?: number }} opts
+ * @returns {{ score: number, checks: Array<{ name: string, ok: boolean, detail: string }> }}
+ */
+export function checkAts(resume, { jd = '', maxChars = 1200 } = {}) {
+  const checks = [];
+  const push = (name, ok, detail) => checks.push({ name, ok, detail });
+
+  const bullets = (resume?.projects ?? []).flatMap((project) => project.bullets ?? []);
+  const text = [
+    resume?.name ?? '',
+    resume?.headline ?? '',
+    ...(resume?.skills ?? []),
+    ...(resume?.projects ?? []).flatMap((project) => [project.name, ...(project.stack ?? []), ...(project.bullets ?? [])]),
+  ].join('\n');
+
+  // 1. 基本信息
+  push('姓名与方向', Boolean(resume?.name?.trim()) && Boolean(resume?.headline?.trim()), resume?.name ? `${resume.name} · ${resume.headline}` : '缺姓名或方向行');
+
+  // 2. 技能段
+  push('技能段非空', (resume?.skills ?? []).length > 0, `${(resume?.skills ?? []).length} 项技能`);
+
+  // 3. 项目证据
+  push('至少一个项目有内容', bullets.length > 0, `${bullets.length} 条证据`);
+
+  // 4. 篇幅：中文一页 A4 大概 700–1100 字，超过就压不住
+  const chars = [...text.replace(/\s/g, '')].length;
+  push('篇幅适配一页', chars > 250 && chars <= maxChars, `${chars} 字（目标 ≤ ${maxChars}）`);
+
+  // 5. 关键词覆盖：JD 要求的技术词，简历里出现了几个
+  const required = extractRequirements(jd).map((item) => item.key);
+  const hit = required.filter((key) => {
+    const term = TERMS.find((item) => item.key === key);
+    return term?.alias.some((alias) => containsTerm(text, alias));
+  });
+  const coverage = required.length ? hit.length / required.length : 1;
+  push(
+    'JD 关键词覆盖',
+    required.length === 0 || coverage >= 0.6,
+    !String(jd).trim()
+      ? '没有提供 JD，跳过'
+      : required.length === 0
+        ? '这段 JD 里没有识别到技术词，跳过'
+        : `${hit.length}/${required.length}（${Math.round(coverage * 100)}%）${hit.length < required.length ? `，缺 ${required.filter((k) => !hit.includes(k)).join('、')}` : ''}`,
+  );
+
+  // 6. 单条证据别太长：超过 60 字，HR 会跳读，机器也可能截断
+  const tooLong = bullets.filter((bullet) => [...String(bullet)].length > 60);
+  push('单条证据 ≤ 60 字', tooLong.length === 0, tooLong.length ? `${tooLong.length} 条过长，例如「${String(tooLong[0]).slice(0, 30)}…」` : `${bullets.length} 条都合格`);
+
+  // 7. 占位符残留：模板痕迹留在投出去的简历上是硬伤
+  const placeholders = (text.match(/【[^】]*】/g) ?? []).length;
+  push('没有占位符残留', placeholders === 0, placeholders ? `${placeholders} 处还有【…】没填` : '干净');
+
+  // 8. 联系方式：我们不生成，必须提醒
+  const hasContact = /(@|\+?86[- ]?)?1[3-9]\d{9}|[\w.+-]+@[\w-]+\.[\w.]+/.test(text);
+  push('联系方式', hasContact, hasContact ? '有邮箱或手机' : '缺邮箱/手机号 —— 生成后必须手动补，否则投了也联系不上');
+
+  const passed = checks.filter((item) => item.ok).length;
+  return { score: Math.round((passed / checks.length) * 100), checks };
+}
+
+/** 把检查结果渲染成终端文本（CLI 与 MCP 共用，避免两处各写一遍）。 */
+export function formatAts(report) {
+  const lines = [`ATS 检查：${report.score} 分（${report.checks.filter((c) => c.ok).length}/${report.checks.length} 通过）`];
+  for (const check of report.checks) {
+    lines.push(`  ${check.ok ? '✔' : '✖'} ${check.name}：${check.detail}`);
+  }
+  return lines.join('\n');
+}
+
 function escapeHtml(text) {
   return String(text ?? '')
     .replace(/&/g, '&amp;')

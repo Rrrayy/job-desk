@@ -6,18 +6,18 @@
   <img src="assets/v2-banner-light.svg" alt="Job Desk v2" width="100%">
 </picture>
 
-**A job-search pipeline that treats applications as an event log. Eight job boards, zero dependencies, data stays on your machine.**
+**A job-search pipeline that treats applications as an event log. Ten job boards, zero dependencies, data stays on your machine.**
 
 [Quick start](#quick-start) · [Sources](#seven-sources) · [Why events](#why-events-instead-of-a-status-field) · [Trade-offs](#trade-offs) · [MCP](#mcp) · [Limitations](#limitations)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-212%20passing-3ecf8e?style=flat-square)](#tests)
+[![tests](https://img.shields.io/badge/tests-221%20passing-3ecf8e?style=flat-square)](#tests)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#zero-dependencies-is-a-choice)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
 </div>
 
-<img src="assets/terminal.svg" alt="jobdesk CLI: scan eight sources, list the pool, local match, mark as applied" width="100%">
+<img src="assets/terminal.svg" alt="jobdesk CLI: scan ten sources, list the pool, local match, mark as applied" width="100%">
 
 <sub>Real output (run on 2026-12-03): 1,974 postings across eight sources, 1,048 of them with full JD text. The animation only reveals lines; the numbers are untouched.</sub>
 
@@ -40,7 +40,7 @@ node bin/jobdesk.mjs serve         # local web UI on 127.0.0.1
 
 No `npm install`. Node 22+, no build step, no front-end framework.
 
-## Eight sources
+## Ten sources
 
 | Source | Covers | Notes |
 | :--- | :--- | :--- |
@@ -134,7 +134,7 @@ Every item has a cost; none of these are "best practice".
 npm test          # = node --test "test/*.test.mjs"
 ```
 
-**212 tests, 20 files, ~0.5 s.** No mocking framework, just `node:test`.
+**221 tests, 21 files, ~0.5 s.** No mocking framework, just `node:test`.
 
 They cover the places where a bug is silent:
 

@@ -19,7 +19,7 @@ import { parseList as parseBeisenFixture } from '../sources/beisen.mjs';
 import { parseList as parseMokaFixture } from '../sources/moka.mjs';
 import { PROFILE_TEMPLATE, isTemplate, profileToText } from '../core/profile.mjs';
 import { describeMatch, matchJd } from '../core/match.mjs';
-import { buildResume, toHtml, toMarkdown } from '../core/resume.mjs';
+import { buildResume, checkAts, formatAts, toHtml, toMarkdown } from '../core/resume.mjs';
 import { createBackup, listBackups, restoreBackup, verifyBackup } from '../store/backup.mjs';
 import { buildDigest } from '../core/digest.mjs';
 import { describeHealth, readHealth, summarizeHealth } from '../store/health.mjs';
@@ -962,6 +962,17 @@ function cmdResume({ positional, flags }) {
   console.log(green(`  ${mdPath}`));
   console.log(green(`  ${htmlPath}`));
   console.log(dim(`\n  HTML 用浏览器打开 → 打印 → 存成 PDF。折叠的内容没删，自己去核对。`));
+
+  if (flags.check) {
+    const report = checkAts(resume, { jd });
+    console.log('');
+    console.log(formatAts(report));
+    if (report.score < 100) {
+      console.log(dim('\n  一项没过不一定致命，但「缺联系方式」「占位符残留」这两项必须修。'));
+    }
+  } else {
+    console.log(dim('\n  加 --check 看这份简历能不能被机器解析：jobdesk resume <序号> --check'));
+  }
   if (resume.dropped.length) {
     console.log(dim('\n  被折叠：'));
     for (const item of resume.dropped.slice(0, 6)) console.log(dim(`    · ${item}`));
