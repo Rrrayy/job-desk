@@ -706,14 +706,29 @@ ul { margin: 0; padding: 0; list-style: none; }
 /* 看板：每列就是一张表                                                */
 /* ------------------------------------------------------------------ */
 
+/**
+ * 看板：横向的一排列，宽度不够就整块横向滚动，**不折行**。
+ *
+ * 之前是 grid + auto-fit minmax(228px, 1fr)：列宽随窗口伸缩，
+ * 窄一点就有一列被挤到第二行（实测 700px 时第三列直接掉下去），
+ * 看起来比例是乱的。看板本来就应该像桌面上的卡片墙 ——
+ * 列宽稳定、放不下就横向推，而不是重新排版。
+ */
 .board {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(228px, 1fr));
+  display: flex;
   gap: 0;
   border-top: 1px solid var(--ink);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
 }
+.board::-webkit-scrollbar { height: 8px; }
+.board::-webkit-scrollbar-thumb { background: var(--rule-strong); }
 .col {
-  min-width: 0;
+  /* 等分剩余宽度，但永远不窄于 240px、不宽于 400px —— 比例稳定 */
+  flex: 1 1 0;
+  min-width: 240px;
+  max-width: 400px;
   border-right: 1px solid var(--rule);
   padding: 0 12px 10px;
 }

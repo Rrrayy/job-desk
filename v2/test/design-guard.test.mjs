@@ -117,3 +117,18 @@ test('日历：格子样式必须挂在 .cal-cell 上，不能挂到 .cal-day（
     '.cal-day 是日期数字，挂上格子样式会把数字撑出格子（真踩过）',
   );
 });
+test('看板：列宽稳定、不折行，放不下时整块横向滚动', () => {
+  const css = read('styles.css');
+  const boardRule = /\.board\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+
+  // 不能用 auto-fit 自动折行：窄一点就会有一列被挤到第二行（真发生过）
+  assert.doesNotMatch(boardRule, /grid-template-columns|auto-fit/, '看板不该用 grid 自动折行');
+  assert.match(boardRule, /display:\s*flex/);
+  assert.match(boardRule, /overflow-x:\s*auto/, '放不下时必须整块横向滚动，而不是撑破页面');
+
+  // 列要有下限和上限：下限保证可读，上限避免三列时被拉得又宽又空
+  const colRule = /\.col\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.match(colRule, /min-width:\s*\d+px/);
+  assert.match(colRule, /max-width:\s*\d+px/);
+  assert.match(colRule, /flex:\s*1 1 0/);
+});

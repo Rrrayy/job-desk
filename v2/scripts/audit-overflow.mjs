@@ -19,7 +19,7 @@ const HARNESS = `<!doctype html><html><head><meta charset="utf-8"><title>overflo
 <div id="log">measuring…</div>
 <iframe id="frame" src="/"></iframe>
 <script>
-const WIDTHS = [1280, 1024, 900, 768, 480, 375];
+const WIDTHS = [1920, 1440, 1024, 900, 768, 480, 375];
 const VIEWS = ['default', 'board', 'calendar', 'jobs', 'resume', 'funnel', 'daily', 'settings'];
 const results = [];
 const frame = document.getElementById('frame');
@@ -67,6 +67,24 @@ function scan(doc, win) {
         await wait(700);
       }
       const found = scan(doc, win);
+      // 比父容器更狠的一条：元素是否宽于视口本身（看板这类横向布局最容易）
+      for (const el of doc.querySelectorAll('body *')) {
+        const style = win.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') continue;
+        if (/auto|scroll/.test(style.overflowX)) continue;
+        const box = el.getBoundingClientRect();
+        if (box.width === 0) continue;
+        const over = Math.round(box.right - win.innerWidth);
+        if (over > 1 && box.width > win.innerWidth) {
+          found.push({
+            tag: el.tagName.toLowerCase(),
+            cls: String(el.className || '').slice(0, 32),
+            text: '宽于视口',
+            over,
+            parent: 'viewport',
+          });
+        }
+      }
       // 日历格子单独量：内容是否被裁掉、日期数字是否跑出格子
       if (view === 'calendar') {
         for (const cell of doc.querySelectorAll('.cal-cell')) {
@@ -170,7 +188,7 @@ server.listen(PROBE_PORT, '127.0.0.1', async () => {
   );
 
   const started = Date.now();
-  while (!reports.length && Date.now() - started < 90000) {
+  while (!reports.length && Date.now() - started < 180000) {
     await new Promise((r) => setTimeout(r, 500));
   }
   child.kill();
