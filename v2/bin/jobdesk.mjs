@@ -28,6 +28,7 @@ import { appendEvent, newId, readEvents } from '../store/log.mjs';
 import { commitScan, readLeads, saveJd, sortLeads } from '../store/leads.mjs';
 import { readGone, readLongRunning } from '../store/lifecycle.mjs';
 import { channelAdvice, nextWindow, phaseFocus, recruitPhase } from '../core/timeline.mjs';
+import { DIRECTIONS, countDirections } from '../core/direction.mjs';
 import { scanAll } from '../sources/registry.mjs';
 import { parseImport } from '../sources/import.mjs';
 import { AiError, PRESETS, chat, loadAiConfig, saveAiConfig } from '../core/ai.mjs';
@@ -667,6 +668,30 @@ function cmdPlan({ flags }) {
   console.log('');
 }
 
+/** 方向分布：先看清池子里都有什么，再决定筛什么。 */
+function cmdDirections() {
+  const { leads } = readLeads(DATA_DIR);
+  if (!leads.length) {
+    console.log(dim('岗位池是空的。先跑 jobdesk scan'));
+    return;
+  }
+
+  const rows = countDirections(leads);
+  const max = Math.max(...rows.map((row) => row.count));
+  console.log(bold(`\n方向分布 · 共 ${leads.length} 条\n`));
+  for (const row of rows) {
+    if (!row.count) continue;
+    console.log(
+      `${pad(row.label, 16)}${String(row.count).padStart(5)}  ${'█'.repeat(Math.max(1, Math.round((row.count / max) * 28)))}`,
+    );
+  }
+  const other = rows.find((row) => row.key === 'other');
+  if (other) {
+    console.log(dim(`\n  「其他」占 ${Math.round((other.count / leads.length) * 100)}% —— 标题里读不出方向的归这里，不硬塞。`));
+  }
+  console.log(dim('  按方向筛：jobdesk jobs --direction 后端'));
+}
+
 function cmdJobs({ flags }) {
   const { leads, generatedAt } = readLeads(DATA_DIR);
   if (!leads.length) {
@@ -726,6 +751,19 @@ function cmdJobs({ flags }) {
     }
     list = list.filter((item) => channelAdvice(item.lead, { myCohort: phase.myCohort, phase }).verdict === 'now');
   }
+
+  // 方向：`--direction 后端` 或 `--direction backend` 都认，多个用逗号隔开
+  if (flags.direction) {
+    const wanted = String(flags.direction)
+      .split(/[,，]/)
+      .map((value) => value.trim())
+      .filter(Boolean)
+      .map((value) => {
+        const byLabel = DIRECTIONS.find((item) => item.label === value);
+        return byLabel ? byLabel.key : value;
+      });
+    list = list.filter((item) => wanted.includes(item.lead.direction ?? 'other'));
+  }
   if (flags.city) {
     const wanted = String(flags.city).split(/[,，]/).map((value) => value.trim()).filter(Boolean);
     // 用归一化后的 cities：这样「北京市」和「北京」是一条，多城市的岗位也能命中
@@ -756,6 +794,7 @@ function cmdJobs({ flags }) {
     flags.city ? `城市 ${flags.city}` : '',
     flags['min-pay'] ? `月薪 ≥ ${flags['min-pay']}` : '',
     flags.q ? `匹配「${flags.q}」` : '',
+    flags.direction ? `方向 ${flags.direction}` : '',
     flags.cohort ? `届别 ${flags.cohort}` : mine && !flags['all-cohorts'] ? `只看 ${mine} 届及以后` : '',
   ].filter(Boolean).join(' · ');
   console.log(dim(`${generatedAt ?? '?'} 抓取 · 池子共 ${leads.length} 条${suffix ? ` · ${suffix} ${list.length}` : ''}\n`));
@@ -1488,6 +1527,7 @@ const COMMANDS = {
   mcp: cmdMcp,
   serve: cmdServe,
   open: cmdOpen,
+  directions: cmdDirections,
 };
 
 async function main() {
@@ -1509,7 +1549,8 @@ async function main() {
   scan [--only greenhouse]          抓一轮岗位（10 个源：公司官网 + 平台 + 海外 ATS）
       [--all-locations]             海外 ATS 不限地点（默认只留中国 / 新加坡 / 不限地区远程）
   plan                              我现在该投什么（阶段 / 窗口 / 池子里能投多少）
-  jobs [--new] [--now] [--q 词] [--kind intern] [--city 南京] [--cohort 2028] [--limit N]
+  jobs [--new] [--now] [--q 词] [--kind intern] [--direction 后端] [--city 南京] [--limit N]
+  directions                        方向分布（池子里都有什么）
       [--now]                     只留这个阶段真能投的（实习 vs 校招窗口）
       [--all-cohorts]             显示所有届别（默认只看自己这届及以后）
       [--gone]                   看已下线的岗位（挂了多久、什么时候消失）

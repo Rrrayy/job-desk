@@ -329,6 +329,26 @@ kbd {
 .text-input:focus { border-color: var(--accent); }
 .text-input::placeholder { color: var(--text-3); }
 
+/* 下拉筛选：和 chip 同一套视觉，但要能看出「这是一个可选项集合」 */
+.select {
+  padding: 6px 26px 6px 10px;
+  background: var(--surface)
+    url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23666' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E")
+    no-repeat right 9px center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 12.5px;
+  font-family: inherit;
+  appearance: none;
+  cursor: pointer;
+  max-width: 170px;
+  transition: border-color var(--t);
+}
+.select:hover { border-color: var(--accent); }
+.select:focus { outline: none; border-color: var(--accent); }
+.select option { background: var(--bg); color: var(--text); }
+
 .hint-line { margin: 0 0 12px; color: var(--text-3); font-size: 12px; }
 
 /* 阶段提示行：比普通说明更重要一级，单独给一点视觉重量 */

@@ -14,7 +14,7 @@ test('2028 届在 2026-12：大三上，还有 18 个月', () => {
   const phase = recruitPhase({ graduationYear: 2028, today: TODAY });
   assert.equal(phase.code, 'junior-fall');
   assert.equal(phase.monthsLeft, 18);
-  assert.match(phase.label, /大三上/);
+  assert.match(phase.label, /日常实习期/);
 });
 
 test('阶段按离毕业的月数切换', () => {

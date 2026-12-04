@@ -36,6 +36,19 @@ let minPay = 0;
 let poolView = 'live';
 /** 届别筛选：默认只看自己这届及以后。 */
 let cohortFilter = 'mine';
+/** 方向筛选：key 来自 /api/state 的 directions，默认 all。 */
+let directionFilter = 'all';
+/** 方向 key → 中文名，启动时从服务端取（不在前端再抄一份分类规则）。 */
+const directionLabels = new Map([['other', '其他']]);
+
+function directionLabel(key) {
+  return directionLabels.get(key) ?? key;
+}
+
+/** 城市下拉框的当前值：空串表示「全部城市」。 */
+function cityValue() {
+  return cityFilter.trim();
+}
 
 /** 一次把四份数据都刷新。避免「点了按钮之后有的地方更新了、有的还是旧的」。 */
 async function refreshAll() {
@@ -305,6 +318,8 @@ function filteredLeads() {
     if (jobFilter === 'new' && !lead.isNew) return false;
     if (jobFilter === 'intern' && lead.kind !== 'intern') return false;
     if (jobFilter === 'campus' && lead.kind !== 'campus') return false;
+    if (jobFilter === 'unknown' && (lead.kind === 'intern' || lead.kind === 'campus')) return false;
+    if (directionFilter !== 'all' && (lead.direction ?? 'other') !== directionFilter) return false;
 
     // 城市：用归一化后的 cities，「北京市」和「北京」是同一条
     if (cityFilter.trim()) {
@@ -439,6 +454,7 @@ function jobRow(lead) {
     lead.isNew ? el('span', { class: 'pill ok', text: 'NEW' }) : null,
     el('span', { class: 'pill', text: lead.kind === 'intern' ? '实习' : lead.kind === 'campus' ? '校招' : '—' }),
     lead.cohort ? el('span', { class: `pill${myCohort && lead.cohort < myCohort ? ' bad' : ''}`, text: `${lead.cohort} 届` }) : null,
+    lead.direction ? el('span', { class: 'pill', text: directionLabel(lead.direction) }) : null,
     el('div', { class: 'spacer' }),
     acts,
     scorePanel(lead.key),
@@ -483,11 +499,44 @@ function renderJobs() {
   }
 
   const list = filteredLeads();
+
+  // 方向与城市的可选项直接从池子里统计，而不是写死一份清单 ——
+  // 池子里没有的方向不该出现在下拉框里，数量也要如实显示。
+  const directionCounts = new Map();
+  const cityCounts = new Map();
+  for (const lead of leadsState.leads) {
+    const dKey = lead.direction ?? 'other';
+    directionCounts.set(dKey, (directionCounts.get(dKey) ?? 0) + 1);
+    for (const city of lead.cities ?? []) cityCounts.set(city, (cityCounts.get(city) ?? 0) + 1);
+  }
+  const directionOptions = [...directionCounts.entries()].sort((a, b) => b[1] - a[1]);
+  const cityOptions = [...cityCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30);
+
+  const activeFilters = Boolean(query || cityFilter || minPay || directionFilter !== 'all' || jobFilter !== 'all' || onlyNow);
+  const clearFilters = () => {
+    query = '';
+    cityFilter = '';
+    minPay = 0;
+    directionFilter = 'all';
+    jobFilter = 'all';
+    onlyNow = false;
+    render();
+  };
+
+  const select = (options, value, onchange) =>
+    el(
+      'select',
+      { class: 'select', onchange: (event) => onchange(event.target.value) },
+      options.map(([optionValue, optionLabel]) =>
+        el('option', { value: optionValue, text: optionLabel, selected: optionValue === value }),
+      ),
+    );
+
   const toolbar = el('div', { class: 'toolbar' }, [
     el('div', { class: 'search' }, [
       el('span', { class: 'dot' }),
       el('input', {
-        placeholder: '搜公司 / 岗位 / 城市',
+        placeholder: '搜公司 / 岗位',
         value: query,
         oninput: (event) => {
           query = event.target.value;
@@ -496,31 +545,53 @@ function renderJobs() {
         },
       }),
     ]),
-    ['all', 'new', 'intern', 'campus'].map((key, index) =>
-      el('button', {
-        class: `chip${jobFilter === key ? ' on' : ''}`,
-        text: ['全部', '新增', '实习', '校招'][index],
-        onclick: () => {
-          jobFilter = key;
-          render();
-        },
-      }),
-    ),
-    el('input', {
-      class: 'text-input',
-      placeholder: '城市（北京,上海）',
-      value: cityFilter,
-      style: 'width:150px',
-      oninput: (event) => {
-        cityFilter = event.target.value;
+    select(
+      [['all', '全部方向'], ...directionOptions.map(([key, count]) => [key, `${directionLabel(key)} (${count})`])],
+      directionFilter,
+      (value) => {
+        directionFilter = value;
         render();
       },
-    }),
+    ),
+    select(
+      [['', '全部城市'], ...cityOptions.map(([city, count]) => [city, `${city} (${count})`])],
+      cityValue(),
+      (value) => {
+        cityFilter = value;
+        render();
+      },
+    ),
+    select(
+      [
+        ['all', '全部类型'],
+        ['intern', '实习'],
+        ['campus', '校招'],
+        ['unknown', '未标注'],
+      ],
+      jobFilter,
+      (value) => {
+        jobFilter = value;
+        render();
+      },
+    ),
+    myCohort
+      ? select(
+          [
+            ['mine', `${myCohort} 届及以后`],
+            ['all', '全部届别'],
+          ],
+          cohortFilter,
+          (value) => {
+            cohortFilter = value;
+            render();
+          },
+        )
+      : null,
     el('input', {
       class: 'text-input',
-      placeholder: '月薪 ≥',
+      placeholder: '月薪 ≥ 元/月',
       value: minPay ? String(minPay) : '',
-      style: 'width:100px',
+      style: 'width:110px',
       oninput: (event) => {
         minPay = Number(event.target.value) || 0;
         render();
@@ -529,23 +600,15 @@ function renderJobs() {
     myCohort
       ? el('button', {
           class: `chip${onlyNow ? ' on' : ''}`,
-          text: onlyNow ? '只看现在能投' : '现在能投',
+          text: '现在能投',
+          title: '只显示这个阶段真能投的：实习全年可投，同届校招要等秋招/春招窗口',
           onclick: () => {
             onlyNow = !onlyNow;
             render();
           },
         })
       : null,
-    myCohort
-      ? el('button', {
-          class: `chip${cohortFilter === 'mine' ? ' on' : ''}`,
-          text: cohortFilter === 'mine' ? `只看 ${myCohort} 届及以后` : '显示所有届别',
-          onclick: () => {
-            cohortFilter = cohortFilter === 'mine' ? 'all' : 'mine';
-            render();
-          },
-        })
-      : null,
+    activeFilters ? el('button', { class: 'chip', text: '清空筛选', onclick: clearFilters }) : null,
     el('div', { class: 'spacer' }),
     el('button', {
       class: 'btn',
@@ -572,8 +635,8 @@ function renderJobs() {
   ]);
 
   const hint = [
-    phase ? `${phase.label}` : '',
-    nextWindowInfo ? `下一个窗口：${nextWindowInfo.label} ${nextWindowInfo.at}（还有 ${nextWindowInfo.monthsAway} 个月）` : '',
+    phase ? `${phase.label}（离毕业 ${phase.monthsLeft} 个月）` : '',
+    nextWindowInfo ? `下一个窗口：${nextWindowInfo.label} ${nextWindowInfo.at}（${nextWindowInfo.monthsAway} 个月后）` : '',
   ].filter(Boolean).join(' · ');
 
   const hint2 = [
@@ -891,6 +954,7 @@ document.addEventListener('keydown', (event) => {
 async function boot() {
   try {
     state = await api('/api/state');
+    for (const item of state.directions ?? []) directionLabels.set(item.key, item.label);
     leadsState = await api('/api/leads').catch(() => null);
     // 画像里的毕业年份决定「默认隐藏哪些届别的岗」；阶段由服务端算好
     const profile = await api('/api/profile').catch(() => null);

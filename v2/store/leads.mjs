@@ -12,7 +12,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { cohortYear, dedupeLeads } from '../sources/common.mjs';
-import { normalizeCity, normalizeSalary, monthlyPay } from '../core/normalize.mjs';
+import { classifyDirection } from '../core/direction.mjs';
+import { NORM_VERSION, normalizeCity, normalizeSalary, monthlyPay } from '../core/normalize.mjs';
 import { appendHealth } from './health.mjs';
 import { trackLifecycle } from './lifecycle.mjs';
 
@@ -73,8 +74,8 @@ export function sortLeads(leads) {
  * 老数据（这次改动之前抓的）没有 `cities` / `pay`，而 CLI 与网页都开始依赖它们了。
  * 与其写一个迁移脚本，不如在**每次落盘时补齐** —— 扫描一次就自动升级，不需要用户操作。
  */
-function withNormalized(lead) {
-  if (lead.normV === 4 && Array.isArray(lead.cities) && lead.pay !== undefined) return lead;
+function withNormalized(lead, jdMap = {}) {
+  if (lead.normV === NORM_VERSION && Array.isArray(lead.cities) && lead.pay !== undefined && lead.direction) return lead;
   const place = normalizeCity(lead.city);
   const pay = normalizeSalary(lead.salary);
   return {
@@ -84,7 +85,9 @@ function withNormalized(lead) {
     pay,
     payMonthly: monthlyPay(pay),
     cohort: lead.cohort ?? cohortYear(lead.title),
-    normV: 4,
+    // 方向优先用标题，判不出再用 JD —— JD 存在另外一个文件里，所以要从 map 取
+    direction: classifyDirection(lead.title, lead.jd || jdMap[lead.key] || '').key,
+    normV: NORM_VERSION,
   };
 }
 
@@ -136,14 +139,17 @@ export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), 
   // 这一轮自己的去重结果要先算出来：rawLeads 里有跨源重复（同一岗位在多个平台发布），
   // 「本轮抓到 N 条」如果说的是去重前的数，就会出现「本轮 2095、池子 1995」这种自相矛盾。
   const roundLeads = dedupeLeads(rawLeads);
-  const leads = dedupeLeads([...kept, ...roundLeads]).map(withNormalized);
-
-  const seen = readSeen(dataDir);
 
   // JD 单独存一份：有的源（快手、Moka）接口直接给正文，别的源不给。
   // 混在 latest.json 里会让那份文件从几百 KB 涨到几 MB，而且每次全量重写。
+  // 先读出来：归一化时要用它补「标题判不出方向」的岗位。
   const jdFile = join(dataDir, 'leads', 'jd.json');
   const jdMap = readJson(jdFile, {});
+
+  const leads = dedupeLeads([...kept, ...roundLeads]).map((lead) => withNormalized(lead, jdMap));
+
+  const seen = readSeen(dataDir);
+
   let jdAdded = 0;
   for (const lead of leads) {
     const body = String(lead.jd ?? '').trim();

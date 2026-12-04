@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-251%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-259%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -78,7 +78,32 @@ jobdesk import jobs.tsv
 - **陈旧**：最后更新时间超 270 天丢；`0001-01-01` 这类占位日期当「没有时间信号」，不当两千年前。
 - **链接**：见下。
 
-### 该投校招还是实习：看时间，不看心情
+### 岗位方向：25 个分类，先筛掉一半
+
+只看「实习/校招」是不够的 —— 「市场专员」「算法工程师」「后端开发」混在一张表里没法用。
+
+```bash
+jobdesk directions              # 池子里都有什么方向
+jobdesk jobs --direction 后端
+jobdesk jobs --direction 后端,基础架构 --now --city 南京,上海
+```
+
+分类是**有序规则，先匹配先赢**，顺序本身就是知识：
+
+| 标题 | 归到 | 为什么 |
+| :--- | :--- | :--- |
+| `数据产品经理` | 产品 | 「产品经理」优先于「数据」 |
+| `AI Agent 全栈工程师` | 全栈 | 落点在全栈，不是大模型 |
+| `多模态大模型算法工程师` | 大模型/AI 应用 | 带「大模型」的算力岗归大模型 |
+| `外展实习生（英语）` | 其他 | 读不出方向就归其他，**不硬塞** |
+
+25 个方向：产品 / 设计 / 运营 / 市场品牌 / 销售商务 / 职能 / 内容教育 / 管培储备 /
+交付实施 / 供应链采购 / 全栈 / 大模型 AI 应用 / 算法 / 基础架构中间件 / 客户端 /
+前端 / 测试 / 运维 SRE / 安全 / 嵌入式硬件 / 数据 / 游戏 / 后端 / 通用研发 / 其他。
+
+实测 2182 条里「其他」只占 **9%** —— 剩下的都能归到具体方向。
+
+## 该投校招还是实习：看时间，不看心情
 
 同一个池子，对不同的你意味着不同的事。`jobdesk plan` 按你的毕业年份算出当前阶段：
 
@@ -306,7 +331,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**251 条，25 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**259 条，26 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 

@@ -22,6 +22,7 @@ import { buildDigest } from './core/digest.mjs';
 import { describeHealth, readHealth, summarizeHealth } from './store/health.mjs';
 import { readGone } from './store/lifecycle.mjs';
 import { nextWindow, recruitPhase } from './core/timeline.mjs';
+import { DIRECTIONS } from './core/direction.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = join(HERE, 'web');
@@ -73,7 +74,7 @@ export function buildState(logFile, silenceDays = 7) {
   const { events, bad } = readEvents(logFile);
   const apps = fold(events);
   const data = snapshot(events, apps, { now: new Date().toISOString(), silenceDays });
-  return { ...data, bad, states: STATES, labels: LABEL, edges: Object.fromEntries(STATES.map((s) => [s, nextStates(s)])), invariants: checkInvariants(apps) };
+  return { ...data, bad, states: STATES, labels: LABEL, edges: Object.fromEntries(STATES.map((s) => [s, nextStates(s)])), invariants: checkInvariants(apps), directions: [...DIRECTIONS.map(({ key, label }) => ({ key, label })), { key: 'other', label: '其他' }] };
 }
 
 function readScores(dataDir) {

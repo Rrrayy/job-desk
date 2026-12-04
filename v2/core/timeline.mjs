@@ -39,12 +39,12 @@ export function recruitPhase({ graduationYear, graduationMonth = 6, today = new 
   const yearsLeft = monthsLeft / 12;
 
   if (monthsLeft < 0) return { code: 'graduated', label: '已毕业', yearsLeft, monthsLeft };
-  if (monthsLeft <= 3) return { code: 'senior-spring', label: '大四下 · 春招期', yearsLeft, monthsLeft };
-  if (monthsLeft <= 9) return { code: 'senior-fall', label: '大四上 · 秋招期', yearsLeft, monthsLeft };
-  if (monthsLeft <= 16) return { code: 'junior-summer', label: '大三下 / 暑期 · 暑期实习与提前批', yearsLeft, monthsLeft };
-  if (monthsLeft <= 21) return { code: 'junior-fall', label: '大三上 · 日常实习 + 提前准备', yearsLeft, monthsLeft };
-  if (monthsLeft <= 33) return { code: 'sophomore', label: '大二 · 先补项目与日常实习', yearsLeft, monthsLeft };
-  return { code: 'early', label: '低年级 · 先打基础', yearsLeft, monthsLeft };
+  if (monthsLeft <= 3) return { code: 'senior-spring', label: '春招期', yearsLeft, monthsLeft };
+  if (monthsLeft <= 9) return { code: 'senior-fall', label: '秋招期', yearsLeft, monthsLeft };
+  if (monthsLeft <= 16) return { code: 'junior-summer', label: '暑期实习期', yearsLeft, monthsLeft };
+  if (monthsLeft <= 21) return { code: 'junior-fall', label: '日常实习期', yearsLeft, monthsLeft };
+  if (monthsLeft <= 33) return { code: 'sophomore', label: '准备期', yearsLeft, monthsLeft };
+  return { code: 'early', label: '准备期', yearsLeft, monthsLeft };
 }
 
 /** 各阶段该投什么。`now` 是现在就投，`soon` 是即将开放，`later` 是还早。 */

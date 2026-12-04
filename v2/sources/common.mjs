@@ -85,7 +85,8 @@ export function titleAllowed(title) {
   return TITLE_ALLOW_CN.test(text) || TITLE_ALLOW_EN.test(text);
 }
 
-import { normalizeCity, normalizeSalary, monthlyPay } from '../core/normalize.mjs';
+import { NORM_VERSION, normalizeCity, normalizeSalary, monthlyPay } from '../core/normalize.mjs';
+import { classifyDirection } from '../core/direction.mjs';
 
 /**
  * 统一的一条岗位。所有源都必须产出这个形状。
@@ -100,6 +101,7 @@ import { normalizeCity, normalizeSalary, monthlyPay } from '../core/normalize.mj
 export function makeLead({ sourceId, jobId, company, title, city = '', salary = '', url = '', channel = '官网', kind = 'campus', postedAt = null, jd = '' }) {
   const place = normalizeCity(city);
   const pay = normalizeSalary(salary);
+  const direction = classifyDirection(String(title ?? ''), String(jd ?? ''));
   return {
     key: `${sourceId}:${jobId}`,
     sourceId: String(sourceId),
@@ -108,11 +110,13 @@ export function makeLead({ sourceId, jobId, company, title, city = '', salary = 
     city: String(city ?? ''),
     cities: place.cities,
     // 归一化规则的版本号：规则变了要让老数据重算，否则新旧混在一起
-    normV: 4,
+    normV: NORM_VERSION,
     provinces: place.provinces,
     // 届别：标题里写了 `27届` / `2027届` 就抽出来，没写就是 null。
     // 「我该不该看这条」一半取决于它 —— 2027 届的校招岗对 2028 届就是废数据。
     cohort: cohortYear(String(title ?? '')),
+    // 岗位方向：产品/算法/后端/运营… 只靠标题，判不出就是 other
+    direction: direction.key,
     salary: String(salary ?? ''),
     pay,
     payMonthly: monthlyPay(pay),
