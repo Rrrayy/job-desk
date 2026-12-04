@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-356%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-358%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -381,7 +381,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**356 条，41 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**358 条，41 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -624,6 +624,18 @@ jobdesk restore <目录> --force     # 恢复；会先把当前状态再备份�
 ```
 
 这一整套都在 `.gitignore` 里——**你的画像和简历不会进版本库**。
+
+## 页面会自动重连
+
+服务是本地进程，改代码、重新打包、换端口都会让它重启，**已经打开的页面在那一刻就断开了**。
+所以前端有个轻量看护：
+
+- 平时每 30 秒探一次 `GET /api/ping`（不读任何数据文件，几毫秒返回）
+- 断开后改成每 3 秒探一次，底部出现一条横幅：「连接断开了，正在自动重连…」
+- 探通的那一刻，自动清掉缓存数据、重新拉 `/api/state` 与当前页数据、重新渲染
+- 切到后台标签页时暂停探活，切回来立刻探一次
+
+也就是说：服务重启后，你**不用刷新页面**，它自己会恢复。
 
 ## 升级会不会动我的数据
 

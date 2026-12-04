@@ -257,6 +257,13 @@ export function startServer({ port = 5178, logFile, dataDir }) {
         }
       }
 
+      if (req.method === 'GET' && url.pathname === '/api/ping') {
+        // 最轻的探活：不读事件、不读岗位池，只证明「服务活着」。
+        // 前端靠它判断「服务是不是刚重启过」，然后自动把数据重新拉一遍。
+        json(res, 200, { ok: true, at: new Date().toISOString() });
+        return;
+      }
+
       if (req.method === 'GET' && url.pathname === '/api/state') {
         json(res, 200, buildState(logFile));
         return;

@@ -1661,6 +1661,111 @@ function registerServiceWorker() {
   });
 }
 
+/* ------------------------------ 连接看护 ------------------------------ */
+
+/**
+ * 连接状态看护。
+ *
+ * 为什么需要：这是本机服务，改代码 / 重新打包 / 换端口都会让它重启。
+ * 已经打开的页面在那一刻就断开了 —— 用户看到的可能只是「读不到简报」，
+ * 或者一个看起来正常、其实数据不会刷新的界面。不自动恢复的话，只能靠人想起来刷新。
+ *
+ * 策略：
+ * · 连着的时候 30 秒探一次（几乎无成本），断了以后 3 秒探一次
+ * · 从「断」恢复到「通」的那一刻，把所有缓存数据清掉重拉、重新渲染
+ * · 页面在后台（切走标签）就暂停，别浪费电
+ */
+const PING_OK_INTERVAL = 30000;
+const PING_DOWN_INTERVAL = 3000;
+let connected = true;
+let pingTimer = null;
+let pingInFlight = false;
+
+/** 顶部那条「连接断开」提示；不需要时不占位。 */
+function ensureConnBanner() {
+  let banner = document.getElementById('conn-banner');
+  if (!banner) {
+    banner = el('div', { class: 'conn-banner', id: 'conn-banner' });
+    document.body.append(banner);
+  }
+  return banner;
+}
+
+function setConnected(next) {
+  const banner = ensureConnBanner();
+  if (next === connected) {
+    banner.hidden = true;
+    banner.textContent = '';
+    return;
+  }
+
+  connected = next;
+  if (next) {
+    banner.hidden = true;
+    banner.textContent = '';
+    toast('已重新连接本地服务');
+  } else {
+    banner.hidden = false;
+    banner.textContent = '与本地服务的连接断开了（服务可能刚重启），正在自动重连…';
+  }
+}
+
+/** 探一次服务是否活着。用 /api/ping：不读任何数据文件。 */
+async function pingOnce() {
+  if (pingInFlight) return;
+  pingInFlight = true;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    const res = await fetch('/api/ping', { cache: 'no-store', signal: controller.signal });
+    clearTimeout(timer);
+    const ok = res.ok;
+    const wasDown = !connected;
+    setConnected(ok);
+
+    // 刚刚恢复：把可能过期的数据全部丢掉重拉
+    if (ok && wasDown) {
+      leadsState = null;
+      dailyState = null;
+      healthState = null;
+      try {
+        state = await api('/api/state');
+        for (const item of state.directions ?? []) directionLabels.set(item.key, item.label);
+      } catch {
+        /* 还是不行就等下一轮 */
+        return;
+      }
+      render();
+    }
+  } catch {
+    setConnected(false);
+  } finally {
+    pingInFlight = false;
+    schedulePing();
+  }
+}
+
+function schedulePing() {
+  if (pingTimer) clearTimeout(pingTimer);
+  if (document.hidden) return; // 切到后台就停，回来时再接着探
+  pingTimer = setTimeout(pingOnce, connected ? PING_OK_INTERVAL : PING_DOWN_INTERVAL);
+  // 浏览器里 setTimeout 返回数字（没有 unref）；Node 里返回 Timeout。
+  // 测试跑在 Node 下，不 unref 的话这个定时器会让进程一直不退出。
+  pingTimer?.unref?.();
+}
+
+/**
+ * 启动看护。除了定时探活，还在页面重新可见、网络恢复时立刻探一次 ——
+ * 这几种时机用户最可能正盯着界面等它恢复。
+ */
+function startConnectionWatch() {
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) pingOnce();
+  });
+  globalThis.addEventListener?.('online', () => pingOnce());
+  schedulePing();
+}
+
 async function boot() {
   try {
     state = await api('/api/state');
@@ -1681,3 +1786,4 @@ async function boot() {
 
 registerServiceWorker();
 boot();
+startConnectionWatch();

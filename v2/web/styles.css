@@ -254,6 +254,23 @@ kbd {
 .empty b { display: block; color: var(--text-2); font-weight: 560; margin-bottom: 4px; }
 .empty .btn { margin-top: 14px; }
 
+/* 连接断开时的顶部横幅：只在断的时候出现，恢复后自己消失 */
+.conn-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 60;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warn, #f0b429) 18%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--warn, #f0b429) 45%, transparent);
+  color: var(--text);
+  font-size: 12.5px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.conn-banner[hidden] { display: none; }
+
 /* 加载失败：说清是什么坏了，并给一个真能点的重试 */
 .load-error .load-error-title { font-size: 14px; font-weight: 600; color: var(--text); margin-bottom: 6px; }
 .load-error .load-error-detail {

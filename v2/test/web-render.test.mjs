@@ -514,6 +514,50 @@ test('岗位池：服务挂了也能重试恢复', async () => {
   dom.cleanup();
 });
 
+test('自动重连：服务恢复后自己把数据拉回来，不用手动刷新', async () => {
+  const { root, dom, calls } = await loadApp({ view: 'daily', failPaths: ['/api/digest', '/api/ping'] });
+
+  // 一开始就不通：错误界面在
+  assert.match(root.textContent, /读不到简报/);
+
+  // 探活一次（真实场景是定时器到点、或页面重新可见）→ 横幅应该出现
+  dom.document.dispatch('visibilitychange');
+  await new Promise((resolve) => setTimeout(resolve, 40));
+
+  const banner = dom.document.getElementById('conn-banner');
+  assert.ok(banner, '应该有一个连接状态横幅');
+  assert.match(banner.textContent ?? '', /连接断开|正在自动重连/, `横幅内容：「${banner.textContent}」`);
+
+  // 服务回来了：让 ping 与 digest 都成功
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    const path = String(url);
+    if (path.includes('/api/ping')) return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    if (path.includes('/api/digest')) return { ok: true, status: 200, json: async () => ({ markdown: '# 自愈成功\n\n正文', stats: { newLeads: 1, todo: 0 } }) };
+    if (path.includes('/api/state')) return { ok: true, status: 200, json: async () => ({ ...STATE }) };
+    if (path.includes('/api/leads')) return { ok: true, status: 200, json: async () => LEADS };
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+
+  // 再探一次 → 自动恢复
+  dom.document.dispatch('visibilitychange');
+  await new Promise((resolve) => setTimeout(resolve, 80));
+
+  assert.match(root.textContent, /自愈成功/, '恢复后要自动渲染出正文，不需要用户点任何东西');
+  assert.match(banner.textContent ?? '', /^$/, '横幅要自己消失');
+  dom.cleanup();
+});
+
+test('自动重连：一直不通时横幅保留，但不会把页面弄崩', async () => {
+  const { root, dom } = await loadApp({ view: 'daily', failPaths: ['/api/digest', '/api/ping'] });
+  dom.document.dispatch('visibilitychange');
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  const banner = dom.document.getElementById('conn-banner');
+  assert.match(banner.textContent ?? '', /正在自动重连/);
+  assert.match(root.textContent, /读不到简报/, '错误界面还在，但页面没崩');
+  dom.cleanup();
+});
+
 test('岗位池页：方向与城市下拉框从数据里生成', async () => {
   const { root, dom } = await loadApp({ view: 'jobs' });
   const selects = root.findAll((node) => node.tagName === 'SELECT');

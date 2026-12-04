@@ -212,11 +212,34 @@ class El {
 }
 
 /** 装一个假 document，返回 { document, window } 以及拿元素的入口。 */
+/** 在假 DOM 里按 id 找节点（深度优先）。浏览器里就是这行为，不能只会凭空造节点。 */
+function findById(node, id) {
+  if (!node) return null;
+  if (node.id === id) return node;
+  for (const child of node.children ?? []) {
+    const hit = findById(child, id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 export function installDom() {
   const ids = new Map();
+  /**
+   * document 上的事件处理器。
+   *
+   * 需要它是因为「连接看护」靠 visibilitychange / online 触发探活 ——
+   * 如果 addEventListener 还是空壳，这条逻辑在测试里永远跑不到。
+   */
+  const handlers = new Map();
+  const body = new El('body');
   const document = {
     createElement: (tag) => new El(tag),
     getElementById: (id) => {
+      // 先找真实挂在 body 上的节点（页面里动态创建的那些），
+      // 找不到再按需造一个 —— 这样 index.html 里的静态 id 也能用。
+      const live = findById(body, id);
+      if (live) return live;
       if (!ids.has(id)) {
         const node = new El('div');
         node.id = id;
@@ -226,17 +249,28 @@ export function installDom() {
     },
     querySelector: () => null,
     querySelectorAll: () => [],
-    addEventListener: () => {},
-    body: new El('body'),
+    addEventListener: (type, handler) => {
+      if (!handlers.has(type)) handlers.set(type, []);
+      handlers.get(type).push(handler);
+    },
+    /** 测试用：派发一个 document 事件，跑所有处理器。 */
+    dispatch: (type) => {
+      for (const handler of handlers.get(type) ?? []) handler({ type });
+    },
+    hidden: false,
+    body,
     documentElement: new El('html'),
   };
   const window = {
-    addEventListener: () => {},
+    addEventListener: (type, handler) => {
+      if (!handlers.has(type)) handlers.set(type, []);
+      handlers.get(type).push(handler);
+    },
     matchMedia: () => ({ matches: false, addEventListener: () => {} }),
     location: { hash: '' },
     localStorage: { getItem: () => null, setItem: () => {} },
   };
-  return { document, window, ids };
+  return { document, window, ids, dispatch: (type) => document.dispatch(type) };
 }
 
 /** 把假 DOM 装到全局，返回清理函数。 */
