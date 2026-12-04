@@ -197,12 +197,63 @@ function renderToday() {
   const wrap = el('div');
   const total = due.length + follow.length + silence.length;
 
+  // 顶部先说清「待办是什么」——这三个词以前没有任何解释，
+  // 空着的时候又只说一句「去追问」，人会看不懂这一页到底在管什么。
+  wrap.append(
+    el('div', { class: 'today-intro' }, [
+      el('p', { class: 'today-lead', text: '这一页只回答一件事：今天该动哪几家。' }),
+      el('p', {
+        class: 'hint-line',
+        text: '它不是岗位池，是从你的投递记录里算出来的——三类，按该动手的紧迫度排。',
+      }),
+      el('div', { class: 'today-legend' }, [
+        legendItem('bad', '快到点', '你给这条投递设了时间点（笔试截止 / 面试时间），3 天内到期'),
+        legendItem('warn', '面试中 · 该跟进', '已经进到面试，但有一阵没消息了——该发一句追问'),
+        legendItem('', '投出去没动静', '已投或测评中，7 天没有任何活动——催一次，或者放弃'),
+      ]),
+    ]),
+  );
+
   if (!total) {
-    return el('div', { class: 'empty' }, [
-      el('b', { text: '今天没有待办' }),
-      el('span', { text: '要么去岗位池记一条新的，要么去追问一家沉默的。' }),
-      el('button', { class: 'btn', text: '打开岗位池', onclick: () => switchView('jobs') }),
-    ]);
+    // 有投递但没有待办时，把「下一次什么时候会冒出来」算给用户看。
+    // 不然看到「没有待办」会以为这一页没在工作。
+    const silenceDays = state.settings?.silenceDays ?? 7;
+    const waiting = state.apps
+      .filter((app) => app.status === 'applied' || app.status === 'screening')
+      .map((app) => ({ app, quiet: daysSince(app.appliedAt || app.lastEventAt), left: silenceDays - daysSince(app.appliedAt || app.lastEventAt) }))
+      .filter((item) => item.left > 0)
+      .sort((a, b) => a.left - b.left);
+
+    wrap.append(
+      el('div', { class: 'empty' }, [
+        el('b', { text: state.apps.length ? '今天没有要动的' : '还没有任何投递记录' }),
+        el('span', {
+          text: state.apps.length
+            ? '三类待办都是空的——眼下既没有快到期的，也没有该催的。'
+            : '记一条投递之后，这一页才会开始显示「该跟进谁」。',
+        }),
+        waiting.length
+          ? el('div', { class: 'waiting' }, [
+              el('span', { class: 'hint-line', text: '正在等回音：' }),
+              ...waiting.slice(0, 3).map((item) =>
+                el('div', { class: 'waiting-row' }, [
+                  el('b', { text: item.app.company }),
+                  el('span', { text: item.app.title }),
+                  el('span', {
+                    class: 'pill',
+                    text: item.quiet === 0 ? `今天投的，${item.left} 天后没回音会提醒你` : `投了 ${item.quiet} 天，还有 ${item.left} 天` ,
+                  }),
+                ]),
+              ),
+            ])
+          : null,
+        el('div', { class: 'empty-acts' }, [
+          el('button', { class: 'btn primary', text: '记一条岗位', onclick: () => dialog.showModal() }),
+          el('button', { class: 'btn', text: '去岗位池逛逛', onclick: () => switchView('jobs') }),
+        ]),
+      ]),
+    );
+    return wrap;
   }
 
   const groups = [
@@ -223,6 +274,15 @@ function renderToday() {
     );
   }
   return wrap;
+}
+
+/** 图例的一行：色点 + 名字 + 一句人话解释。 */
+function legendItem(tone, name, explain) {
+  return el('div', { class: 'legend-item' }, [
+    el('i', { class: `dot ${tone}` }),
+    el('b', { text: name }),
+    el('span', { text: explain }),
+  ]);
 }
 
 /* ------------------------------ 看板 ------------------------------ */

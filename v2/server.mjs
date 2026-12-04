@@ -74,7 +74,18 @@ export function buildState(logFile, silenceDays = 7) {
   const { events, bad } = readEvents(logFile);
   const apps = fold(events);
   const data = snapshot(events, apps, { now: new Date().toISOString(), silenceDays });
-  return { ...data, bad, states: STATES, labels: LABEL, edges: Object.fromEntries(STATES.map((s) => [s, nextStates(s)])), invariants: checkInvariants(apps), directions: [...DIRECTIONS.map(({ key, label }) => ({ key, label })), { key: 'other', label: '其他' }] };
+  return {
+    ...data,
+    bad,
+    states: STATES,
+    labels: LABEL,
+    edges: Object.fromEntries(STATES.map((s) => [s, nextStates(s)])),
+    invariants: checkInvariants(apps),
+    directions: [...DIRECTIONS.map(({ key, label }) => ({ key, label })), { key: 'other', label: '其他' }],
+    // 把「沉默几天算该催」告诉前端：空状态要说清「还差几天才会出现在这里」，
+    // 否则用户看到「没有待办」会以为这一页坏了。
+    settings: { silenceDays },
+  };
 }
 
 function readScores(dataDir) {

@@ -354,6 +354,30 @@ kbd {
 /* 阶段提示行：比普通说明更重要一级，单独给一点视觉重量 */
 .phase-line { margin: 0 0 6px; color: var(--accent); font-size: 12.5px; font-weight: 600; }
 
+/* ---- 今天页的开头说明：待办到底是什么 ---- */
+.today-intro { margin-bottom: 20px; }
+.today-lead { margin: 0 0 6px; font-size: 14px; color: var(--text); }
+.today-legend { display: grid; gap: 7px; margin-top: 12px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); }
+.legend-item { display: grid; grid-template-columns: auto 150px 1fr; align-items: baseline; gap: 9px; font-size: 12.5px; }
+.legend-item b { color: var(--text); font-weight: 600; }
+.legend-item span { color: var(--text-3); line-height: 1.55; }
+
+/* 空状态里的动作按钮 */
+.empty-acts { display: flex; gap: 9px; margin-top: 14px; flex-wrap: wrap; }
+
+/* 「正在等回音」：解释为什么现在没有待办 */
+.waiting { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); width: 100%; }
+.waiting .hint-line { margin: 0 0 8px; display: block; }
+.waiting-row { display: flex; align-items: center; gap: 9px; padding: 5px 0; font-size: 12.5px; }
+.waiting-row b { color: var(--text); font-weight: 600; }
+.waiting-row > span:not(.pill) { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.waiting-row .pill { margin-left: auto; flex: none; }
+
+@media (max-width: 720px) {
+  .legend-item { grid-template-columns: auto 1fr; }
+  .legend-item span { grid-column: 1 / -1; }
+}
+
 .chip {
   padding: 6px 11px; border-radius: 999px;
   border: 1px solid var(--line); background: transparent;

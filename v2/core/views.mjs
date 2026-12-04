@@ -33,8 +33,10 @@ export function isoDay(iso) {
 export function followUpScript(app, nowIso) {
   const quiet = daysBetween(app.lastEventAt, nowIso);
   const applied = app.appliedAt ? app.appliedAt.slice(0, 10) : '';
+  // 「投递贵司的岗位」比「投递『后端』」更像人话 —— 收件人知道自己在哪家公司
+  const what = app.company ? `贵司「${app.title}」` : `「${app.title}」`;
   const lines = [];
-  lines.push(applied ? `您好，我是 ${applied} 投递「${app.title}」的候选人。` : `您好，我是应聘「${app.title}」的候选人。`);
+  lines.push(applied ? `您好，我是 ${applied} 投递${what}的候选人。` : `您好，我是应聘${what}的候选人。`);
   if (app.rounds > 0) {
     lines.push(`上次面到第 ${app.rounds} 轮，想确认一下后续安排。`);
   } else if (quiet >= 14) {
