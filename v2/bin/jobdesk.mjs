@@ -35,7 +35,7 @@ import { scanAll } from '../sources/registry.mjs';
 import { parseImport } from '../sources/import.mjs';
 import { AiError, PRESETS, chat, loadAiConfig, saveAiConfig } from '../core/ai.mjs';
 import { buildScoreMessages, parseScore } from '../core/score.mjs';
-import { APPLIED_GATE, LABEL, STATES, canTransition, checkInvariants, fold, nextStates } from '../core/model.mjs';
+import { APPLIED_GATE, LABEL, STATES, canTransition, checkInvariants, fold, foldDetailed, nextStates } from '../core/model.mjs';
 import { daysBetween, followUpScript, funnel, snapshot, todayView } from '../core/views.mjs';
 
 const DATA_DIR = process.env.JOBDESK_DATA ?? resolve(process.cwd(), 'data');
@@ -560,7 +560,19 @@ function cmdReport({ flags }) {
 function cmdCheck() {
   const { apps, bad } = loadState();
   const problems = checkInvariants(apps);
+  const { skipped } = foldDetailed(readEvents(LOG_FILE).events);
   console.log(`事件 ${readEvents(LOG_FILE).events.length} 条，投递 ${apps.length} 条，坏行 ${bad}`);
+
+  // 被跳过的 capture 是「静默丢数据」的唯一入口（比如字段改名后老事件认不出）。
+  // 不算失败 —— 可能确实有无效记录 —— 但必须让人看见。
+  if (skipped.length) {
+    console.log(yellow(`  有 ${skipped.length} 条 capture 没能解析，这些投递不会出现：`));
+    for (const item of skipped.slice(0, 5)) {
+      console.log(dim(`    ${String(item.at).slice(0, 19)}  ${item.reason}`));
+    }
+    if (skipped.length > 5) console.log(dim(`    …还有 ${skipped.length - 5} 条`));
+  }
+
   if (problems.length) {
     for (const problem of problems) console.log(red(`  ${problem}`));
     process.exit(1);

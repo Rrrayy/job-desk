@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-347%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-352%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -381,7 +381,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**347 条，40 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**352 条，41 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -624,6 +624,39 @@ jobdesk restore <目录> --force     # 恢复；会先把当前状态再备份�
 ```
 
 这一整套都在 `.gitignore` 里——**你的画像和简历不会进版本库**。
+
+## 升级会不会动我的数据
+
+**不会。** 升级 = `npm run build:portable` 重新打包，只替换 `release/portable/`
+（代码 + 前端），`data/` 一个字节都不碰。实测：重新打包前后对 9 个关键数据文件做
+SHA256 比对，全部一致。
+
+而且数据是**只追加**的事件流（`data/events.jsonl`），代码从不改写历史行。
+即使某次写入中途失败，最坏是多一条坏行（`check` 会数出来），不会把已有记录弄没。
+
+### 真正的风险不在文件，在「新代码怎么读老事件」
+
+| 改动 | 影响 |
+| :--- | :--- |
+| 新增事件类型 | 安全。老代码认不出就忽略（效果不生效，但不破坏已有数据） |
+| 给事件加字段 | 安全 |
+| 给事件**改名/删字段** | ⚠️ 老事件会被跳过 —— 表现是「投递凭空少了几条」 |
+| 改 `lead.key` 格式 | ⚠️ 已有打分（`scores.json` 按 key 存）会对不上号 |
+
+后两种风险有防线：
+
+1. **`jobdesk check` 会报出被跳过的 capture**：不是静默丢失，而是明确告诉你
+   「有 N 条 capture 没能解析，这些投递不会出现」
+2. **`test/data-compat.test.mjs`** 把「读老数据」的语义钉死：老事件流、未知事件类型、
+   多出来的字段、字段改名，每种情况都有断言。谁破坏兼容，CI 立刻红
+3. **`jobdesk backup`** 随时留一份完整快照（含每个文件的 sha256）
+
+### 升级前想更稳妥
+
+```bash
+jobdesk backup      # 先留一份
+jobdesk check       # 确认现在没问题
+```
 
 ## 你的数据在哪，会不会被看到
 

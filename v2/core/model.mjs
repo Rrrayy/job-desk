@@ -72,17 +72,44 @@ export function nextStates(from) {
  * @param {Array<object>} events 按时间正序
  * @returns {Array<object>} 投递列表（按创建时间倒序）
  */
+/**
+ * 把事件流折叠成投递列表。
+ *
+ * 兼容性约定（升级时别破坏这些）：
+ * - **未知事件类型忽略，不报错**：老版本写的事件新代码认不出时不至于崩，
+ *   但那条事件的效果也会丢失 —— 所以新增类型可以，改名/删除不行。
+ * - **未知字段忽略**：给事件加字段是安全的。
+ * - **capture 缺 company/title 会被跳过**：这是唯一「静默丢数据」的地方，
+ *   所以用 foldDetailed() 能拿到被跳过的条数，check 会提示。
+ */
 export function fold(events) {
+  return foldDetailed(events).apps;
+}
+
+/**
+ * 同 fold，但把「被跳过的 capture」也报出来。
+ *
+ * 为什么需要：如果哪天字段改名（company → employer），老事件会一条条被静默跳过，
+ * 表现是「投递全没了」却没有任何报错。有这份诊断，至少能看见「N 条 capture 没解析出来」。
+ */
+export function foldDetailed(events) {
   const apps = new Map();
+  const skipped = [];
 
   for (const ev of events) {
     if (!ev || typeof ev !== 'object') continue;
 
     if (ev.type === 'capture') {
-      if (!ev.appId || !ev.data) continue;
+      if (!ev.appId || !ev.data) {
+        skipped.push({ at: ev.at ?? '', type: 'capture', reason: ev.appId ? '缺少 data' : '缺少 appId' });
+        continue;
+      }
       const company = String(ev.data.company ?? '').trim();
       const title = String(ev.data.title ?? '').trim();
-      if (!company || !title) continue;
+      if (!company || !title) {
+        skipped.push({ at: ev.at ?? '', type: 'capture', reason: '缺少公司或岗位名' });
+        continue;
+      }
       if (apps.has(ev.appId)) continue; // 重复 capture 不覆盖已有历史
 
       apps.set(ev.appId, {
@@ -133,7 +160,7 @@ export function fold(events) {
     }
   }
 
-  return [...apps.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  return { apps: [...apps.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)), skipped };
 }
 
 /** 不变量自检：任何时刻都该成立，测试里逐条压。 */
