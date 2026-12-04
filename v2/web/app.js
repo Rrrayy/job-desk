@@ -2050,6 +2050,20 @@ async function downloadExport({ id = '', markdown = '', format, filename = '简�
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * 推荐版式。
+ *
+ * 不在界面上让用户在三个版式里盲选 —— 先替他判断，并说明理由。
+ * 判断依据和 core/resume-layouts.mjs 里一致，只是这里只需粗略计数。
+ */
+function recommendLayoutFor(markdown) {
+  const entries = (String(markdown).match(/^###\s/gm) ?? []).length;
+  const chars = String(markdown).length;
+  if (entries >= 6 || chars > 1800) {
+    return { key: 'onepage', reason: `内容偏多（${entries} 段经历），投递版可能溢到第二页` };
+  }
+  return { key: 'apply', reason: '投递场景默认用单栏 —— 机器读得最准' };
+}
 /** 我的简历列表 + 编辑器。 */
 function renderMineSection() {
   const state = mineState ?? { limit: 5, used: 0, resumes: [] };
@@ -2062,13 +2076,19 @@ function renderMineSection() {
         item.importedFrom ? el('span', { class: 'pill', text: `来自 ${item.importedFrom}` }) : null,
       ]),
       el('div', { class: 'mine-meta', text: `${item.chars} 字　${String(item.updatedAt).slice(0, 10)}` }),
+      (() => {
+        const meta = (resumeLayouts?.layouts ?? []).find((layout) => layout.key === (item.layout ?? 'apply'));
+        if (!meta) return null;
+        // 双栏要提醒：好看，但投递系统可能读串行
+        return el('span', { class: `pill ${meta.atsSafe ? '' : 'warn'}`, text: meta.atsSafe ? meta.label : `${meta.label} · 投递慎用` });
+      })(),
       el('div', { class: 'spacer' }),
       el('button', {
         class: 'mini',
         text: '编辑',
         onclick: async () => {
           const detail = await api(`/api/resume/mine/one?id=${encodeURIComponent(item.id)}`);
-          mineEditing = { id: detail.id, title: detail.title, markdown: detail.markdown, layout: detail.layout ?? 'classic' };
+          mineEditing = { id: detail.id, title: detail.title, markdown: detail.markdown, layout: detail.layout ?? 'apply' };
           render();
         },
       }),
@@ -2159,6 +2179,11 @@ function renderMineSection() {
         el('div', { class: 'toolbar' }, [
           el('label', { class: 'settings-field' }, [
             el('span', { text: '版式' }),
+            (() => {
+              const rec = recommendLayoutFor(mineEditing.markdown);
+              const label = (resumeLayouts?.layouts ?? []).find((item) => item.key === rec.key)?.label ?? rec.key;
+              return el('span', { class: 'hint', text: `推荐：${label}（${rec.reason}）` });
+            })(),
             el('select', {
               class: 'select',
               'aria-label': '简历版式',
@@ -2168,7 +2193,7 @@ function renderMineSection() {
                 render();
               },
             }, (resumeLayouts?.layouts ?? []).map((item) =>
-              el('option', { value: item.key, text: item.label, selected: (mineEditing.layout ?? 'classic') === item.key }),
+              el('option', { value: item.key, text: item.label, selected: (mineEditing.layout ?? 'apply') === item.key }),
             )),
           ]),
           el('button', {
@@ -2182,11 +2207,11 @@ function renderMineSection() {
                 const res = await fetch('/api/resume/export', {
                   method: 'POST',
                   headers: { 'content-type': 'application/json' },
-                  body: JSON.stringify({ markdown: mineEditing.markdown, format: 'html', layout: mineEditing.layout ?? 'classic', inline: true }),
+                  body: JSON.stringify({ markdown: mineEditing.markdown, format: 'html', layout: mineEditing.layout ?? 'apply', inline: true }),
                 });
                 if (!res.ok) throw new Error('预览失败');
                 minePreview = await res.text();
-                minePreviewLayout = mineEditing.layout ?? 'classic';
+                minePreviewLayout = mineEditing.layout ?? 'apply';
               } catch (error) {
                 toast(error.message, true);
               }
@@ -2225,7 +2250,7 @@ function renderMineSection() {
                   id: mineEditing.id,
                   title: mineEditing.title,
                   markdown: mineEditing.markdown,
-                  layout: mineEditing.layout ?? 'classic',
+                  layout: mineEditing.layout ?? 'apply',
                 });
                 mineState = await loadMine();
                 toast('已保存');
@@ -2273,7 +2298,7 @@ function renderMineSection() {
               source: 'manual',
             });
             mineState = await loadMine();
-            mineEditing = { id: saved.resume.id, title: saved.resume.title, markdown: saved.resume.markdown };
+            mineEditing = { id: saved.resume.id, title: saved.resume.title, markdown: saved.resume.markdown, layout: saved.resume.layout ?? 'apply' };
             toast('已新建');
           } catch (error) {
             toast(error.message, true);

@@ -182,25 +182,26 @@ test('导出 PDF：本机有浏览器时产出真正的 PDF；没有时明确报
 test('版式：接口能列出版式清单，导出按简历自己的版式走', async () => {
   await withServer(async ({ base }) => {
     const layouts = await (await fetch(`${base}/api/resume/layouts`)).json();
-    assert.ok(layouts.layouts.length >= 4);
-    assert.ok(layouts.layouts.some((item) => item.key === 'sidebar' && item.atsSafe === false));
+    assert.equal(layouts.layouts.length, 3, '三个场景版就够了');
+    assert.ok(layouts.layouts.some((item) => item.key === 'showcase' && item.atsSafe === false), '双栏要标 ATS 慎用');
+    assert.ok(layouts.layouts.some((item) => item.key === 'apply'), '要包含投递版');
 
     const added = await (await post(base, '/api/resume/mine', {
       title: '双栏版',
       markdown: '# 示例同学\n\n## 项目经历\n### 甲\n- 一条',
-      layout: 'sidebar',
+      layout: 'showcase',
     })).json();
-    assert.equal(added.resume.layout, 'sidebar');
+    assert.equal(added.resume.layout, 'showcase');
 
     const html = await post(base, '/api/resume/export', { id: added.resume.id, format: 'html', inline: true });
     assert.equal(html.status, 200);
     assert.match(String(html.headers.get('content-type')), /text\/html/);
-    assert.match(await html.text(), /layout-sidebar/);
+    assert.match(await html.text(), /layout-showcase/);
 
     // 改版式
-    await post(base, '/api/resume/mine/update', { id: added.resume.id, layout: 'timeline' });
+    await post(base, '/api/resume/mine/update', { id: added.resume.id, layout: 'onepage' });
     const detail = await (await fetch(`${base}/api/resume/mine/one?id=${added.resume.id}`)).json();
-    assert.equal(detail.layout, 'timeline');
+    assert.equal(detail.layout, 'onepage');
   });
 });
 
