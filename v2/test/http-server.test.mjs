@@ -164,6 +164,34 @@ test('并发写入：20 条同时打进来，一条都不能丢', async () => {
   });
 });
 
+test('GET /api/gone 返回已下线岗位（含挂了多久）', async () => {
+  await withServer(async ({ base, dir }) => {
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    mkdirSync(join(dir, 'leads'), { recursive: true });
+    // 池子里只有 a:1；生命周期表里还有一条 a:2 最后见到早于本轮，属于已下线
+    writeFileSync(
+      join(dir, 'leads', 'latest.json'),
+      JSON.stringify({ generatedAt: '2026-12-02T00:00:00.000Z', sources: [], total: 1, leads: [{ key: 'a:1', sourceId: 'demo', company: '甲', title: '后端', city: '南京', salary: '', url: '', channel: '', kind: '' }] }),
+      'utf8',
+    );
+    writeFileSync(
+      join(dir, 'leads', 'lifecycle.json'),
+      JSON.stringify({
+        'a:1': { first: '2026-12-01T00:00:00.000Z', last: '2026-12-02T00:00:00.000Z', runs: 2, company: '甲', title: '后端', city: '南京' },
+        'a:2': { first: '2026-11-01T00:00:00.000Z', last: '2026-12-01T00:00:00.000Z', runs: 5, company: '乙', title: 'C++ 校招', city: '上海' },
+      }),
+      'utf8',
+    );
+
+    const res = await fetch(`${base}/api/gone`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.leads.length, 1);
+    assert.equal(body.leads[0].company, '乙');
+    assert.equal(body.leads[0].runs, 5);
+  });
+});
+
 test('安全：未知路径返回 JSON 404，不是目录列表或栈', async () => {
   await withServer(async ({ base }) => {
     const res = await fetch(`${base}/不存在的路径`);

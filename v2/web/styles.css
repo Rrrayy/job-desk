@@ -316,6 +316,21 @@ kbd {
 .search input { flex: 1; border: none; background: none; outline: none; font-size: 13px; }
 .search input::placeholder { color: var(--text-3); }
 
+.text-input {
+  padding: 6px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color var(--t);
+}
+.text-input:focus { border-color: var(--accent); }
+.text-input::placeholder { color: var(--text-3); }
+
+.hint-line { margin: 0 0 12px; color: var(--text-3); font-size: 12px; }
+
 .chip {
   padding: 6px 11px; border-radius: 999px;
   border: 1px solid var(--line); background: transparent;

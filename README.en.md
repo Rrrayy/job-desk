@@ -11,7 +11,7 @@
 [Quick start](#quick-start) · [Sources](#seven-sources) · [Why events](#why-events-instead-of-a-status-field) · [Trade-offs](#trade-offs) · [MCP](#mcp) · [Limitations](#limitations)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-221%20passing-3ecf8e?style=flat-square)](#tests)
+[![tests](https://img.shields.io/badge/tests-222%20passing-3ecf8e?style=flat-square)](#tests)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#zero-dependencies-is-a-choice)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -134,7 +134,7 @@ Every item has a cost; none of these are "best practice".
 npm test          # = node --test "test/*.test.mjs"
 ```
 
-**221 tests, 21 files, ~0.5 s.** No mocking framework, just `node:test`.
+**222 tests, 21 files, ~0.5 s.** No mocking framework, just `node:test`.
 
 They cover the places where a bug is silent:
 

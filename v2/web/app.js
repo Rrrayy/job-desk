@@ -26,8 +26,14 @@ let state = null;
 let leadsState = null;
 let dailyState = null;
 let healthState = null;
+let goneState = null;
 let query = '';
 let jobFilter = 'all';
+/** 城市与薪资下限：与 CLI 的 --city / --min-pay 用同一套归一化字段。 */
+let cityFilter = '';
+let minPay = 0;
+/** 岗位池的两个视图：在招 / 已下线。 */
+let poolView = 'live';
 
 /** 一次把四份数据都刷新。避免「点了按钮之后有的地方更新了、有的还是旧的」。 */
 async function refreshAll() {
@@ -261,12 +267,52 @@ function filteredLeads() {
     if (jobFilter === 'new' && !lead.isNew) return false;
     if (jobFilter === 'intern' && lead.kind !== 'intern') return false;
     if (jobFilter === 'campus' && lead.kind !== 'campus') return false;
+
+    // 城市：用归一化后的 cities，「北京市」和「北京」是同一条
+    if (cityFilter.trim()) {
+      const wanted = cityFilter.split(/[,，]/).map((value) => value.trim()).filter(Boolean);
+      const cities = lead.cities ?? [];
+      const hit = cities.some((city) => wanted.some((want) => city.includes(want)));
+      if (!hit) return false;
+    }
+
+    // 薪资下限：按折合月薪比。没有薪资的岗位在这种筛选下不出现（README 里写明了）
+    if (minPay > 0 && (lead.payMonthly ?? 0) < minPay) return false;
+
     if (query) {
       const text = `${lead.company}${lead.title}${lead.city}`.toLowerCase();
       if (!text.includes(query.toLowerCase())) return false;
     }
     return true;
   });
+}
+
+/** 已下线的岗位（最后一轮没再出现）。 */
+function renderGone() {
+  const list = goneState?.leads ?? [];
+  if (!list.length) {
+    return el('div', { class: 'empty' }, [
+      el('b', { text: '没有下线的岗位' }),
+      el('span', { text: '要么只扫过一轮，要么它们都还在。' }),
+    ]);
+  }
+  const rows = el('div', { class: 'list' });
+  for (const item of list) {
+    rows.append(
+      el('div', { class: 'row' }, [
+        avatar(item.company),
+        el('div', { class: 'who' }, [el('b', { text: item.company }), el('span', { text: item.title })]),
+        el('div', { class: 'spacer' }),
+        item.city ? el('span', { class: 'pill', text: item.city }) : null,
+        el('span', { class: 'pill', text: `挂了 ${item.runs} 轮` }),
+        el('span', { class: 'pill', text: item.last.slice(0, 10) }),
+      ]),
+    );
+  }
+  return el('div', {}, [
+    el('p', { class: 'hint-line', text: `${list.length} 条已下线。「挂了 N 轮」= 它在池子里待过几轮——挂很久才下线，往往说明一直没招到人。` }),
+    rows,
+  ]);
 }
 
 function scorePanel(key) {
@@ -365,6 +411,38 @@ function renderJobs() {
     return el('div', { class: 'skeleton' }, [el('i'), el('i'), el('i'), el('i')]);
   }
 
+  // 顶部两个视图切换：在招 / 已下线
+  const views = el('div', { class: 'toolbar' }, [
+    el('button', {
+      class: `chip${poolView === 'live' ? ' on' : ''}`,
+      text: `在招 ${leadsState.total ?? leadsState.leads.length}`,
+      onclick: () => {
+        poolView = 'live';
+        render();
+      },
+    }),
+    el('button', {
+      class: `chip${poolView === 'gone' ? ' on' : ''}`,
+      text: goneState ? `已下线 ${goneState.leads.length}` : '已下线',
+      onclick: async () => {
+        if (!goneState) {
+          try {
+            goneState = await api('/api/gone');
+          } catch (error) {
+            toast(error.message, true);
+            return;
+          }
+        }
+        poolView = 'gone';
+        render();
+      },
+    }),
+  ]);
+
+  if (poolView === 'gone') {
+    return el('div', {}, [views, renderGone()]);
+  }
+
   const list = filteredLeads();
   const toolbar = el('div', { class: 'toolbar' }, [
     el('div', { class: 'search' }, [
@@ -389,6 +467,26 @@ function renderJobs() {
         },
       }),
     ),
+    el('input', {
+      class: 'text-input',
+      placeholder: '城市（北京,上海）',
+      value: cityFilter,
+      style: 'width:150px',
+      oninput: (event) => {
+        cityFilter = event.target.value;
+        render();
+      },
+    }),
+    el('input', {
+      class: 'text-input',
+      placeholder: '月薪 ≥',
+      value: minPay ? String(minPay) : '',
+      style: 'width:100px',
+      oninput: (event) => {
+        minPay = Number(event.target.value) || 0;
+        render();
+      },
+    }),
     el('div', { class: 'spacer' }),
     el('button', {
       class: 'btn',
@@ -401,6 +499,7 @@ function renderJobs() {
           const result = await postJson('/api/scan', {});
           leadsState = await api('/api/leads');
           state = await api('/api/state');
+          goneState = null;
           const failed = (result.report ?? []).filter((item) => !item.ok);
           toast(`抓取完成：本轮 ${result.scanned ?? 0} 条，新增 ${result.added ?? 0}${failed.length ? `，${failed.length} 个源失败` : ''}`);
           render();
@@ -413,15 +512,14 @@ function renderJobs() {
     }),
   ]);
 
-  return el('div', {}, [
-    toolbar,
-    leadsState.generatedAt
-      ? el('p', { class: 'page-sub', style: 'margin:0 0 12px;color:var(--text-3);font-size:12px' }, [
-          `上次抓取 ${leadsState.generatedAt.slice(0, 16).replace('T', ' ')} · 共 ${leadsState.total ?? list.length} 条 · 当前显示 ${list.length} 条`,
-        ])
-      : null,
-    renderJobList(),
-  ]);
+  const hint = [
+    leadsState.generatedAt ? `上次抓取 ${leadsState.generatedAt.slice(0, 16).replace('T', ' ')}` : '',
+    `共 ${leadsState.total ?? leadsState.leads.length} 条`,
+    `当前显示 ${list.length} 条`,
+    minPay > 0 ? '（按薪资筛时，没有薪资的岗位不会出现——只有 5% 的岗位带薪资）' : '',
+  ].filter(Boolean).join(' · ');
+
+  return el('div', {}, [views, toolbar, el('p', { class: 'hint-line', text: hint }), renderJobList()]);
 }
 
 function renderJobList() {
@@ -472,7 +570,36 @@ function renderFunnel() {
       : el('span', { text: '不变量全部成立 —— 投递日期只可能由「已投」这一步产生' }),
   ]);
 
-  return el('div', {}, [kpis, bars, health, offered ? el('p', { class: 'page-sub', text: `已有 ${offered} 个 Offer` }) : null]);
+  // 按来源的转化：数据早就在事件流里（每条 apply 带了 sourceId），只是之前没人算
+  const bySource = new Map();
+  for (const app of state.apps) {
+    const key = app.sourceId || '(未知来源)';
+    if (!bySource.has(key)) bySource.set(key, { key, total: 0, applied: 0, interviewed: 0 });
+    const entry = bySource.get(key);
+    entry.total += 1;
+    if (app.appliedAt) entry.applied += 1;
+    if (app.rounds > 0 || app.status === 'offer') entry.interviewed += 1;
+  }
+  const sourceRows = [...bySource.values()].sort((a, b) => b.applied - a.applied || b.total - a.total);
+
+  const sourceTable = sourceRows.length
+    ? el('section', { class: 'section' }, [
+        el('h2', { class: 'section-head' }, ['按来源的转化', el('span', { class: 'n', text: String(sourceRows.length) })]),
+        el('div', { class: 'rows' }, sourceRows.map((row) =>
+          el('div', { class: 'row' }, [
+            el('div', { class: 'who' }, [el('b', { text: row.key })]),
+            el('div', { class: 'spacer' }),
+            el('span', { class: 'pill', text: `记入 ${row.total}` }),
+            el('span', { class: 'pill', text: `已投 ${row.applied}` }),
+            el('span', { class: 'pill ok', text: `进面 ${row.interviewed}` }),
+            el('span', { class: 'pill', text: row.applied ? `${Math.round((row.interviewed / row.applied) * 100)}%` : '—' }),
+          ]),
+        )),
+        el('p', { class: 'hint-line', text: '面试率 = 进面 / 已投。样本小于 10 时不要当成结论。' }),
+      ])
+    : null;
+
+  return el('div', {}, [kpis, bars, health, sourceTable, offered ? el('p', { class: 'page-sub', text: `已有 ${offered} 个 Offer` }) : null]);
 }
 
 /* ------------------------------ 日报 ------------------------------ */

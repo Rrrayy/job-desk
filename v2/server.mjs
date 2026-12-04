@@ -20,6 +20,7 @@ import { fold, canTransition, LABEL, STATES, nextStates, checkInvariants } from 
 import { snapshot } from './core/views.mjs';
 import { buildDigest } from './core/digest.mjs';
 import { describeHealth, readHealth, summarizeHealth } from './store/health.mjs';
+import { readGone } from './store/lifecycle.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = join(HERE, 'web');
@@ -129,6 +130,12 @@ export function startServer({ port = 5178, logFile, dataDir }) {
         const summary = summarizeHealth(rounds);
         const entries = Object.values(summary).map((entry) => ({ ...entry, health: describeHealth(entry) }));
         json(res, 200, { rounds: rounds.length, from: rounds[0]?.at ?? null, to: rounds.at(-1)?.at ?? null, sources: entries });
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/gone') {
+        const { generatedAt } = readLeads(dataDir);
+        json(res, 200, { generatedAt, leads: readGone(dataDir, generatedAt) });
         return;
       }
 

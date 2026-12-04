@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-221%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-222%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -197,7 +197,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**221 条，21 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**222 条，21 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -244,6 +244,20 @@ v2/
 1. `web/` 不许有业务逻辑，不许写库——它只能渲染 `GET /api/state` 拿到的东西。
 2. 所有写操作都是「追加一条事件」，走同一个 `appendEvent`。
 3. `core/` 不许 import 任何 IO——所以它能用纯函数穷举测试。
+
+## 网页能做什么
+
+`jobdesk serve` 起的是**只读视图**，逻辑全在服务端。四个页面：
+
+| 页面 | 内容 |
+| :--- | :--- |
+| 今天 | 快到点 / 该跟进 / 沉默，带追问话术一键复制 |
+| 看板 | 每条投递走到哪一步，卡片上能直接迁移 |
+| 岗位池 | 在招 / **已下线** 两个视图；按方向、城市、折合月薪筛；一键打出分数、投出去 |
+| 日报 | 源健康（本轮 + 近 N 轮）+ 当日简报 |
+| 漏斗 | 漏斗图 + **按来源的转化**（哪个源值得刷） |
+
+城市与薪资筛的是**归一化后的字段**，所以「北京市」和「北京」是同一条，`--min-pay` 那套逻辑在网页上也成立。
 
 ## MCP：让 AI 直接调用
 
