@@ -405,11 +405,23 @@ function cmdCheck() {
 
 async function cmdServe({ flags }) {
   const { startServer } = await import('../server.mjs');
-  await startServer({
+  const { address } = await startServer({
     port: Number(flags.port ?? process.env.JOBDESK_PORT ?? 5178),
     logFile: LOG_FILE,
     dataDir: DATA_DIR,
   });
+
+  // --open：让桌面快捷方式能直接指向 node.exe。
+  // .cmd 启动器在 Windows 上会被 SmartScreen 提示「未知发布者」——
+  // 因为批处理文件没法签名。绕开的办法不是关防护，是别用 .cmd 当入口。
+  if (flags.open) {
+    const { spawn } = await import('node:child_process');
+    const viaCmd = process.platform === 'win32';
+    const command = viaCmd ? 'cmd' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+    // Windows 上必须走 `cmd /c start`：直接 spawn 一个 http URL 会被当文件名
+    const args = viaCmd ? ['/c', 'start', '', address] : [address];
+    spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  }
 }
 
 /**
@@ -1447,7 +1459,7 @@ async function main() {
   restore [目录] [--force]          恢复；默认拒绝覆盖已有数据
   mcp                               以 MCP stdio 服务运行（Claude Code / Codex / Cursor / Cline …）
   demo                              灌一批演示数据（全部虚构）
-  serve [--port 5178]               打开网页
+  serve [--port 5178] [--open]     打开网页（--open 顺带开浏览器）
 
 状态：${Object.values(LABEL).join(' / ')}
 数据目录：${DATA_DIR}（用 JOBDESK_DATA 覆盖）`);

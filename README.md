@@ -354,6 +354,21 @@ v2/
 2. 所有写操作都是「追加一条事件」，走同一个 `appendEvent`。
 3. `core/` 不许 import 任何 IO——所以它能用纯函数穷举测试。
 
+## 桌面快捷方式
+
+推荐做法是让快捷方式指向 **`cmd.exe`**，而不是 `open.cmd`：
+
+```
+目标：C:\Windows\System32\cmd.exe
+参数：/c cd /d <项目>\v2 && node bin\jobdesk.mjs serve --port 5178 --open
+```
+
+**为什么不用 `.cmd`**：批处理文件没有数字签名，Windows 每次启动都会弹
+「未知发布者 / 已保护你的电脑」。关掉 SmartScreen 是治标，改指向已签名的
+`cmd.exe` 才是治本——命令行里直接带 `node bin\jobdesk.mjs serve --open` 效果一样。
+
+`open.cmd` 保留给需要 `JOBDESK_NO_BROWSER` 的冒烟测试用。
+
 ## 网页能做什么
 
 `jobdesk serve` 起的是**只读视图**，逻辑全在服务端。四个页面：
