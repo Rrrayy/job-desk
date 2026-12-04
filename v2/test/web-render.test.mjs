@@ -215,6 +215,26 @@ test('日历页：同一天投了 4 条，就要能看到这 4 条', async () =>
   dom.cleanup();
 });
 
+test('日历页：翻月后选中日也跟着进新月份（面板不能停在看不见的旧日期）', async () => {
+  const { root, dom } = await loadApp({ view: 'calendar' });
+  const head = root.byClass('cal-head')[0];
+  const next = head.findAll((node) => node.textContent === '›')[0];
+  assert.ok(next, '应有下一月按钮');
+  next.click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const panel = root.byClass('cal-day-panel')[0];
+  const title = root.byClass('cal-title')[0].textContent;
+  const monthMatch = /(\d{4}) 年 (\d{1,2}) 月/.exec(title);
+  assert.ok(monthMatch, `月份标题应是「XXXX 年 X 月」，实际：${title}`);
+
+  const [, year, month] = monthMatch;
+  const dayMatch = /(\d{1,2}) 月 (\d{1,2}) 日/.exec(panel.textContent);
+  assert.ok(dayMatch, `面板应显示具体日期，实际：${panel.textContent.slice(0, 60)}`);
+  assert.equal(dayMatch[1], String(Number(month)), `面板月份应与网格一致：网格 ${year}-${month}，面板 ${dayMatch[1]} 月`);
+  dom.cleanup();
+});
+
 test('岗位池页：方向与城市下拉框从数据里生成', async () => {
   const { root, dom } = await loadApp({ view: 'jobs' });
   const selects = root.findAll((node) => node.tagName === 'SELECT');

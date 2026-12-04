@@ -344,6 +344,14 @@ function cmdTodo({ positional, flags }) {
       console.error(red(`找不到待办：${id}`));
       process.exit(1);
     }
+    if (target.doneAt) {
+      console.log(dim(`「${target.title}」早就完成了（${target.doneAt.slice(0, 10)}）`));
+      return;
+    }
+    if (target.droppedAt) {
+      console.error(red(`「${target.title}」已经被删掉了`));
+      process.exit(1);
+    }
     appendEvent(LOG_FILE, { type: 'todoDone', todoId: target.id }, nowIso());
     console.log(`${green('已完成')} ${target.title}`);
     return;
@@ -359,6 +367,14 @@ function cmdTodo({ positional, flags }) {
     const target = todos.find((todo) => todo.id === id || todo.id.startsWith(id));
     if (!target) {
       console.error(red(`找不到待办：${id}`));
+      process.exit(1);
+    }
+    if (target.droppedAt) {
+      console.log(dim(`「${target.title}」已经删过了`));
+      return;
+    }
+    if (target.doneAt) {
+      console.error(red(`「${target.title}」已经完成，不能再删`));
       process.exit(1);
     }
     appendEvent(LOG_FILE, { type: 'todoDrop', todoId: target.id }, nowIso());
@@ -713,7 +729,16 @@ async function cmdScan({ flags }) {
   const only = flags.only ? String(flags.only).split(',').map((s) => s.trim()).filter(Boolean) : undefined;
   console.log(dim(`扫描 ${only ? only.join(' / ') : '全部源'} …\n`));
 
-  const { leads, report } = await scanAll({ only, allLocations: Boolean(flags['all-locations']) });
+  // 源名写错、全源失败都不能变成「一整页栈」或「静默清空池子」。
+  // 这两类错误是用户最容易踩的（敲错一个字母），必须给一句能照做的话。
+  let leads;
+  let report;
+  try {
+    ({ leads, report } = await scanAll({ only, allLocations: Boolean(flags['all-locations']) }));
+  } catch (error) {
+    console.error(red(String(error?.message ?? error)));
+    process.exit(1);
+  }
   for (const item of report) {
     const mark = item.ok ? green('✔') : red('✖');
     const extra = item.ok
@@ -723,7 +748,13 @@ async function cmdScan({ flags }) {
     if (item.warning) console.log(`    ${yellow(`⚠ ${item.warning}`)}`);
   }
 
-  const result = commitScan(DATA_DIR, leads, { report });
+  let result;
+  try {
+    result = commitScan(DATA_DIR, leads, { report });
+  } catch (error) {
+    console.error(red(String(error?.message ?? error)));
+    process.exit(1);
+  }
   console.log('');
   // 「本轮」和「池子」是两个数，混着说会误导：只扫一个源时，池子里其它源的岗位还在。
   const dedupeNote = result.received > result.scanned ? `（去重前 ${result.received} 条）` : '';

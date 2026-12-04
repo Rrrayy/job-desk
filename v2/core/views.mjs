@@ -68,10 +68,16 @@ export function todayView(apps, { now, silenceDays = 7, dueWithin = 3 }) {
   for (const app of apps) {
     if (app.status === 'archived' || app.status === 'rejected' || app.status === 'withdrawn') continue;
 
+    // 排期（笔试/面试时间）与「该跟进 / 沉默」的关系：
+    // · 未来还有排期 → 它是当前的行动项，不再重复催（原来的 continue 是对的）
+    // · 排期已经过期 → 不能继续挡住提醒，否则这条投递永远不会被催
+    //   （审计发现的缺陷：过期 due 让人永远停在「快到点」里）
     if (app.due) {
       const left = daysBetween(isoDay(now), app.due);
-      if (left <= dueWithin) due.push({ ...app, daysLeft: left });
-      continue;
+      if (left >= 0) {
+        if (left <= dueWithin) due.push({ ...app, daysLeft: left });
+        continue;
+      }
     }
 
     if (app.status === 'interviewing' || app.status === 'offer') {

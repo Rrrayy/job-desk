@@ -129,12 +129,19 @@ export function readJd(dataDir, key) {
 export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), report = [] } = {}) {
   const { latest, seen: seenFile } = paths(dataDir);
 
-  // 只扫了一部分源时，**没扫的那些源的岗位必须原样保留**。
-  // 不这么做的话，`scan --only kuaishou` 会把美团、北森、Moka 的岗位从池子里抹掉 ——
-  // 实测踩过：只想快速刷一个源，结果池子从 1974 条掉到 620 条，而且没有任何提示。
-  const scannedIds = new Set(report.map((item) => item.id).filter(Boolean));
+  // 只把「本轮确实成功抓完」的源从旧池中替换。
+  // 两个致命边界要分开：
+  // 1. `--only typo` → targets/report 为空：这是无效扫描，不能当全量成功清空池子。
+  // 2. 某源 `ok:false` → 保留这个源的旧岗位；站点临时故障不能让岗位消失。
+  const successfulIds = new Set(report.filter((item) => item.ok === true && item.id).map((item) => item.id));
   const previous = readLeads(dataDir).leads ?? [];
-  const kept = scannedIds.size ? previous.filter((lead) => lead.sourceId && !scannedIds.has(lead.sourceId)) : [];
+  // 失败源和根本没扫到的源都保留历史；只替换成功完成的源。
+  const kept = previous.filter((lead) => !successfulIds.has(lead.sourceId));
+
+  // 有 report 但无成功源（无效 --only 或全源失败），拒绝写盘，避免破坏已有池子。
+  if (report.length > 0 && successfulIds.size === 0) {
+    throw new Error('本轮没有任何成功的数据源；保留现有岗位池，不覆盖。请检查 --only 源名或网络连接。');
+  }
 
   // 这一轮自己的去重结果要先算出来：rawLeads 里有跨源重复（同一岗位在多个平台发布），
   // 「本轮抓到 N 条」如果说的是去重前的数，就会出现「本轮 2095、池子 1995」这种自相矛盾。
@@ -187,7 +194,7 @@ export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), 
   appendHealth(dataDir, report, { at: now });
 
   // 生命周期：记「第一次/最后一次见到」，用来算下线与久挂
-  const lifecycle = trackLifecycle(dataDir, leads, { now, scannedSourceIds: [...scannedIds] });
+  const lifecycle = trackLifecycle(dataDir, leads, { now, scannedSourceIds: [...successfulIds] });
 
   return {
     // 本轮收到的原始条数（去重前）

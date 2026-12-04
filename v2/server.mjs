@@ -11,7 +11,7 @@ import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appendEvent, newId, readEvents } from './store/log.mjs';
+import { appendEvent, appendEvents, newId, readEvents } from './store/log.mjs';
 import { commitScan, readLeads } from './store/leads.mjs';
 import { scanAll } from './sources/registry.mjs';
 import { AiError, chat, loadAiConfig } from './core/ai.mjs';
@@ -297,12 +297,15 @@ export function startServer({ port = 5178, logFile, dataDir }) {
           json(res, 400, { error });
           return;
         }
-        appendEvent(logFile, body);
-        // `applied: true` 表示「这条我已经在别处投出去了」——一次性把两件事都记下来。
-        // 分两个请求做也能work，但中间失败会留下一条「在收件箱里、其实已经投了」的脏状态。
-        if (body.type === 'capture' && body.applied === true) {
-          appendEvent(logFile, { type: 'transition', appId: body.appId, from: 'inbox', to: 'applied' });
-        }
+        const records = body.type === 'capture' && body.applied === true
+          ? [
+              { ...body, at: new Date().toISOString() },
+              { at: new Date().toISOString(), type: 'transition', appId: body.appId, from: 'inbox', to: 'applied' },
+            ]
+          : [{ ...body, at: body.at ?? new Date().toISOString() }];
+        // 两条事件先序列化，再通过 appendEvents 单次同步写入；不能出现只写了 capture、
+        // transition 因 IO 错误没写的半状态。
+        appendEvents(logFile, records);
         json(res, 200, buildState(logFile));
         return;
       }
@@ -367,10 +370,20 @@ export function validateEvent(body, logFile) {
     if (!body.todoId) return 'todo 需要 todoId';
     const parsed = parseTodo(body.data ?? {});
     if (parsed.error) return parsed.error;
+    const { events } = readEvents(logFile);
+    if (foldTodos(events).some((item) => item.id === body.todoId)) return `todoId 已存在：${body.todoId}`;
     return null;
   }
   if (body.type === 'todoDone' || body.type === 'todoDrop' || body.type === 'todoEdit') {
     if (!body.todoId) return `${body.type} 需要 todoId`;
+    const { events } = readEvents(logFile);
+    const todo = foldTodos(events).find((item) => item.id === body.todoId);
+    if (!todo) return `找不到待办：${body.todoId}`;
+    if (todo.doneAt || todo.droppedAt) return `待办「${todo.title}」已经结束，不能再改`;
+    if (body.type === 'todoEdit') {
+      const parsed = parseTodo({ ...todo, ...(body.data ?? {}) });
+      if (parsed.error) return parsed.error;
+    }
     return null;
   }
 
@@ -379,6 +392,8 @@ export function validateEvent(body, logFile) {
     const title = String(body.data?.title ?? '').trim();
     if (!company || !title) return '公司名和岗位名不能都空';
     if (!body.appId) return 'capture 需要 appId';
+    const { events } = readEvents(logFile);
+    if (fold(events).some((app) => app.id === body.appId)) return `appId 已存在：${body.appId}`;
     return null;
   }
   if (body.type === 'transition') {

@@ -53,3 +53,15 @@ test('沉默项自带话术，快到点的不带', () => {
   assert.equal(view.due.length, 1);
   assert.equal(view.due[0].script, undefined);
 });
+
+test('过期截止日不能吞掉沉默提醒（due 与 silence 是两个独立维度）', () => {
+  const apps = fold([
+    { type: 'capture', appId: 'a1', at: '2026-11-01T09:00:00.000Z', data: { company: '逾期公司', title: '后端' } },
+    { type: 'transition', appId: 'a1', to: 'applied', at: '2026-11-01T09:00:00.000Z' },
+    // 截止日已经过了两个月
+    { type: 'schedule', appId: 'a1', data: { at: '2026-10-01' }, at: '2026-09-01T09:00:00.000Z' },
+  ]);
+  const view = todayView(apps, { now: NOW, silenceDays: 7 });
+  assert.equal(view.due.length, 0, '过期的 due 不该再算「快到点」');
+  assert.equal(view.silence.length, 1, '该催还是要催 —— 不能因为有个过期截止日就不提醒');
+});

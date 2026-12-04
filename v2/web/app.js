@@ -457,6 +457,13 @@ function renderCalendar() {
   return el('div', {}, [head, grid, dayList]);
 }
 
+/** 投递日期要按本地日历日，不能 slice UTC 时间戳（上海凌晨会差一天）。 */
+function dayOfLocal(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso ?? '').slice(0, 10);
+  return todayISO(date);
+}
+
 /**
  * 把三类东西汇总成「日期 → 事项」。
  *
@@ -482,7 +489,7 @@ function collectCalendarItems() {
   for (const app of state.apps ?? []) {
     if (app.status === 'rejected' || app.status === 'withdrawn' || app.status === 'archived') continue;
     if (app.appliedAt) {
-      push(app.appliedAt.slice(0, 10), { kind: '投递', tone: 'ok', title: `${app.company} · ${app.title}` });
+      push(dayOfLocal(app.appliedAt), { kind: '投递', tone: 'ok', title: `${app.company} · ${app.title}` });
     }
     if (app.due) {
       push(app.due, { kind: '排期', tone: 'warn', title: `${app.company} · ${app.title}` });
@@ -500,6 +507,16 @@ function collectCalendarItems() {
 function shiftMonth(delta) {
   const next = new Date(calendarCursor.year, calendarCursor.month - 1 + delta, 1);
   calendarCursor = { year: next.getFullYear(), month: next.getMonth() + 1 };
+
+  // 选中日必须跟着进到新月份。原来只移 cursor 不动 selected：
+  // 网格显示 1 月，下方面板还停在 12 月某天，点「这一天加一件事」会建到看不见的日期上。
+  const day = Number(String(calendarSelected ?? todayISO()).slice(8, 10)) || 1;
+  const year = calendarCursor.year;
+  const month = calendarCursor.month;
+  // 目标月没有 31 号就落到月末（1/31 翻到 2 月应变成 2/28）
+  const lastDay = new Date(year, month, 0).getDate();
+  const safeDay = Math.min(day, lastDay);
+  calendarSelected = `${year}-${String(month).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
   render();
 }
 
@@ -536,7 +553,7 @@ function boardCard(app) {
   const quiet = daysSince(app.lastEventAt);
   const meta = el('div', { class: 'meta' });
   if (app.city) meta.append(el('span', { class: 'pill', text: app.city }));
-  if (app.appliedAt) meta.append(el('span', { class: 'pill', text: `投 ${app.appliedAt.slice(5, 10)}` }));
+  if (app.appliedAt) meta.append(el('span', { class: 'pill', text: `投 ${dayOfLocal(app.appliedAt).slice(5, 10)}` }));
   if (app.rounds) meta.append(el('span', { class: 'pill warn', text: `第 ${app.rounds} 轮` }));
   if (quiet >= 7 && app.status !== 'archived') meta.append(el('span', { class: 'pill', text: `静 ${quiet}d` }));
 
@@ -898,6 +915,9 @@ function renderJobs() {
       placeholder: '月薪 ≥ 元/月',
       value: minPay ? String(minPay) : '',
       style: 'width:110px',
+      // 重绘后把焦点与光标还回去，否则输一位数字就失焦（整页 replaceChildren 的副作用）
+      'data-focus-key': 'min-pay',
+      inputmode: 'numeric',
       oninput: (event) => {
         minPay = Number(event.target.value) || 0;
         render();
@@ -1216,10 +1236,30 @@ async function render() {
       view = renderToday();
   }
 
-  // 整页重绘会把滚动位置清零 —— 在日历上点一下格子就跳回顶部，非常像 bug
+  // 整页重绘会把滚动位置和焦点都清零。
+  // 滚动位置跳回顶部、以及「输一位数字就失焦」都是这么来的 ——
+  // 输入框被 replaceChildren 换成了新节点，键盘输入自然断掉。
   const scrollTop = window.scrollY ?? 0;
+  const active = document.activeElement;
+  const focusKey = active && active.dataset ? active.dataset.focusKey : null;
+  const caret = typeof active?.selectionStart === 'number' ? active.selectionStart : null;
+
   appEl.replaceChildren(view);
   renderChrome();
+
+  if (focusKey) {
+    const next = appEl.querySelector?.(`[data-focus-key="${focusKey}"]`) ?? null;
+    if (next) {
+      next.focus?.();
+      if (caret !== null && typeof next.setSelectionRange === 'function') {
+        try {
+          next.setSelectionRange(caret, caret);
+        } catch {
+          /* 不是文本输入就不设光标 */
+        }
+      }
+    }
+  }
   window.scrollTo?.(0, scrollTop);
 }
 

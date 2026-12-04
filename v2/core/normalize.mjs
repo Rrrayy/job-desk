@@ -22,7 +22,7 @@
  *
  * **改任何一个归一化/分类规则，都要把这里 +1。**
  */
-export const NORM_VERSION = 6;
+export const NORM_VERSION = 7;
 
 /** 直辖市：既是省也是市。 */
 const MUNICIPALITIES = new Set(['北京', '上海', '天津', '重庆']);
@@ -76,34 +76,59 @@ const ALIASES = new Map([
 /**
  * 城市归一化。
  *
- * @param {unknown} raw 原始城市字段（可能是 `北京市，上海市`、`深圳/北京`、`广东`、`Singapore (Remote)`）
+ * 招聘站地点常是复合串：`Beijing, China`、`Hybrid - Singapore`、`Remote - California`。
+ * 不能把国家/工作方式当城市，也不能拿任意英文词当城市（`N/A` 会被拆成 N 和 A）。
+ * 这里只接受：已知英文别名、中文地名、或显式「市/省/自治区」后缀；其他英文 token 跳过。
+ *
+ * @param {unknown} raw 原始城市字段
  * @returns {{ raw: string, cities: string[], provinces: string[] }}
  */
 export function normalizeCity(raw) {
   const text = String(raw ?? '').trim();
-  if (!text) return { raw: '', cities: [], provinces: [] };
+  if (!text || /^(n\/?a|not applicable|unknown|unspecified|remote)$/i.test(text)) {
+    return { raw: text, cities: [], provinces: [] };
+  }
 
   const cities = [];
   const provinces = [];
+  // 括号通常是工作方式/地点补充，不应吞掉括号外的城市
+  const cleaned = text.replace(/[（(][^）)]*[）)]/g, ' ');
+  const parts = cleaned.split(/[，,、/｜|;；+＋·\u3001\uff0c]+/);
 
-  for (const part of text.split(SPLIT)) {
-    // 「北京-朝阳」这种带区县的，只留前面的城市
-    const head = part.split(/[-－—]/)[0].trim();
-    if (!head) continue;
+  for (const part of parts) {
+    const pieces = part.split(/[-－—]/).map((value) => value.trim()).filter(Boolean);
+    if (!pieces.length) continue;
+    const head = pieces[0];
 
-    // 「Singapore (Remote)」：括号里的「远程」不是地名的一部分
-    const withoutParen = head.replace(/[（(][^）)]*[）)]/g, '').trim() || head;
-    const key = withoutParen.toLowerCase();
+    // 连字符在不同源里既可能分城市，也可能是「北京-朝阳」这种 city-district。
+    // 第一段是已知城市/省份时，只取它；若第一段是 Hybrid/Remote 等工作方式，
+    // 忽略它并继续找后面的城市（例如「Hybrid - Singapore」）。
+    const key = head.toLowerCase().replace(/\s+/g, ' ');
+
+    // 工作方式在前、城市在后：`Hybrid - Singapore`。只取后面的已知城市；
+    // `Remote - California` 则不把 California 猜成城市（可能是地点限制）。
+    if (/^(hybrid|onsite|on-site|remote|distributed|wfh)$/i.test(head)) {
+      for (const tail of pieces.slice(1)) {
+        const tailKey = tail.toLowerCase().replace(/\s+/g, ' ');
+        const canonical = ALIASES.get(tailKey);
+        if (canonical && canonical !== '远程' && !cities.includes(canonical)) cities.push(canonical);
+      }
+      continue;
+    }
 
     if (ALIASES.has(key)) {
       const canonical = ALIASES.get(key);
+      if (canonical === '远程') continue; // 工作方式不是城市
       if (!cities.includes(canonical)) cities.push(canonical);
       continue;
     }
 
-    // 「深圳市南山区」「苏州市工业园区」：截到第一个「市」为止，后面的区县不要
-    const cityEnd = withoutParen.indexOf('市');
-    const core = cityEnd > 0 && cityEnd < withoutParen.length - 1 ? withoutParen.slice(0, cityEnd + 1) : withoutParen;
+    // 国家名 / 地区限制 / 工作方式不算城市。ATS 的 overseas 固定地点不参与中国城市筛选。
+    if (/^(china|prc|united states|usa|us|canada|uk|united kingdom|europe|emea|apac|asia|remote|hybrid|onsite|on-?site|distributed|global|worldwide)$/i.test(head)) continue;
+
+    // 「深圳市南山区」「苏州市工业园区」：截到第一个「市」为止
+    const cityEnd = head.indexOf('市');
+    const core = cityEnd > 0 && cityEnd < head.length - 1 ? head.slice(0, cityEnd + 1) : head;
     const name = stripSuffix(core);
     if (!name) continue;
 
@@ -116,7 +141,11 @@ export function normalizeCity(raw) {
       if (!provinces.includes(name)) provinces.push(name);
       continue;
     }
-    if (!cities.includes(name)) cities.push(name);
+
+    // 中文地点可保留（如合肥、青岛）；没有已知别名的纯英文词不猜是城市。
+    if (/\p{Script=Han}/u.test(name) || /(?:市|州|地区|自治区)$/.test(head)) {
+      if (!cities.includes(name)) cities.push(name);
+    }
   }
 
   return { raw: text, cities, provinces };

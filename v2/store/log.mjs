@@ -66,6 +66,20 @@ export function readEvents(file) {
   return { events, bad, unknown };
 }
 
+/**
+ * 多事件一次性追加。
+ *
+ * 原子性边界：文件系统 append 是单次写入的原子性比一行一行 append 更好；
+ * 对 `/api/events` 的 applied capture，capture + transition 必须作为一个 buffer 写入，
+ * 不能因两次 append 中间 IO 失败而留下「写了岗位、但没标已投」的半状态。
+ */
+export function appendEvents(file, events) {
+  ensureLog(file);
+  const buffer = events.map((event) => `${JSON.stringify(event)}\n`).join('');
+  appendFileSync(file, buffer, 'utf8');
+  return events;
+}
+
 /** 追加一条事件。返回写入的那条（已补 at）。 */
 export function appendEvent(file, event, now = new Date().toISOString()) {
   ensureLog(file);

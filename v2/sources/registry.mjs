@@ -30,6 +30,9 @@ export function sourceById(id) {
  */
 export async function scanAll({ only, fetchImpl, now = new Date(), allLocations = false } = {}) {
   const targets = only?.length ? SOURCES.filter((source) => only.includes(source.id)) : SOURCES;
+  if (only?.length && targets.length === 0) {
+    throw new Error(`--only 没有匹配的数据源：${only.join(', ')}。可用：${SOURCES.map((source) => source.id).join(', ')}`);
+  }
   const leads = [];
   const report = [];
 

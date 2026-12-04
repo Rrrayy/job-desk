@@ -13,13 +13,30 @@
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+/** 日期必须是一个真实存在的日历日，不能只看 YYYY-MM-DD 形状。 */
+export function isCalendarDate(value) {
+  const text = String(value ?? '');
+  if (!DAY.test(text)) return false;
+  const [year, month, day] = text.split('-').map(Number);
+  const date = new Date(0);
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/** 标准化一个确切的日期：只收 YYYY-MM-DD，不截断时间戳或后缀。 */
+export function parseCalendarDate(value) {
+  const text = String(value ?? '').trim();
+  return isCalendarDate(text) ? text : null;
+}
+
 /** 从命令行/网页表单里解析出一条待办。解析失败返回 `{ error }`，不抛。 */
 export function parseTodo(input) {
   const title = String(input?.title ?? '').trim();
   if (!title) return { error: '待办内容不能为空' };
 
-  const date = String(input?.date ?? input?.at ?? '').slice(0, 10);
-  if (!DAY.test(date)) return { error: `日期要写成 YYYY-MM-DD，收到的是「${input?.date ?? ''}」` };
+  const date = parseCalendarDate(input?.date ?? input?.at ?? '');
+  if (!date) return { error: `日期必须是有效的 YYYY-MM-DD 日历日，收到的是「${input?.date ?? ''}」` };
 
   const time = String(input?.time ?? '').trim();
   if (time && !TIME.test(time)) return { error: `时间要写成 HH:MM（24 小时制），收到的是「${time}」` };
@@ -61,9 +78,14 @@ export function foldTodos(events) {
     }
     const todo = todos.get(event?.todoId);
     if (!todo) continue;
-    if (event.type === 'todoDone') todo.doneAt = event.at;
-    if (event.type === 'todoDrop') todo.droppedAt = event.at;
+    if (event.type === 'todoDone') {
+      if (!todo.doneAt && !todo.droppedAt) todo.doneAt = event.at;
+    }
+    if (event.type === 'todoDrop') {
+      if (!todo.doneAt && !todo.droppedAt) todo.droppedAt = event.at;
+    }
     if (event.type === 'todoEdit') {
+      if (todo.doneAt || todo.droppedAt) continue;
       const parsed = parseTodo({ ...todo, ...(event.data ?? {}) });
       if (!parsed.error) Object.assign(todo, parsed.todo);
     }
