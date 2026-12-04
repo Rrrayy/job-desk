@@ -36,7 +36,23 @@ function embeddedFiles() {
   return [...list[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
 }
 
-test('exe 内嵌的前端文件要覆盖 server 的全部静态路由', () => {
+/** build-portable.mjs 里要复制到 node.exe 旁边的前端文件。 */
+function portableFiles() {
+  const source = read('scripts/build-portable.mjs');
+  const list = /const WEB_ASSETS = \[([\s\S]*?)\];/.exec(source);
+  assert.ok(list, 'build-portable.mjs 里应该有 WEB_ASSETS');
+  return [...list[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+}
+
+test('两种打包方式的内嵌清单都要覆盖 server 的静态路由', () => {
+  const served = staticFiles();
+  for (const [label, files] of [['单文件 exe', embeddedFiles()], ['便携版', portableFiles()]]) {
+    const missing = served.filter((name) => !files.includes(name));
+    assert.deepEqual(missing, [], `${label} 缺这些前端文件：${missing.join(', ')}`);
+  }
+});
+
+test('单文件 exe 的内嵌清单要覆盖 server 的全部静态路由', () => {
   const served = staticFiles();
   const embedded = embeddedFiles();
   const missing = served.filter((name) => !embedded.includes(name));

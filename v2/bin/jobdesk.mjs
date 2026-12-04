@@ -625,15 +625,16 @@ async function cmdOpen({ flags }) {
   mkdirSync(DATA_DIR, { recursive: true });
   const logFd = openSync(join(DATA_DIR, 'serve.log'), 'a');
 
-  // 两种运行形态，起子进程的方式不同：
-  // · 平时：node bin/jobdesk.mjs open → 子进程要带上入口脚本路径
+  // 三种运行形态，起子进程的方式不同：
+  // · 源码：node bin/jobdesk.mjs open → 子进程要带入口脚本路径
+  // · 便携版：node.exe app.cjs open → import.meta.url 是 undefined，但 argv[1] 就是 app.cjs
   // · 单文件 exe：就是一个 exe，直接把自己再拉起来，不要脚本参数
-  //   （打包成 CJS 后 import.meta.url 是 undefined，硬传会 spawn 一个空路径）
+  //   （把 'serve' 当脚本名传给 node.exe 会直接 MODULE_NOT_FOUND）
   const selfScript = (() => {
     try {
       return fileURLToPath(import.meta.url);
     } catch {
-      return null;
+      return process.argv[1] || null;
     }
   })();
   const args = selfScript ? [selfScript, 'serve', '--port', String(port)] : ['serve', '--port', String(port)];

@@ -28,15 +28,39 @@ import { foldTodos, parseTodo, todoDigest } from './core/todo.mjs';
 /**
  * 前端文件所在目录。
  *
- * 打包成单文件 exe 时，代码被 esbuild 转成 CJS，`import.meta.url` 会变成 undefined ——
- * 直接 `fileURLToPath(undefined)` 会抛 ERR_INVALID_ARG_TYPE，服务根本起不来。
- * 所以这里只做「能取到就取」，取不到就留 null，让 readWebFile 走内嵌资源或给一句明确报错。
+ * 三种运行形态，依次尝试：
+ * 1. 源码运行（node bin/jobdesk.mjs serve）：`import.meta.url` 就在 server.mjs 旁边
+ * 2. 便携版（node.exe + app.cjs + web/ 同目录）：打包时用 banner 注入 `__jobdeskBundleDir`，
+ *    因为 CJS bundle 里 `import.meta.url` 是 undefined
+ * 3. 单文件 exe：没有 web/ 目录，交给 readWebFile 走内嵌资源
+ *
+ * 取不到就留 null —— 直接 `fileURLToPath(undefined)` 会抛 ERR_INVALID_ARG_TYPE，服务根本起不来。
  */
 let WEB = null;
-try {
-  WEB = join(dirname(fileURLToPath(import.meta.url)), 'web');
-} catch {
-  WEB = null;
+for (const candidate of [importMetaDir(), bundledDir()]) {
+  if (!candidate) continue;
+  const dir = join(candidate, 'web');
+  if (existsSync(dir)) {
+    WEB = dir;
+    break;
+  }
+}
+
+function importMetaDir() {
+  try {
+    return dirname(fileURLToPath(import.meta.url));
+  } catch {
+    return null;
+  }
+}
+
+function bundledDir() {
+  try {
+    // 打包脚本用 --banner 注入；源码运行时不存在
+    return typeof globalThis.__jobdeskBundleDir === 'string' ? globalThis.__jobdeskBundleDir : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

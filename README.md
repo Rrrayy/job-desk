@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-337%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-338%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -381,7 +381,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**337 条，37 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**338 条，37 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -429,7 +429,38 @@ v2/
 2. 所有写操作都是「追加一条事件」，走同一个 `appendEvent`。
 3. `core/` 不许 import 任何 IO——所以它能用纯函数穷举测试。
 
-## 打成单文件 exe
+## 打包成软件：两种方式
+
+### 推荐：便携版（签名完好，不触发 SmartScreen）
+
+```bash
+cd v2 && npm run build:portable
+```
+
+产出 `v2/release/portable/`：**原封不动的 `node.exe`** + `app.cjs` + `web/`。
+双击的是 OpenJS 签名完好的 `node.exe`（`Get-AuthenticodeSignature` → `Valid`），
+Windows 不会弹「已保护你的电脑」。
+
+桌面快捷方式三个要素都要对：
+
+```
+目标     v2\release\portable\node.exe
+参数     "v2\release\portable\app.cjs" open
+起始位置 v2                    ← 数据目录取 .\data，这里才是你现有的投递
+```
+
+### 可选：单文件 exe（会触发 SmartScreen，原因写在下面）
+
+```bash
+cd v2 && npm run build:exe     # 产出 v2/release/jobdesk.exe，约 90 MB
+```
+
+**为什么它会弹警告**：SEA 的做法是把 blob 注入一份 `node.exe`，而注入会破坏
+OpenJS 的数字签名（`Get-AuthenticodeSignature` → `NotSigned`）。
+「被改动过的签名二进制」正是杀毒软件最敏感的模式，所以双击会拦。
+
+想用也能用：对话框里点「更多信息 → 仍要运行」，或把文件加进 Defender 排除项。
+但这需要每次或每台机器手动处理 —— 所以默认推荐便携版。
 **改完代码忘了重新打包怎么办？** `open` / `serve` 会自己比时间：
 
 ```
