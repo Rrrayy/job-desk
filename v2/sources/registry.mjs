@@ -15,8 +15,9 @@ import * as shixiseng from './shixiseng.mjs';
 import * as zhaopin from './zhaopin.mjs';
 import * as greenhouse from './ats/greenhouse.mjs';
 import * as ashby from './ats/ashby.mjs';
+import * as ncss from './ncss.mjs';
 
-export const SOURCES = [meituan, beisen, moka, kuaishou, xiaohongshu, bilibili, shixiseng, zhaopin, greenhouse, ashby];
+export const SOURCES = [meituan, beisen, moka, kuaishou, xiaohongshu, bilibili, shixiseng, zhaopin, ncss, greenhouse, ashby];
 
 export function sourceById(id) {
   return SOURCES.find((source) => source.id === id) ?? null;

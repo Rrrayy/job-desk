@@ -85,6 +85,7 @@ function withNormalized(lead, jdMap = {}) {
     pay,
     payMonthly: monthlyPay(pay),
     cohort: lead.cohort ?? cohortYear(lead.title),
+    owner: String(lead.owner ?? ''),
     // 方向优先用标题，判不出再用 JD —— JD 存在另外一个文件里，所以要从 map 取
     direction: classifyDirection(lead.title, lead.jd || jdMap[lead.key] || '').key,
     normV: NORM_VERSION,

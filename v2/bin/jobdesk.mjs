@@ -907,6 +907,20 @@ function cmdJobs({ flags }) {
   } else if (flags.mine && mine) {
     list = list.filter((item) => item.lead.cohort == null || item.lead.cohort >= mine);
   }
+  // 单位性质：国家大学生就业服务平台会给「国有企业 / 机关事业单位 / 民营…」
+  // 注意「国有企业」不包含「国企」两个连续字，所以要先把口语别名映射成数据里的写法，
+  // 否则 `--owner 国企` 会一条都筛不到（这个坑第一次就踩了）。
+  if (flags.owner) {
+    const aliases = { 国企: '国有', 央企: '国有', 事业: '机关', 机关: '机关', 民营: '民营', 外企: '外商', 合资: '合资', 上市: '上市' };
+    const wanted = String(flags.owner).split(/[,，]/).map((value) => {
+      const text = value.trim();
+      return aliases[text] ?? text;
+    }).filter(Boolean);
+    list = list.filter((item) => {
+      const owner = String(item.lead.owner ?? '');
+      return wanted.some((word) => owner.includes(word));
+    });
+  }
   if (flags.kind) {
     const kinds = String(flags.kind).split(',').map((value) => value.trim().toLowerCase());
     list = list.filter((item) => kinds.includes((item.lead.kind || '').toLowerCase()));
@@ -1733,6 +1747,7 @@ async function main() {
   jobs [--new] [--now] [--q 词] [--kind intern] [--direction 后端] [--city 南京] [--limit N]
   directions                        方向分布（池子里都有什么）
       [--now]                     只留这个阶段真能投的（实习 vs 校招窗口）
+      [--owner 国企]              按单位性质筛（国企 / 机关 / 民营…，来自国家大学生就业服务平台）
       [--cohort 2027|after|none]  按届别筛：27 届 / 27 届之后 / 没写届别
       [--mine]                    只看自己这届及以后
       [--gone]                   看已下线的岗位（挂了多久、什么时候消失）

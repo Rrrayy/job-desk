@@ -98,7 +98,7 @@ import { classifyDirection } from '../core/direction.mjs';
  * 归一化放在这里而不是显示层：每个源都经过 makeLead，一处算，四处（CLI / 网页 /
  * 审计 / 日报）受益，也不会出现「CLI 能筛、网页筛不了」这种不一致。
  */
-export function makeLead({ sourceId, jobId, company, title, city = '', salary = '', url = '', channel = '官网', kind = 'campus', postedAt = null, jd = '' }) {
+export function makeLead({ sourceId, jobId, company, title, city = '', salary = '', url = '', channel = '官网', kind = 'campus', postedAt = null, jd = '', owner = '' }) {
   const place = normalizeCity(city);
   const pay = normalizeSalary(salary);
   const direction = classifyDirection(String(title ?? ''), String(jd ?? ''));
@@ -123,6 +123,8 @@ export function makeLead({ sourceId, jobId, company, title, city = '', salary = 
     url: String(url ?? ''),
     channel: String(channel),
     kind: String(kind),
+    // 单位性质（国企 / 机关事业单位 / 民营…）。目前只有国家大学生就业服务平台给这个字段。
+    owner: String(owner ?? '').trim(),
     postedAt: postedAt ?? null,
     // JD 正文：有的源接口直接给（快手、Moka），有的不给（北森、页面类）。
     // 给了就顺手存下来 —— 用户省掉「打开页面、全选、复制、粘贴」这一整步。

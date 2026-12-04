@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-315%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-320%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -54,6 +54,7 @@ node bin/jobdesk.mjs serve         # 打开本地网页（127.0.0.1）
 | B站招聘 | 校招 + 实习 | 需 csrf + lunar-id 三个头；`workTypeList` 分通道 |
 | 实习僧 | 实习岗 | HTML + PUA 字形解码，字体表每次运行现场解 |
 | **智联招聘** | 校招 + 实习 + 入门社招 | 搜索页内嵌 `__INITIAL_STATE__`；**列表接口直接给 JD 正文**；本地剔除 3-5 年 / 硕士要求的岗 |
+| **国家大学生就业服务平台** | 教育部主管，覆盖全国高校校招 + 实习，**含央国企与机关事业单位** | 公开 GET 接口；property 参数可直接按「国有企业」筛；详情/JD 需登录，故只收列表字段 |
 | **Greenhouse** | 28 家海外公司的全部岗位 | 一个 token 一家公司；默认只留中国/新加坡/不限地区远程 |
 | **Ashby** | 19 家海外公司（OpenAI、Cohere、Perplexity…） | 同上；单家响应最大 14MB，需裁剪分页 |
 
@@ -380,7 +381,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**315 条，33 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**320 条，34 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 

@@ -47,6 +47,8 @@ let poolView = 'live';
 let cohortFilter = 'all';
 /** 方向筛选：key 来自 /api/state 的 directions，默认 all。 */
 let directionFilter = 'all';
+/** 单位性质筛选（来自国家大学生就业服务平台）。 */
+let ownerFilter = 'all';
 /** 方向 key → 中文名，启动时从服务端取（不在前端再抄一份分类规则）。 */
 const directionLabels = new Map([['other', '其他']]);
 
@@ -804,6 +806,8 @@ function filteredLeads() {
     if (jobFilter === 'campus' && lead.kind !== 'campus') return false;
     if (jobFilter === 'unknown' && (lead.kind === 'intern' || lead.kind === 'campus')) return false;
     if (directionFilter !== 'all' && (lead.direction ?? 'other') !== directionFilter) return false;
+    if (ownerFilter === 'state' && !/国有|机关|事业/.test(lead.owner ?? '')) return false;
+    if (ownerFilter === 'private' && !/民营|合资|外商|上市|股份|港澳台/.test(lead.owner ?? '')) return false;
 
     // 城市：用归一化后的 cities，「北京市」和「北京」是同一条
     if (cityFilter.trim()) {
@@ -891,6 +895,7 @@ function renderLeadDetail(lead) {
   row('通道', lead.kind === 'intern' ? '实习' : lead.kind === 'campus' ? '校招' : '未标注');
   row('届别', lead.cohort ? `${lead.cohort} 届` : '没写');
   row('方向', lead.direction ? directionLabel(lead.direction) : '');
+  row('单位性质', lead.owner);
   row('来源', lead.sourceId);
   row('渠道', lead.channel);
   if (lead.postedAt) row('发布', String(lead.postedAt).slice(0, 10));
@@ -1003,6 +1008,7 @@ function jobRow(lead) {
     el('span', { class: 'pill', text: lead.kind === 'intern' ? '实习' : lead.kind === 'campus' ? '校招' : '—' }),
     lead.cohort ? el('span', { class: 'pill', text: `${lead.cohort} 届` }) : null,
     lead.direction ? el('span', { class: 'pill', text: directionLabel(lead.direction) }) : null,
+    /国有|机关|事业/.test(lead.owner ?? '') ? el('span', { class: 'pill ok', text: /机关|事业/.test(lead.owner) ? '机关/事业' : '国企' }) : null,
     el('div', { class: 'spacer' }),
     // 操作区整块拦掉点击，免得点「打分」时把详情也打开
     el('div', { style: 'display:flex;gap:4px', onclick: (event) => event.stopPropagation?.() }, [acts]),
@@ -1067,6 +1073,7 @@ function renderJobs() {
     cityFilter = '';
     minPay = 0;
     directionFilter = 'all';
+    ownerFilter = 'all';
     jobFilter = 'all';
     cohortFilter = 'all';
     onlyNow = false;
@@ -1122,6 +1129,18 @@ function renderJobs() {
       jobFilter,
       (value) => {
         jobFilter = value;
+        render();
+      },
+    ),
+    select(
+      [
+        ['all', '全部单位'],
+        ['state', '央国企 / 机关'],
+        ['private', '民营 / 外企'],
+      ],
+      ownerFilter,
+      (value) => {
+        ownerFilter = value;
         render();
       },
     ),

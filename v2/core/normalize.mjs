@@ -22,7 +22,7 @@
  *
  * **改任何一个归一化/分类规则，都要把这里 +1。**
  */
-export const NORM_VERSION = 7;
+export const NORM_VERSION = 8;
 
 /** 直辖市：既是省也是市。 */
 const MUNICIPALITIES = new Set(['北京', '上海', '天津', '重庆']);
