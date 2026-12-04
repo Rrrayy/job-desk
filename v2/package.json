@@ -13,7 +13,8 @@
     "test:inline": "node --test --test-isolation=none \"test/*.test.mjs\"",
     "audit:data": "node scripts/audit-data.mjs",
     "audit:mcp": "node scripts/audit-mcp.mjs",
-    "verify": "npm test && npm run audit:mcp",
+    "audit:secrets": "node scripts/audit-secrets.mjs",
+    "verify": "npm run audit:secrets && npm test && npm run audit:mcp",
     "demo": "node bin/jobdesk.mjs demo",
     "daily": "node bin/jobdesk.mjs daily"
   },

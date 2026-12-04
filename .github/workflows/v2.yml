@@ -70,6 +70,12 @@ jobs:
           done
           exit $fail
 
+      # 公开仓库的底线：不许把用户的 data/（投递、画像、模型 key）发出去。
+      # .gitignore 挡不住「git add -A」的手滑，所以直接扫被跟踪的文件。
+      - name: ② b 隐私检查（不许提交个人数据与密钥）
+        working-directory: v2
+        run: npm run audit:secrets
+
       - name: ③ 单元测试
         run: npm test
 
