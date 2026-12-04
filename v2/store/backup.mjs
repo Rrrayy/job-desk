@@ -14,8 +14,14 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { basename, dirname, join, relative } from 'node:path';
 
 /** 备份时不要复制进去的目录 / 文件（备份自身、临时产物）。 */
-const EXCLUDE_DIRS = new Set(['backups', 'node_modules', '.git']);
-const EXCLUDE_FILES = new Set(['.DS_Store', 'Thumbs.db']);
+/**
+ * 备份时不要复制进去的目录 / 文件。
+ *
+ * `browser-profile` 是「双击桌面图标」时给浏览器准备的专用 profile（几十 MB
+ * 的缓存和 cookies）—— 它不是用户数据，进备份只会让备份臃肿。
+ */
+const EXCLUDE_DIRS = new Set(['backups', 'node_modules', '.git', 'browser-profile', '.browser-profile']);
+const EXCLUDE_FILES = new Set(['.DS_Store', 'Thumbs.db', 'access.log', 'open.log']);
 
 function sha256(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex');

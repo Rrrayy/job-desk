@@ -13,8 +13,9 @@
  */
 
 import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import { parseList as parseMeituanFixture } from '../sources/meituan.mjs';
 import { parseList as parseBeisenFixture } from '../sources/beisen.mjs';
 import { parseList as parseMokaFixture } from '../sources/moka.mjs';
@@ -39,6 +40,18 @@ import { daysBetween, followUpScript, funnel, snapshot, todayView } from '../cor
 
 const DATA_DIR = process.env.JOBDESK_DATA ?? resolve(process.cwd(), 'data');
 const LOG_FILE = join(DATA_DIR, 'events.jsonl');
+/**
+ * 浏览器专用 profile 目录。
+ *
+ * 用独立 profile 起 Edge/Chrome 的目的是拿到一个**确定会发生导航**的实例：
+ * 复用默认 profile 时，地址是交给已运行的实例去开标签页，这条路径在
+ * 非交互进程（快捷方式）里会静默失败 —— 浏览器起来了、请求一个都没有。
+ *
+ * 为什么放在 data/ 而不是 %TEMP%：实测把 --user-data-dir 指到临时目录时
+ * Edge 直接以退出码 21 退出（在 Temp 里跑自定义 profile 是杀软很敏感的模式），
+ * 而 data/ 下正常。备份已排除这个目录，不会让它把备份撑大。
+ */
+const BROWSER_PROFILE = join(DATA_DIR, 'browser-profile');
 
 /* ------------------------------ 参数解析 ------------------------------ */
 
@@ -605,6 +618,43 @@ async function notifyUser(text) {
 }
 
 /**
+ * 找出系统默认浏览器的可执行文件。
+ *
+ * 为什么要绕这一圈：`cmd /c start "" url` 会返回 0，**但浏览器不一定真的打开**
+ * （用户机器上就是这样：日志写着「已打开」，Edge 窗口还停在别的页面）。
+ * `start` 只是把请求交给 shell 关联，链路中间任何一环出问题都静默失败。
+ *
+ * 直接从注册表读关联链，拿到 exe 再自己 spawn，成功与否是可判断的：
+ *   HKCU\...\UrlAssociations\http\UserChoice      → ProgId（如 MSEdgeHTM）
+ *   HKLM|HKCU\SOFTWARE\Classes\<ProgId>\shell\open\command → "…\msedge.exe" --single-argument %1
+ */
+function defaultBrowserExe() {
+  if (process.platform !== 'win32') return null;
+  const run = (args) => {
+    try {
+      return execFileSync('reg', args, { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch {
+      return '';
+    }
+  };
+
+  const choice = run(['query', 'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice', '/v', 'ProgId']);
+  const progId = /ProgId\s+REG_SZ\s+(\S+)/i.exec(choice)?.[1];
+  if (!progId) return null;
+
+  for (const root of ['HKLM\\SOFTWARE\\Classes', 'HKCU\\SOFTWARE\\Classes']) {
+    const output = run(['query', `${root}\\${progId}\\shell\\open\\command`, '/ve']);
+    const command = /REG_(?:SZ|EXPAND_SZ)\s+(.+)/i.exec(output)?.[1]?.trim();
+    if (!command) continue;
+
+    // 命令形如 `"C:\…\msedge.exe" --single-argument %1` 或 `C:\…\firefox.exe -osint -url "%1"`
+    const exe = /^"([^"]+)"/.exec(command)?.[1] ?? command.split(/\s+/)[0];
+    if (exe && existsSync(exe)) return exe;
+  }
+  return null;
+}
+
+/**
  * 用系统默认浏览器打开地址。
  *
  * Windows 上逐个试几种打开方式：`cmd /c start` 最常用，
@@ -633,15 +683,42 @@ async function openInBrowser(url) {
     return;
   }
 
-  const attempts = [
+  const attempts = [];
+
+  // ① Chromium 系（Edge / Chrome）：用**专用 profile + 应用窗口**打开。
+  //
+  //    为什么不用「普通 URL + 默认 profile」：那种做法是把地址交给已经运行着的浏览器实例
+  //    去开标签页，而这条 IPC 在快捷方式这种非交互进程里会静默失败 ——
+  //    浏览器进程起来了，却一条请求都没发到我们的服务（用 access.log 验证过）。
+  //    给了独立 profile 之后它会自己起一个新实例，导航是确定发生的；
+  //    顺带得到一个没有地址栏的应用窗口，更像一个「软件」。
+  const browser = defaultBrowserExe();
+  if (browser && /msedge|chrome|chromium/i.test(basename(browser))) {
+    // 不自己 mkdir：实测打包后的进程对 %TEMP% 下这个路径 mkdir 会 EPERM，
+    // 而浏览器自己会创建 --user-data-dir 指定的目录。少一步就少一个失败点。
+    attempts.push({
+      label: `应用窗口（${basename(browser)}）`,
+      command: browser,
+      args: [
+        `--user-data-dir=${BROWSER_PROFILE}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--window-size=1200,860',
+        `--app=${url}`,
+      ],
+    });
+  }
+
+  // ② 直接把地址交给默认浏览器（交互式终端里可靠，作为第二选择）
+  if (browser) {
+    attempts.push({ label: `默认浏览器 ${basename(browser)}`, command: browser, args: [url] });
+  }
+
+  // ③ 传统兜底
+  attempts.push(
     { label: 'cmd /c start', command: 'cmd', args: ['/c', 'start', '', url] },
     { label: 'rundll32 url.dll', command: 'rundll32', args: ['url.dll,FileProtocolHandler', url] },
-    {
-      label: 'powershell Start-Process',
-      command: 'powershell',
-      args: ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', `Start-Process '${url}'`],
-    },
-  ];
+  );
 
   for (const attempt of attempts) {
     const ok = await new Promise((resolve) => {
@@ -667,6 +744,10 @@ async function openInBrowser(url) {
       child.on('exit', (code) => done(code === 0 || code === null, `退出码 ${code}`));
       child.unref();
       setTimeout(() => done(true, '超时未返回，按已交出去处理'), 1500);
+    }).catch((error) => {
+      // 组合参数阶段（比如路径拼接）出错，也只记录不当失败：服务已经起来了
+      logOpenAttempt(`${attempt.label} 异常：${error?.message ?? error}`);
+      return false;
     });
 
     if (ok) {

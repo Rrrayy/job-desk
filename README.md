@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-344%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-346%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -381,7 +381,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**344 条，38 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**346 条，39 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -432,6 +432,15 @@ v2/
 ## 打包成软件：两种方式
 
 ### 推荐：便携版（签名完好，不触发 SmartScreen）
+
+**双击后没反应怎么查**：`v2/data/open.log` 记着每次「打开浏览器」用了哪种方式、退出码、
+失败原因。想确认浏览器到底有没有访问到页面，启动时加 `JOBDESK_ACCESS_LOG=1`，
+`v2/data/access.log` 会记下每个请求和 UA（`Edg/…` 就是浏览器，`node` 是我自己的探活）。
+
+**为什么用独立浏览器 profile**：普通 URL 是交给「已经在运行的浏览器」去开标签页，
+这条 IPC 在快捷方式这种非交互进程里会静默失败（浏览器起来了、请求一个都没有）。
+给 jobdesk 一个专用 profile 后它会自己起实例，导航是确定发生的，顺带得到一个
+没有地址栏的应用窗口。profile 在 `data/browser-profile`（备份自动跳过）。
 
 **打包时如果点击没反应，先看 `v2/data/open.log`** —— 那里记了每次打开浏览器的过程
 （用了哪种方式、退出码、失败原因）。双击时控制台是最小化的，报错不会显示在屏幕上。

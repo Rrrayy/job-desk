@@ -8,7 +8,7 @@
  */
 
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appendEvent, appendEvents, newId, readEvents } from './store/log.mjs';
@@ -237,9 +237,22 @@ function profileText(dataDir) {
 }
 
 export function startServer({ port = 5178, logFile, dataDir }) {
+  // 请求日志：默认关，设 JOBDESK_ACCESS_LOG=1 打开。
+  // 用来回答「浏览器到底有没有访问到我」这类问题 —— 双击快捷方式时看不见屏幕，
+  // 只能靠服务端有没有收到 GET / 来判断，而不是靠浏览器进程数或窗口标题。
+  const accessLog = process.env.JOBDESK_ACCESS_LOG === '1' ? join(dataDir, 'access.log') : null;
+
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+
+      if (accessLog) {
+        try {
+          appendFileSync(accessLog, `${new Date().toISOString()} ${req.method} ${url.pathname} ${req.headers['user-agent'] ?? ''}\n`, 'utf8');
+        } catch {
+          /* 记不了就算了 */
+        }
+      }
 
       if (req.method === 'GET' && url.pathname === '/api/state') {
         json(res, 200, buildState(logFile));
