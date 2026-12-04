@@ -862,7 +862,7 @@ test('设置页：保存会把地址、模型、key 发给后端', async () => {
   inputs[0].fire('input');
   inputs[1].value = 'deepseek-chat';
   inputs[1].fire('input');
-  inputs[2].value = 'sk-abcdefghijklmnopqrstuvwxyz';
+  inputs[2].value = 'sk-test-settings-0001';
   inputs[2].fire('input');
 
   const save = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === '保存')[0];
