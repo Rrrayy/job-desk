@@ -12,6 +12,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { dedupeLeads } from '../sources/common.mjs';
+import { normalizeCity, normalizeSalary, monthlyPay } from '../core/normalize.mjs';
 import { appendHealth } from './health.mjs';
 
 const DIR = 'leads';
@@ -66,6 +67,19 @@ export function sortLeads(leads) {
 }
 
 /**
+ * 补齐归一化字段。
+ *
+ * 老数据（这次改动之前抓的）没有 `cities` / `pay`，而 CLI 与网页都开始依赖它们了。
+ * 与其写一个迁移脚本，不如在**每次落盘时补齐** —— 扫描一次就自动升级，不需要用户操作。
+ */
+function withNormalized(lead) {
+  if (Array.isArray(lead.cities) && lead.pay !== undefined) return lead;
+  const place = normalizeCity(lead.city);
+  const pay = normalizeSalary(lead.salary);
+  return { ...lead, cities: place.cities, provinces: place.provinces, pay, payMonthly: monthlyPay(pay) };
+}
+
+/**
  * 保存一条岗位的 JD 正文。
  *
  * 单独暴露出来的理由：`match` / `score` / `resume` 都接受「临时传一段 JD」。
@@ -113,7 +127,8 @@ export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), 
   // 这一轮自己的去重结果要先算出来：rawLeads 里有跨源重复（同一岗位在多个平台发布），
   // 「本轮抓到 N 条」如果说的是去重前的数，就会出现「本轮 2095、池子 1995」这种自相矛盾。
   const roundLeads = dedupeLeads(rawLeads);
-  const leads = dedupeLeads([...kept, ...roundLeads]);
+  const leads = dedupeLeads([...kept, ...roundLeads]).map(withNormalized);
+
   const seen = readSeen(dataDir);
 
   // JD 单独存一份：有的源（快手、Moka）接口直接给正文，别的源不给。

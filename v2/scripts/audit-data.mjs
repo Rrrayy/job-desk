@@ -42,7 +42,30 @@ if (noTitle.length) fail(`有 ${noTitle.length} 条没有岗位名`);
 if (noUrl.length) warn(`${noUrl.length} 条没有链接（点了打不开）`);
 if (noCity.length > leads.length * 0.3) warn(`城市缺失率 ${Math.round((noCity.length / leads.length) * 100)}%，超过 30%`);
 
-/* ---------- 2. 重复 ---------- */
+/* ---------- 2. 城市与薪资归一化 ---------- */
+const rawCities = new Set(leads.map((lead) => lead.city).filter(Boolean));
+const cities = new Set();
+const provinces = new Set();
+for (const lead of leads) {
+  for (const city of lead.cities ?? []) cities.add(city);
+  for (const province of lead.provinces ?? []) provinces.add(province);
+}
+const withPay = leads.filter((lead) => lead.pay);
+const units = {};
+for (const lead of withPay) units[lead.pay.unit] = (units[lead.pay.unit] ?? 0) + 1;
+
+console.log('\n【归一化】');
+console.log(`  城市写法 ${rawCities.size} 种 → 规范城市 ${cities.size} 个、省级 ${provinces.size} 个`);
+console.log(`  可解析薪资 ${withPay.length} / ${leads.length}（${Math.round((withPay.length / leads.length) * 100)}%）  ${JSON.stringify(units)}`);
+const topCities = [...cities]
+  .map((city) => [city, leads.filter((lead) => (lead.cities ?? []).includes(city)).length])
+  .sort((a, b) => b[1] - a[1])
+  .slice(0, 6);
+console.log(`  城市 Top: ${topCities.map(([city, count]) => `${city} ${count}`).join(' · ')}`);
+if (cities.size === 0) warn('一个城市都没归一化出来 —— 归一化没生效');
+if (rawCities.size > cities.size * 5) warn(`城市写法 ${rawCities.size} 种但只归一化出 ${cities.size} 个，可能有漏规则`);
+
+/* ---------- 3. 重复 ---------- */
 const norm = (text) => String(text ?? '').toLowerCase().replace(/[\s\-–—_/\\（）()【】[\]、,，.。·:：|]+/g, '');
 const byContent = new Map();
 for (const lead of leads) {

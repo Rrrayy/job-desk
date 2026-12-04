@@ -478,8 +478,22 @@ function cmdJobs({ flags }) {
     list = list.filter((item) => kinds.includes((item.lead.kind || '').toLowerCase()));
   }
   if (flags.city) {
-    const cities = String(flags.city).split(',').map((value) => value.trim());
-    list = list.filter((item) => cities.some((city) => String(item.lead.city ?? '').includes(city)));
+    const wanted = String(flags.city).split(/[,，]/).map((value) => value.trim()).filter(Boolean);
+    // 用归一化后的 cities：这样「北京市」和「北京」是一条，多城市的岗位也能命中
+    list = list.filter((item) => {
+      const cities = item.lead.cities ?? [];
+      if (wanted.some((city) => cities.includes(city))) return true;
+      // 老数据没有 cities 时退回原文包含判断
+      if (!cities.length) return wanted.some((city) => String(item.lead.city ?? '').includes(city));
+      return false;
+    });
+  }
+  if (flags['min-pay']) {
+    const floor = Number(flags['min-pay']);
+    if (Number.isFinite(floor) && floor > 0) {
+      // 按折合月薪比：日薪 ×22、年薪 ÷12。没有薪资的岗位在这种筛选下一律不出现
+      list = list.filter((item) => (item.lead.payMonthly ?? 0) >= floor);
+    }
   }
   if (flags.q) {
     const q = String(flags.q).toLowerCase();
@@ -491,6 +505,7 @@ function cmdJobs({ flags }) {
     flags.new ? '新增' : '',
     flags.kind ? `通道 ${flags.kind}` : '',
     flags.city ? `城市 ${flags.city}` : '',
+    flags['min-pay'] ? `月薪 ≥ ${flags['min-pay']}` : '',
     flags.q ? `匹配「${flags.q}」` : '',
   ].filter(Boolean).join(' · ');
   console.log(dim(`${generatedAt ?? '?'} 抓取 · 池子共 ${leads.length} 条${suffix ? ` · ${suffix} ${list.length}` : ''}\n`));
@@ -505,7 +520,8 @@ function cmdJobs({ flags }) {
   }
   if (list.length > limit) console.log(dim(`\n  ……还有 ${list.length - limit} 条，用 --limit 调`));
   console.log(dim(`\n  看详情：jobdesk score <序号>   投它：jobdesk apply <序号>`));
-  console.log(dim(`  只看实习：--kind intern    只看校招：--kind campus    只看南京：--city 南京`));
+  console.log(dim(`  只看实习：--kind intern    只看校招：--kind campus`));
+  console.log(dim(`  只看城市：--city 南京,上海    按薪资：--min-pay 15000（折合月薪）`));
 }
 
 /* ------------------------------ AI ------------------------------ */
@@ -1135,7 +1151,7 @@ async function main() {
   today                             今天该干什么
   report                            漏斗 + 不变量体检
   scan [--only meituan,kuaishou]    抓一轮岗位（美团 / 北森 / Moka / 快手 / 小红书 / B站）
-  jobs [--new] [--q 词] [--limit N] 看岗位池
+  jobs [--new] [--q 词] [--kind intern] [--city 南京] [--min-pay 15000] [--limit N]
   import <文件>                     导入从任何平台复制出来的数据（JSON / CSV / TSV）
   ai --preset deepseek --key sk-xx  配置模型（OpenAI 兼容）
   score <序号> [--jd 文件]          让模型判断这条值不值得投

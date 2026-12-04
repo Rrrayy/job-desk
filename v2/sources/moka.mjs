@@ -13,7 +13,7 @@
  */
 
 import { httpJson } from './net.mjs';
-import { makeLead, staleReason, stripHtml } from './common.mjs';
+import { TITLE_ALLOW, TITLE_DENY, makeLead, staleReason, stripHtml } from './common.mjs';
 import tenantsFile from './tenants.json' with { type: 'json' };
 
 export const id = 'moka';
@@ -39,9 +39,17 @@ export function parseList(json, tenant, now = new Date()) {
 
   const leads = [];
   let stale = 0;
+  let filtered = 0;
   for (const item of list) {
     const title = typeof item?.title === 'string' ? item.title : '';
     if (!title) continue;
+
+    // 有些公司的岗位池很杂（吉利 2189 条里绝大多数是生产/质量岗）。
+    // tenants.json 里标 `only: "tech"` 的，入库前按方向白名单过一遍。
+    if (tenant?.only === 'tech' && (TITLE_DENY.test(title) || !TITLE_ALLOW.test(title))) {
+      filtered += 1;
+      continue;
+    }
 
     if (staleReason({ title, updatedAt: item?.updatedAt || item?.openedAt }, now)) {
       stale += 1;
@@ -78,13 +86,14 @@ export function parseList(json, tenant, now = new Date()) {
     );
   }
 
-  return { leads, cards: list.length, stale };
+  return { leads, cards: list.length, stale, filtered };
 }
 
 export async function fetchAll({ fetchImpl, now = new Date() } = {}) {
   const merged = new Map();
   let cards = 0;
   let stale = 0;
+  let filtered = 0;
 
   for (const tenant of TENANTS) {
     let offset = 0;
@@ -101,6 +110,7 @@ export async function fetchAll({ fetchImpl, now = new Date() } = {}) {
       const parsed = parseList(json, tenant, now);
       cards += parsed.cards;
       stale += parsed.stale;
+      filtered += parsed.filtered ?? 0;
       for (const lead of parsed.leads) if (!merged.has(lead.key)) merged.set(lead.key, lead);
 
       offset += PAGE_SIZE;
@@ -110,5 +120,5 @@ export async function fetchAll({ fetchImpl, now = new Date() } = {}) {
     }
   }
 
-  return { leads: [...merged.values()], cards, stale };
+  return { leads: [...merged.values()], cards, stale, filtered };
 }

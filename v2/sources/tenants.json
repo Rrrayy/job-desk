@@ -1,12 +1,21 @@
 {
   "$comment": [
     "招聘 SaaS 多租户清单。每加一家公司 = 在这里加一行，不改解析器。",
-    "URL 全部来自 2026-11/12 高校就业网公告或站点实测，不是猜的。",
-    "homeUrl 是该公司校招主页（降级为情报源的投递入口）——两家接口都不给岗位级详情页 URL：",
-    "  · Moka 需要 siteId 才能拼 #/job/<uuid>，siteId 无公开接口、且部分租户要登录态；",
-    "  · 北森 /campus/position/<JobAdId> 是 SPA 空壳（真 ID 与瞎编 ID 返回字节完全相同）。",
-    "所以链接列写主页，用户在站内找岗位投递。这是有意的能力降级，见 ARCH §1.1。"
+    "所有 orgId / subdomain 都是**实测过能返回岗位**的（2026-12-04 逐个请求验证），不是猜的：",
+    "  node -e \"fetch('https://api.mokahr.com/api-platform/v1/jobs/<orgId>?mode=campus&limit=3').then(r=>r.json()).then(j=>console.log(j.total))\"",
+    "",
+    "字段说明：",
+    "  orgId    Moka 的租户 id（拼在 API 路径里，也拼在 homeUrl 里）",
+    "  label    公司名，会写进岗位的 company 字段",
+    "  homeUrl  该公司校招主页。两家 SaaS 都不给岗位级详情页 URL，所以链接给主页：",
+    "             · Moka 需要 siteId 才能拼 #/job/<uuid>，siteId 无公开接口、部分租户还要登录态；",
+    "             · 北森 /campus/position/<JobAdId> 是 SPA 空壳（真 ID 与瞎编 ID 返回字节完全相同）。",
+    "           这是有意的能力降级：宁给主页，不给假入口。",
+    "  only     可选。写 \"tech\" 表示这家公司的岗位池很杂（生产、物业、证券事务…），",
+    "           入库前按方向白名单过滤一遍。不加这个字段 = 不过滤，全部入库。",
+    "  source   这一行是怎么来的（便于下次核对，别让后人重新试一遍）"
   ],
+
   "moka": [
     {
       "orgId": "transwarp",
@@ -18,7 +27,7 @@
       "orgId": "kehua",
       "label": "科华集团",
       "homeUrl": "https://app.mokahr.com/campus_apply/kehua/92510#/jobs",
-      "source": "山东大学生就业平台/矿大(北京)/地大 2027 届校招公告（三所一致）"
+      "source": "山东大学就业平台 / 矿大(北京) / 地大 2027 届校招公告（三所一致）"
     },
     {
       "orgId": "quectel",
@@ -42,7 +51,7 @@
       "orgId": "tuhu",
       "label": "途虎养车",
       "homeUrl": "https://app.mokahr.com/campus_apply/tuhu/28398",
-      "source": "Moka 在招职位页实测（后端开发-数据方向 2027 届校招）"
+      "source": "Moka 在招职位页实测（后端开发/数据方向 2027 届校招）"
     },
     {
       "orgId": "smartmore",
@@ -54,15 +63,115 @@
       "orgId": "weilandalu",
       "label": "未岚大陆",
       "homeUrl": "https://app.mokahr.com/campus_apply/weilandalu",
-      "source": "华南理工就业网 2027 届岗位（AI 原生后端 / C++ / 算法，80 人）"
+      "source": "华南理工就业网 2027 届岗位（AI 原生后端 / C++ / 算法，30 人）"
     },
     {
       "orgId": "bsfit",
       "label": "邦盛科技",
       "homeUrl": "https://app.mokahr.com/campus_apply/bsfit/1076",
       "source": "邦盛科技校招官网 2027 届 Q&A 页（算法/技术类）"
+    },
+
+    {
+      "orgId": "zte",
+      "label": "中兴通讯",
+      "homeUrl": "https://app.mokahr.com/campus_apply/zte",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 101 条"
+    },
+    {
+      "orgId": "dji",
+      "label": "大疆",
+      "homeUrl": "https://app.mokahr.com/campus_apply/dji",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 142 条（含电声/硬件等方向，靠 only 过滤）"
+    },
+    {
+      "orgId": "antgroup",
+      "label": "蚂蚁集团",
+      "homeUrl": "https://app.mokahr.com/campus_apply/antgroup",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 5 条（校招池较小）"
+    },
+    {
+      "orgId": "cambricon",
+      "label": "寒武纪",
+      "homeUrl": "https://app.mokahr.com/campus_apply/cambricon",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 55 条（AI 芯片，偏 C++/系统）"
+    },
+    {
+      "orgId": "biren",
+      "label": "壁仞科技",
+      "homeUrl": "https://app.mokahr.com/campus_apply/biren",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 44 条（GPU，偏 C++/系统）"
+    },
+    {
+      "orgId": "cloudwalk",
+      "label": "云从科技",
+      "homeUrl": "https://app.mokahr.com/campus_apply/cloudwalk",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 27 条"
+    },
+    {
+      "orgId": "tp-link",
+      "label": "TP-LINK 普联",
+      "homeUrl": "https://app.mokahr.com/campus_apply/tp-link",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 1 条（嵌入式软件工程师，网络设备方向）"
+    },
+    {
+      "orgId": "dahua",
+      "label": "大华股份",
+      "homeUrl": "https://app.mokahr.com/campus_apply/dahua",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 10 条（原池以物业岗为主，靠 only 过滤）"
+    },
+    {
+      "orgId": "sohu",
+      "label": "搜狐",
+      "homeUrl": "https://app.mokahr.com/campus_apply/sohu",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 18 条（含 2027 届校招）"
+    },
+    {
+      "orgId": "zhihu",
+      "label": "知乎",
+      "homeUrl": "https://app.mokahr.com/campus_apply/zhihu",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 48 条"
+    },
+    {
+      "orgId": "58",
+      "label": "58 同城",
+      "homeUrl": "https://app.mokahr.com/campus_apply/58",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 14 条（含 28 届）"
+    },
+    {
+      "orgId": "iqiyi",
+      "label": "爱奇艺",
+      "homeUrl": "https://app.mokahr.com/campus_apply/iqiyi",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 2 条"
+    },
+    {
+      "orgId": "geely",
+      "label": "吉利汽车",
+      "homeUrl": "https://app.mokahr.com/campus_apply/geely",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 2189 条（绝大多数是生产/质量岗，靠 only 过滤）"
+    },
+    {
+      "orgId": "megvii2",
+      "label": "旷视科技",
+      "homeUrl": "https://app.mokahr.com/campus_apply/megvii2",
+      "only": "tech",
+      "source": "2026-12-04 实测 API 返回 1 条"
     }
   ],
+
   "beisen": [
     {
       "subdomain": "beisen",

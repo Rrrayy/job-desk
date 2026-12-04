@@ -50,15 +50,32 @@ export const TITLE_DENY = /(资深|高级|专家|总监|架构师|负责人|经�
 export const TITLE_ALLOW =
   /(后端|服务端|Java|Go|Golang|Python|C\+\+|全栈|Agent|大模型|LLM|数据开发|数据科学|数仓|大数据|基础架构|中间件|运维研发|研发工程师|软件开发|软件工程师|技术)/;
 
-/** 统一的一条岗位。所有源都必须产出这个形状。 */
+import { normalizeCity, normalizeSalary, monthlyPay } from '../core/normalize.mjs';
+
+/**
+ * 统一的一条岗位。所有源都必须产出这个形状。
+ *
+ * `city` / `salary` 保留**原文**（用于显示与核对），同时算一份归一化结果：
+ * - `cities` / `provinces`：`北京市，上海市` → `['北京','上海']`
+ * - `pay` / `payMonthly`：`18-26K/月·14薪` → 元为单位的对象与月薪中位数
+ *
+ * 归一化放在这里而不是显示层：每个源都经过 makeLead，一处算，四处（CLI / 网页 /
+ * 审计 / 日报）受益，也不会出现「CLI 能筛、网页筛不了」这种不一致。
+ */
 export function makeLead({ sourceId, jobId, company, title, city = '', salary = '', url = '', channel = '官网', kind = 'campus', postedAt = null, jd = '' }) {
+  const place = normalizeCity(city);
+  const pay = normalizeSalary(salary);
   return {
     key: `${sourceId}:${jobId}`,
     sourceId: String(sourceId),
     company: String(company ?? '').trim(),
     title: String(title ?? '').trim(),
     city: String(city ?? ''),
+    cities: place.cities,
+    provinces: place.provinces,
     salary: String(salary ?? ''),
+    pay,
+    payMonthly: monthlyPay(pay),
     url: String(url ?? ''),
     channel: String(channel),
     kind: String(kind),
