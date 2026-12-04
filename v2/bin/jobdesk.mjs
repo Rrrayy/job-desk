@@ -590,7 +590,24 @@ async function openInBrowser(url) {
  * 是最小化的 —— 用户看到的就是「双击没反应」。这个命令先看有没有在跑：
  * 跑着就只开浏览器，没跑才起服务。旧版 open.cmd 就是这个行为，改指向 cmd.exe 时丢了。
  */
+/**
+ * 如果打过 exe 而源码比它新，提一句。
+ *
+ * 只提醒、不阻塞：调试时源码本来就该比 exe 新。
+ * 但在 exe 里跑时 import.meta.url 拿不到，函数会自己判定「不需要提醒」。
+ */
+async function warnIfExeStale() {
+  try {
+    const { exeFreshness, describeStaleness } = await import('../scripts/exe-freshness.mjs');
+    const text = describeStaleness(exeFreshness());
+    if (text) console.log(yellow(`\n  ⚠ ${text}\n`));
+  } catch {
+    /* 提醒失败不值得影响主流程 */
+  }
+}
+
 async function cmdOpen({ flags }) {
+  await warnIfExeStale();
   const port = Number(flags.port ?? process.env.JOBDESK_PORT ?? 5178);
   const url = `http://127.0.0.1:${port}`;
 
@@ -644,6 +661,7 @@ async function cmdOpen({ flags }) {
 }
 
 async function cmdServe({ flags }) {
+  await warnIfExeStale();
   const { startServer } = await import('../server.mjs');
   const { address } = await startServer({
     port: Number(flags.port ?? process.env.JOBDESK_PORT ?? 5178),
