@@ -11,7 +11,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { dedupeLeads } from '../sources/common.mjs';
+import { cohortYear, dedupeLeads } from '../sources/common.mjs';
 import { normalizeCity, normalizeSalary, monthlyPay } from '../core/normalize.mjs';
 import { appendHealth } from './health.mjs';
 import { trackLifecycle } from './lifecycle.mjs';
@@ -74,10 +74,18 @@ export function sortLeads(leads) {
  * 与其写一个迁移脚本，不如在**每次落盘时补齐** —— 扫描一次就自动升级，不需要用户操作。
  */
 function withNormalized(lead) {
-  if (lead.normV === 2 && Array.isArray(lead.cities) && lead.pay !== undefined) return lead;
+  if (lead.normV === 4 && Array.isArray(lead.cities) && lead.pay !== undefined) return lead;
   const place = normalizeCity(lead.city);
   const pay = normalizeSalary(lead.salary);
-  return { ...lead, cities: place.cities, provinces: place.provinces, pay, payMonthly: monthlyPay(pay), normV: 2 };
+  return {
+    ...lead,
+    cities: place.cities,
+    provinces: place.provinces,
+    pay,
+    payMonthly: monthlyPay(pay),
+    cohort: lead.cohort ?? cohortYear(lead.title),
+    normV: 4,
+  };
 }
 
 /**

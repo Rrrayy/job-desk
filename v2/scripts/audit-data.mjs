@@ -65,7 +65,19 @@ console.log(`  城市 Top: ${topCities.map(([city, count]) => `${city} ${count}`
 if (cities.size === 0) warn('一个城市都没归一化出来 —— 归一化没生效');
 if (rawCities.size > cities.size * 5) warn(`城市写法 ${rawCities.size} 种但只归一化出 ${cities.size} 个，可能有漏规则`);
 
-/* ---------- 3. 重复 ---------- */
+/* ---------- 3. 届别分布 ---------- */
+const cohorts = {};
+for (const lead of leads) cohorts[lead.cohort ?? '未标注'] = (cohorts[lead.cohort ?? '未标注'] ?? 0) + 1;
+const mine = Number(JSON.parse(readFileSync(join(dataDir, 'profile.json'), 'utf8').replace(/^\uFEFF/, ''))?.constraints?.graduationYear) || null;
+console.log('\n【届别】');
+console.log('  ' + Object.entries(cohorts).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(' · '));
+if (mine) {
+  const stale = leads.filter((lead) => lead.cohort != null && lead.cohort < mine).length;
+  console.log(`  你是 ${mine} 届：其中 ${stale} 条届别更早，默认不显示`);
+  if (stale > leads.length * 0.4) warn(`早于 ${mine} 届的岗位占 ${Math.round((stale / leads.length) * 100)}%，比例偏高`);
+}
+
+/* ---------- 4. 重复 ---------- */
 const norm = (text) => String(text ?? '').toLowerCase().replace(/[\s\-–—_/\\（）()【】[\]、,，.。·:：|]+/g, '');
 const byContent = new Map();
 for (const lead of leads) {

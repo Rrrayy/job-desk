@@ -34,6 +34,8 @@ let cityFilter = '';
 let minPay = 0;
 /** 岗位池的两个视图：在招 / 已下线。 */
 let poolView = 'live';
+/** 届别筛选：默认只看自己这届及以后。 */
+let cohortFilter = 'mine';
 
 /** 一次把四份数据都刷新。避免「点了按钮之后有的地方更新了、有的还是旧的」。 */
 async function refreshAll() {
@@ -261,9 +263,20 @@ function renderBoard() {
 
 /* ------------------------------ 岗位池 ------------------------------ */
 
+/** 我的届别：从画像里读毕业年份，用来隐藏「跟我没关系」的校招岗。 */
+let myCohort = null;
+
+function cohortAllowed(lead) {
+  if (!myCohort) return true;
+  if (cohortFilter === 'all') return true;
+  if (lead.cohort == null) return true;
+  return lead.cohort >= myCohort;
+}
+
 function filteredLeads() {
   const all = leadsState?.leads ?? [];
   return all.filter((lead) => {
+    if (!cohortAllowed(lead)) return false;
     if (jobFilter === 'new' && !lead.isNew) return false;
     if (jobFilter === 'intern' && lead.kind !== 'intern') return false;
     if (jobFilter === 'campus' && lead.kind !== 'campus') return false;
@@ -400,6 +413,7 @@ function jobRow(lead) {
     ]),
     lead.isNew ? el('span', { class: 'pill ok', text: 'NEW' }) : null,
     el('span', { class: 'pill', text: lead.kind === 'intern' ? '实习' : lead.kind === 'campus' ? '校招' : '—' }),
+    lead.cohort ? el('span', { class: `pill${myCohort && lead.cohort < myCohort ? ' bad' : ''}`, text: `${lead.cohort} 届` }) : null,
     el('div', { class: 'spacer' }),
     acts,
     scorePanel(lead.key),
@@ -487,6 +501,16 @@ function renderJobs() {
         render();
       },
     }),
+    myCohort
+      ? el('button', {
+          class: `chip${cohortFilter === 'mine' ? ' on' : ''}`,
+          text: cohortFilter === 'mine' ? `只看 ${myCohort} 届及以后` : '显示所有届别',
+          onclick: () => {
+            cohortFilter = cohortFilter === 'mine' ? 'all' : 'mine';
+            render();
+          },
+        })
+      : null,
     el('div', { class: 'spacer' }),
     el('button', {
       class: 'btn',
@@ -516,6 +540,7 @@ function renderJobs() {
     leadsState.generatedAt ? `上次抓取 ${leadsState.generatedAt.slice(0, 16).replace('T', ' ')}` : '',
     `共 ${leadsState.total ?? leadsState.leads.length} 条`,
     `当前显示 ${list.length} 条`,
+    myCohort && cohortFilter === 'mine' ? `已隐藏早于 ${myCohort} 届的岗位` : '',
     minPay > 0 ? '（按薪资筛时，没有薪资的岗位不会出现——只有 5% 的岗位带薪资）' : '',
   ].filter(Boolean).join(' · ');
 
@@ -826,6 +851,10 @@ async function boot() {
   try {
     state = await api('/api/state');
     leadsState = await api('/api/leads').catch(() => null);
+    // 画像里的毕业年份决定「默认隐藏哪些届别的岗」
+    const profile = await api('/api/profile').catch(() => null);
+    const year = Number(profile?.constraints?.graduationYear);
+    myCohort = Number.isFinite(year) && year > 2000 ? year : null;
   } catch (error) {
     appEl.replaceChildren(el('div', { class: 'empty', text: `读不到数据：${error.message}` }));
     return;

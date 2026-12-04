@@ -503,6 +503,18 @@ async function cmdScan({ flags }) {
   if (result.total) console.log(dim(`\n  看：jobdesk jobs --new`));
 }
 
+/**
+ * 我的届别（毕业年份）。用来判断「这条校招岗跟我有没有关系」。
+ *
+ * 优先读 profile.constraints.graduationYear；没填就返回 null（不做过滤，
+ * 因为不知道你是哪一届的时候，猜一个比不过滤更糟）。
+ */
+function myCohort() {
+  const profile = loadProfileJson();
+  const year = Number(profile?.constraints?.graduationYear);
+  return Number.isFinite(year) && year > 2000 ? year : null;
+}
+
 function cmdJobs({ flags }) {
   const { leads, generatedAt } = readLeads(DATA_DIR);
   if (!leads.length) {
@@ -536,6 +548,16 @@ function cmdJobs({ flags }) {
 
   let list = ordered;
   if (flags.new) list = list.filter((item) => item.lead.isNew);
+
+  // 届别：默认只留「没标注届别」或「届别不早于我」的岗位。
+  // 2027 届的校招岗对 2028 届就是废数据 —— 我实测池子里有 370 条这种。
+  const mine = myCohort();
+  if (flags.cohort) {
+    const wanted = String(flags.cohort).replace(/[届年]/g, '').trim();
+    list = list.filter((item) => String(item.lead.cohort ?? '') === wanted);
+  } else if (mine && !flags['all-cohorts']) {
+    list = list.filter((item) => item.lead.cohort == null || item.lead.cohort >= mine);
+  }
   if (flags.kind) {
     const kinds = String(flags.kind).split(',').map((value) => value.trim().toLowerCase());
     list = list.filter((item) => kinds.includes((item.lead.kind || '').toLowerCase()));
@@ -570,15 +592,23 @@ function cmdJobs({ flags }) {
     flags.city ? `城市 ${flags.city}` : '',
     flags['min-pay'] ? `月薪 ≥ ${flags['min-pay']}` : '',
     flags.q ? `匹配「${flags.q}」` : '',
+    flags.cohort ? `届别 ${flags.cohort}` : mine && !flags['all-cohorts'] ? `只看 ${mine} 届及以后` : '',
   ].filter(Boolean).join(' · ');
   console.log(dim(`${generatedAt ?? '?'} 抓取 · 池子共 ${leads.length} 条${suffix ? ` · ${suffix} ${list.length}` : ''}\n`));
+
+  // 被届别挡掉多少条，要让人知道 —— 不然会以为池子就这么小
+  if (mine && !flags.cohort && !flags['all-cohorts']) {
+    const hidden = ordered.filter((item) => item.lead.cohort != null && item.lead.cohort < mine).length;
+    if (hidden) console.log(dim(`  已隐藏 ${hidden} 条早于 ${mine} 届的岗位（--all-cohorts 可看全量）\n`));
+  }
   console.log(dim(`${pad('#', 6)}${pad('公司', 26)}${pad('岗位', 36)}${pad('城市', 10)}${pad('薪资', 18)}通道`));
 
   for (const { lead, index } of list.slice(0, limit)) {
     const kind = lead.kind === 'intern' ? '实习' : lead.kind === 'campus' ? '校招' : '—';
+    const cohort = lead.cohort ? `${lead.cohort}届` : '';
     console.log(
       `${pad(String(index), 6)}${pad(clip(lead.company, 24), 26)}${pad(clip(lead.title, 34), 36)}` +
-        `${pad(lead.city || '—', 10)}${pad(lead.salary || '—', 18)}${pad(kind, 6)}${lead.isNew ? green('NEW') : ''}`,
+        `${pad(lead.city || '—', 10)}${pad(lead.salary || '—', 18)}${pad(kind, 6)}${cohort ? yellow(cohort) : ''}${lead.isNew ? green(' NEW') : ''}`,
     );
   }
   if (list.length > limit) console.log(dim(`\n  ……还有 ${list.length - limit} 条，用 --limit 调`));
@@ -727,6 +757,15 @@ async function cmdScore({ positional, flags }) {
   if (!config) {
     console.error(red(`不能给「${lead.company} · ${lead.title}」打分：还没配置模型`));
     console.error(dim('  jobdesk ai --preset deepseek --key sk-xxx'));
+    process.exit(1);
+  }
+
+  // 届别不符的岗位别花这个钱 —— 结论一定是「不投」，而这一点看标题就知道。
+  const mineCohort = myCohort();
+  if (mineCohort && lead.cohort && lead.cohort < mineCohort && !flags.force) {
+    console.error(yellow(`这条是 ${lead.cohort} 届的岗，你是 ${mineCohort} 届 —— 大概率在届别上就被筛掉。`));
+    console.error(dim(`  ${lead.company} · ${lead.title}`));
+    console.error(dim('  确实要花这次调用：加 --force'));
     process.exit(1);
   }
   const profileJson = loadProfileJson();
@@ -1303,7 +1342,8 @@ async function main() {
   report [--by source|city|kind|channel]  漏斗 / 分组转化 + 不变量体检
   scan [--only greenhouse]          抓一轮岗位（10 个源：公司官网 + 平台 + 海外 ATS）
       [--all-locations]             海外 ATS 不限地点（默认只留中国 / 新加坡 / 不限地区远程）
-  jobs [--new] [--q 词] [--kind intern] [--city 南京] [--min-pay 15000] [--limit N]
+  jobs [--new] [--q 词] [--kind intern] [--city 南京] [--min-pay 15000] [--cohort 2028] [--limit N]
+      [--all-cohorts]             显示所有届别（默认只看自己这届及以后）
       [--gone]                   看已下线的岗位（挂了多久、什么时候消失）
   import <文件>                     导入从任何平台复制出来的数据（JSON / CSV / TSV）
   ai --preset deepseek --key sk-xx  配置模型（OpenAI 兼容）；加 --verify 立刻试一次

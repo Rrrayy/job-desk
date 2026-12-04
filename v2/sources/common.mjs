@@ -8,16 +8,29 @@
 
 /**
  * 从标题里读届别。
- * 实测三种写法都有：`2027届校招`、`【27届】`、`27届java后端`。
+ *
+ * 实测的写法远不止「XX届」一种：
+ *   `2027届校招-后端`、`【27届】后端`、`27届java后端`、`2027校招-AI开发`、`【2027】AI应用开发`、`28届实习`
+ * 只认 `\d{2}届` 会漏掉一大半 —— 我一开始就漏了 `2027校招` 这种，导致 370 条 2027 届的岗没被标出来。
+ *
  * @param {string} title
  * @returns {number|null} 4 位年份
  */
 export function cohortYear(title) {
   const text = String(title ?? '');
-  const full = text.match(/(20\d{2})\s*届/);
+
+  // 1. 20XX 届 / 20XX 校招 / 20XX 秋季校园招聘 / 20XX 春招 …
+  const full = text.match(/(20\d{2})\s*(?:届|校招|校园招聘|秋招|春招|秋季|春季|实习)/);
   if (full) return Number(full[1]);
-  const short = text.match(/(?<!\d)(\d{2})\s*届/);
+
+  // 2. 【2027】这种方括号里的四位数
+  const bracketed = text.match(/[【[(]\s*(20\d{2})\s*[】\])]/);
+  if (bracketed) return Number(bracketed[1]);
+
+  // 3. 短写：27届 / 【27届】/ 27校招
+  const short = text.match(/(?<!\d)(\d{2})\s*(?:届|校招|秋招|春招)/);
   if (short) return 2000 + Number(short[1]);
+
   return null;
 }
 
@@ -95,8 +108,11 @@ export function makeLead({ sourceId, jobId, company, title, city = '', salary = 
     city: String(city ?? ''),
     cities: place.cities,
     // 归一化规则的版本号：规则变了要让老数据重算，否则新旧混在一起
-    normV: 2,
+    normV: 4,
     provinces: place.provinces,
+    // 届别：标题里写了 `27届` / `2027届` 就抽出来，没写就是 null。
+    // 「我该不该看这条」一半取决于它 —— 2027 届的校招岗对 2028 届就是废数据。
+    cohort: cohortYear(String(title ?? '')),
     salary: String(salary ?? ''),
     pay,
     payMonthly: monthlyPay(pay),

@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-230%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-238%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -78,7 +78,33 @@ jobdesk import jobs.tsv
 - **陈旧**：最后更新时间超 270 天丢；`0001-01-01` 这类占位日期当「没有时间信号」，不当两千年前。
 - **链接**：见下。
 
-### 城市与薪资归一化
+### 届别是硬门槛，所以它是一等字段
+
+标题里写的届别会被抽出来存成 `cohort`：
+
+```
+2027届校招-后端              → 2027
+【27届】后端开发              → 2027
+后端开发工程师（广州）-2027校招  → 2027      ← 原来只认「届」，漏了这一整类
+【2028】C++ 开发              → 2028
+后端开发工程师                 → null（没写就不猜）
+```
+
+**为什么这件事重要**：2027 届的校招岗对 2028 届学生是废数据。实测池子 2183 条里
+**647 条（30%）是 2027 届**——它们挂在池子里，`score` 一条条告诉你「别投」，每条都花钱。
+
+现在按你画像里的 `constraints.graduationYear` 处理：
+
+```bash
+jobdesk jobs                      # 默认只留「没标注」或「不早于我」的岗位
+jobdesk jobs --cohort 2027        # 只看某一届
+jobdesk jobs --all-cohorts        # 全量
+jobdesk score <一条 2027 届的>     # 会被拦住，提示加 --force，省一次模型调用
+```
+
+网页岗位池也有「只看 2028 届及以后」开关，早于你的届别会标红。
+
+## 城市与薪资归一化
 
 真实池子里**城市有 95 种写法**（「北京」和「北京市」是同一个地方；49 种带 `/` 或 `，` 的多城市；还有省级的「广东」），
 **薪资只有 5% 覆盖、60 种写法**。
@@ -243,7 +269,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**230 条，22 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**238 条，23 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 

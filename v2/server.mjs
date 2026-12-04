@@ -133,6 +133,23 @@ export function startServer({ port = 5178, logFile, dataDir }) {
         return;
       }
 
+      if (req.method === 'GET' && url.pathname === '/api/profile') {
+        // 只暴露网页判断需要的字段：届别与联系方式是否填全。
+        // 完整画像（技能、项目、联系方式）不上网页 —— 它没有理由出现在浏览器里。
+        let profile = null;
+        try {
+          profile = JSON.parse(readFileSync(join(dataDir, 'profile.json'), 'utf8').replace(/^\uFEFF/, ''));
+        } catch {
+          profile = null;
+        }
+        json(res, 200, {
+          exists: Boolean(profile),
+          constraints: profile?.constraints ?? {},
+          contactComplete: Boolean(profile?.contact?.email || profile?.contact?.phone),
+        });
+        return;
+      }
+
       if (req.method === 'GET' && url.pathname === '/api/gone') {
         const { generatedAt } = readLeads(dataDir);
         json(res, 200, { generatedAt, leads: readGone(dataDir, generatedAt) });
