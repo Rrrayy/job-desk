@@ -21,6 +21,7 @@ import { snapshot } from './core/views.mjs';
 import { buildDigest } from './core/digest.mjs';
 import { describeHealth, readHealth, summarizeHealth } from './store/health.mjs';
 import { readGone } from './store/lifecycle.mjs';
+import { nextWindow, recruitPhase } from './core/timeline.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = join(HERE, 'web');
@@ -136,9 +137,11 @@ export function startServer({ port = 5178, logFile, dataDir }) {
       if (req.method === 'GET' && url.pathname === '/api/profile') {
         // 只暴露网页判断需要的字段：届别与联系方式是否填全。
         // 完整画像（技能、项目、联系方式）不上网页 —— 它没有理由出现在浏览器里。
+        let year = 0;
         let profile = null;
         try {
           profile = JSON.parse(readFileSync(join(dataDir, 'profile.json'), 'utf8').replace(/^\uFEFF/, ''));
+          year = Number(profile?.constraints?.graduationYear) || 0;
         } catch {
           profile = null;
         }
@@ -146,6 +149,9 @@ export function startServer({ port = 5178, logFile, dataDir }) {
           exists: Boolean(profile),
           constraints: profile?.constraints ?? {},
           contactComplete: Boolean(profile?.contact?.email || profile?.contact?.phone),
+          // 阶段在服务端算：网页不该再实现一遍「离毕业几个月算大三上」这套日历逻辑
+          phase: year ? { ...recruitPhase({ graduationYear: year, graduationMonth: Number(profile?.constraints?.graduationMonth) || 6 }), myCohort: year } : null,
+          nextWindow: year ? nextWindow({ graduationYear: year }) : null,
         });
         return;
       }

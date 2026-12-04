@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-238%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-250%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -78,7 +78,44 @@ jobdesk import jobs.tsv
 - **陈旧**：最后更新时间超 270 天丢；`0001-01-01` 这类占位日期当「没有时间信号」，不当两千年前。
 - **链接**：见下。
 
-### 届别是硬门槛，所以它是一等字段
+### 该投校招还是实习：看时间，不看心情
+
+同一个池子，对不同的你意味着不同的事。`jobdesk plan` 按你的毕业年份算出当前阶段：
+
+```
+$ jobdesk plan
+
+大三上 · 日常实习 + 提前准备
+  离毕业还有 18 个月（2028 届）
+
+现在该投什么
+  ● 现在  日常实习：现在投，为明年的暑期实习和秋招攒经历
+  · 还早  校招还早：提前批在毕业前一年 6 月开放
+
+下一个窗口
+  暑期实习  2027-03（还有 3 个月）
+
+池子里
+  现在可投 511 条（实习 511 · 校招 0）
+  窗口没开 13 条 · 届别不明 1011 条 · 与你无关 648 条
+```
+
+**校招 0 条** —— 这就是关键。2026 年 12 月，市面上的校招岗全是 2027 届的，
+2028 届学生此刻唯一该做的事是投实习。
+
+节奏表（`core/timeline.mjs` 里写死，有测试）：
+
+| 时间 | 阶段 | 该投 |
+| :--- | :--- | :--- |
+| 毕业前一年 3–5 月 | 大三下 | **暑期实习**（转正率高，事实上的秋招预选） |
+| 毕业前一年 6–8 月 | 暑假 | **秋招提前批** |
+| 毕业前一年 9–11 月 | 大四上 | **秋招正式批**（主战场） |
+| 毕业当年 3–4 月 | 大四下 | **春招补录** |
+| 全年 | 任意 | **日常实习**（随时可投，但不是应届通道） |
+
+`jobs --now` 只留「这个阶段真能投」的；网页岗位池有「现在能投」开关。
+
+## 届别是硬门槛，所以它是一等字段
 
 标题里写的届别会被抽出来存成 `cohort`：
 
@@ -269,7 +306,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**238 条，23 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**250 条，24 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 

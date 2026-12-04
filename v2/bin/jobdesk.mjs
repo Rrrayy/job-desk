@@ -26,6 +26,7 @@ import { describeHealth, readHealth, summarizeHealth } from '../store/health.mjs
 import { appendEvent, newId, readEvents } from '../store/log.mjs';
 import { commitScan, readLeads, saveJd, sortLeads } from '../store/leads.mjs';
 import { readGone, readLongRunning } from '../store/lifecycle.mjs';
+import { channelAdvice, nextWindow, phaseFocus, recruitPhase } from '../core/timeline.mjs';
 import { scanAll } from '../sources/registry.mjs';
 import { parseImport } from '../sources/import.mjs';
 import { AiError, PRESETS, chat, loadAiConfig, saveAiConfig } from '../core/ai.mjs';
@@ -280,6 +281,17 @@ function cmdToday() {
 
   console.log(bold(`\n今天 · ${now.slice(0, 10)}\n`));
 
+  // 阶段摆在最上面：投递待办再多，「现在该投校招还是实习」也是更上游的问题
+  const phase = currentPhase();
+  if (phase) {
+    const nowFocus = phaseFocus(phase).filter((item) => item.when === 'now');
+    console.log(dim(`  ${phase.label}（${phase.myCohort} 届 · 离毕业 ${phase.monthsLeft} 个月）`));
+    for (const item of nowFocus) console.log(dim(`  · ${item.text}`));
+    const next = nextWindow({ graduationYear: phase.myCohort });
+    if (next) console.log(dim(`  · 下一个窗口：${next.label} ${next.at}（还有 ${next.monthsAway} 个月）`));
+    console.log('');
+  }
+
   if (view.due.length) {
     console.log(bold('快到点'));
     for (const app of view.due) {
@@ -515,6 +527,63 @@ function myCohort() {
   return Number.isFinite(year) && year > 2000 ? year : null;
 }
 
+/**
+ * 当前阶段。没有毕业年份就返回 null —— 不知道你在哪一年，给的阶段建议都是错的。
+ */
+function currentPhase() {
+  const mine = myCohort();
+  if (!mine) return null;
+  const profile = loadProfileJson();
+  const month = Number(profile?.constraints?.graduationMonth) || 6;
+  return { ...recruitPhase({ graduationYear: mine, graduationMonth: month }), myCohort: mine };
+}
+
+/** 求职日历：现在该投什么、下一个窗口什么时候开。 */
+function cmdPlan({ flags }) {
+  const phase = currentPhase();
+  if (!phase) {
+    console.log(yellow('画像里没有毕业年份，算不出你在哪个阶段。'));
+    console.log(dim('  在 data/profile.json 的 constraints.graduationYear 填上，例如 2028'));
+    return;
+  }
+
+  const { leads } = readLeads(DATA_DIR);
+  const mine = phase.myCohort;
+
+  console.log(bold(`\n${phase.label}`));
+  console.log(dim(`  离毕业还有 ${phase.monthsLeft} 个月（${mine} 届）\n`));
+
+  const focus = phaseFocus(phase);
+  console.log(bold('现在该投什么'));
+  for (const item of focus) {
+    const mark = item.when === 'now' ? green('● 现在') : item.when === 'soon' ? yellow('○ 即将') : dim('· 还早');
+    console.log(`  ${mark}  ${item.text}`);
+  }
+
+  const next = nextWindow({ graduationYear: mine });
+  if (next) {
+    console.log(bold('\n下一个窗口'));
+    console.log(`  ${next.label}  ${green(next.at)}（还有 ${next.monthsAway} 个月）`);
+    console.log(dim(`  ${next.note}`));
+  }
+
+  // 池子里现在真能投的有多少 —— 把「阶段」和「数据」对上，而不是只讲道理
+  if (leads.length) {
+    const buckets = { now: [], later: [], unknown: [], no: [] };
+    for (const lead of leads) {
+      const advice = channelAdvice(lead, { myCohort: mine, phase });
+      buckets[advice.verdict].push(lead);
+    }
+    console.log(bold('\n池子里'));
+    console.log(`  现在可投 ${green(String(buckets.now.length))} 条（实习 ${buckets.now.filter((l) => l.kind === 'intern').length} · 校招 ${buckets.now.filter((l) => l.kind !== 'intern').length}）`);
+    console.log(dim(`  窗口没开 ${buckets.later.length} 条 · 届别不明 ${buckets.unknown.length} 条 · 与你无关 ${buckets.no.length} 条`));
+    if (buckets.now.length) {
+      console.log(dim('\n  看这些：jobdesk jobs --now'));
+    }
+  }
+  console.log('');
+}
+
 function cmdJobs({ flags }) {
   const { leads, generatedAt } = readLeads(DATA_DIR);
   if (!leads.length) {
@@ -561,6 +630,18 @@ function cmdJobs({ flags }) {
   if (flags.kind) {
     const kinds = String(flags.kind).split(',').map((value) => value.trim().toLowerCase());
     list = list.filter((item) => kinds.includes((item.lead.kind || '').toLowerCase()));
+  }
+
+  // 阶段过滤：--now 只留「这个阶段真能投」的。
+  // 实习全年可投；同届校招要等秋招/春招窗口开 —— 这两类不是一回事。
+  const phase = currentPhase();
+  if (flags.now) {
+    if (!phase) {
+      console.error(yellow('画像里没有毕业年份，算不出你该投哪一类。'));
+      console.error(dim('  在 data/profile.json 的 constraints.graduationYear 填上，例如 2028'));
+      process.exit(1);
+    }
+    list = list.filter((item) => channelAdvice(item.lead, { myCohort: phase.myCohort, phase }).verdict === 'now');
   }
   if (flags.city) {
     const wanted = String(flags.city).split(/[,，]/).map((value) => value.trim()).filter(Boolean);
@@ -1299,6 +1380,7 @@ const COMMANDS = {
   schedule: cmdSchedule,
   list: cmdList,
   today: cmdToday,
+  plan: cmdPlan,
   report: cmdReport,
   check: cmdCheck,
   demo: cmdDemo,
@@ -1342,7 +1424,9 @@ async function main() {
   report [--by source|city|kind|channel]  漏斗 / 分组转化 + 不变量体检
   scan [--only greenhouse]          抓一轮岗位（10 个源：公司官网 + 平台 + 海外 ATS）
       [--all-locations]             海外 ATS 不限地点（默认只留中国 / 新加坡 / 不限地区远程）
-  jobs [--new] [--q 词] [--kind intern] [--city 南京] [--min-pay 15000] [--cohort 2028] [--limit N]
+  plan                              我现在该投什么（阶段 / 窗口 / 池子里能投多少）
+  jobs [--new] [--now] [--q 词] [--kind intern] [--city 南京] [--cohort 2028] [--limit N]
+      [--now]                     只留这个阶段真能投的（实习 vs 校招窗口）
       [--all-cohorts]             显示所有届别（默认只看自己这届及以后）
       [--gone]                   看已下线的岗位（挂了多久、什么时候消失）
   import <文件>                     导入从任何平台复制出来的数据（JSON / CSV / TSV）

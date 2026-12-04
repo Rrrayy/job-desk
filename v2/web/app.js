@@ -265,6 +265,11 @@ function renderBoard() {
 
 /** 我的届别：从画像里读毕业年份，用来隐藏「跟我没关系」的校招岗。 */
 let myCohort = null;
+/** 当前阶段（服务端算好）：大三上 / 秋招期 / 春招期… */
+let phase = null;
+let nextWindowInfo = null;
+/** 只看「这个阶段真能投」的开关。 */
+let onlyNow = false;
 
 function cohortAllowed(lead) {
   if (!myCohort) return true;
@@ -273,10 +278,30 @@ function cohortAllowed(lead) {
   return lead.cohort >= myCohort;
 }
 
+/**
+ * 这条岗位现在该不该投。与 CLI 的 channelAdvice 保持同一套规则：
+ * 实习全年可投；同届校招要等秋招/春招窗口开。
+ */
+function channelAdvice(lead) {
+  const kind = String(lead.kind ?? '');
+  const phaseCode = phase?.code ?? '';
+
+  if (kind === 'intern') {
+    if (phaseCode === 'graduated') return { verdict: 'no', text: '已毕业' };
+    return { verdict: 'now', text: '现在可投' };
+  }
+  if (!lead.cohort) return { verdict: 'unknown', text: '届别待确认' };
+  if (myCohort && lead.cohort < myCohort) return { verdict: 'no', text: '届别不符' };
+  if (myCohort && lead.cohort > myCohort) return { verdict: 'no', text: '晚一届' };
+  if (phaseCode === 'senior-fall' || phaseCode === 'senior-spring') return { verdict: 'now', text: '校招窗口已开' };
+  return { verdict: 'later', text: '校招窗口未开' };
+}
+
 function filteredLeads() {
   const all = leadsState?.leads ?? [];
   return all.filter((lead) => {
     if (!cohortAllowed(lead)) return false;
+    if (onlyNow && channelAdvice(lead).verdict !== 'now') return false;
     if (jobFilter === 'new' && !lead.isNew) return false;
     if (jobFilter === 'intern' && lead.kind !== 'intern') return false;
     if (jobFilter === 'campus' && lead.kind !== 'campus') return false;
@@ -503,6 +528,16 @@ function renderJobs() {
     }),
     myCohort
       ? el('button', {
+          class: `chip${onlyNow ? ' on' : ''}`,
+          text: onlyNow ? '只看现在能投' : '现在能投',
+          onclick: () => {
+            onlyNow = !onlyNow;
+            render();
+          },
+        })
+      : null,
+    myCohort
+      ? el('button', {
           class: `chip${cohortFilter === 'mine' ? ' on' : ''}`,
           text: cohortFilter === 'mine' ? `只看 ${myCohort} 届及以后` : '显示所有届别',
           onclick: () => {
@@ -537,14 +572,20 @@ function renderJobs() {
   ]);
 
   const hint = [
+    phase ? `${phase.label}` : '',
+    nextWindowInfo ? `下一个窗口：${nextWindowInfo.label} ${nextWindowInfo.at}（还有 ${nextWindowInfo.monthsAway} 个月）` : '',
+  ].filter(Boolean).join(' · ');
+
+  const hint2 = [
     leadsState.generatedAt ? `上次抓取 ${leadsState.generatedAt.slice(0, 16).replace('T', ' ')}` : '',
     `共 ${leadsState.total ?? leadsState.leads.length} 条`,
     `当前显示 ${list.length} 条`,
+    onlyNow ? '（只含现在能投的：实习全年可投，校招要等窗口）' : '',
     myCohort && cohortFilter === 'mine' ? `已隐藏早于 ${myCohort} 届的岗位` : '',
     minPay > 0 ? '（按薪资筛时，没有薪资的岗位不会出现——只有 5% 的岗位带薪资）' : '',
   ].filter(Boolean).join(' · ');
 
-  return el('div', {}, [views, toolbar, el('p', { class: 'hint-line', text: hint }), renderJobList()]);
+  return el('div', {}, [views, toolbar, hint ? el('p', { class: 'phase-line', text: hint }) : null, el('p', { class: 'hint-line', text: hint2 }), renderJobList()]);
 }
 
 function renderJobList() {
@@ -851,10 +892,12 @@ async function boot() {
   try {
     state = await api('/api/state');
     leadsState = await api('/api/leads').catch(() => null);
-    // 画像里的毕业年份决定「默认隐藏哪些届别的岗」
+    // 画像里的毕业年份决定「默认隐藏哪些届别的岗」；阶段由服务端算好
     const profile = await api('/api/profile').catch(() => null);
     const year = Number(profile?.constraints?.graduationYear);
     myCohort = Number.isFinite(year) && year > 2000 ? year : null;
+    phase = profile?.phase ?? null;
+    nextWindowInfo = profile?.nextWindow ?? null;
   } catch (error) {
     appEl.replaceChildren(el('div', { class: 'empty', text: `读不到数据：${error.message}` }));
     return;
