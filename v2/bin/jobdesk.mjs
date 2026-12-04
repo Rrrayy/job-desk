@@ -12,8 +12,9 @@
  *   jobdesk serve [--port 5178]
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseList as parseMeituanFixture } from '../sources/meituan.mjs';
 import { parseList as parseBeisenFixture } from '../sources/beisen.mjs';
 import { parseList as parseMokaFixture } from '../sources/moka.mjs';
@@ -401,6 +402,76 @@ function cmdCheck() {
     process.exit(1);
   }
   console.log(green('不变量全部成立'));
+}
+
+/** 探测服务是否已经在跑（跑着就只开浏览器，不重复起进程）。 */
+async function probeServer(url) {
+  try {
+    const res = await fetch(`${url}/api/state`, { signal: AbortSignal.timeout(1200) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** 用系统默认浏览器打开地址。 */
+async function openInBrowser(url) {
+  // 与 open.cmd 同一个约定：设了就不开浏览器（冒烟测试、调度任务里用）
+  if (process.env.JOBDESK_NO_BROWSER === '1') {
+    console.log(url);
+    return;
+  }
+  const { spawn } = await import('node:child_process');
+  const viaCmd = process.platform === 'win32';
+  const command = viaCmd ? 'cmd' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+  // Windows 上必须走 `cmd /c start`：直接 spawn 一个 http URL 会被当成文件名
+  const args = viaCmd ? ['/c', 'start', '', url] : [url];
+  const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true });
+  // 找不到打开器不该让整个命令崩掉：服务已经起来了，URL 也打印了
+  child.on('error', () => console.log(dim(`  打不开浏览器，手动访问：${url}`)));
+  child.unref();
+}
+
+/**
+ * open：双击桌面快捷方式时干的事。
+ *
+ * 为什么不是直接 `serve --open`：端口被占用时 serve 会报错退出，而快捷方式的窗口
+ * 是最小化的 —— 用户看到的就是「双击没反应」。这个命令先看有没有在跑：
+ * 跑着就只开浏览器，没跑才起服务。旧版 open.cmd 就是这个行为，改指向 cmd.exe 时丢了。
+ */
+async function cmdOpen({ flags }) {
+  const port = Number(flags.port ?? process.env.JOBDESK_PORT ?? 5178);
+  const url = `http://127.0.0.1:${port}`;
+
+  if (await probeServer(url)) {
+    console.log(dim(`已在运行：${url}`));
+    await openInBrowser(url);
+    return;
+  }
+
+  console.log(`启动服务 ${url} …`);
+  const { spawn } = await import('node:child_process');
+  const logFd = openSync(join(DATA_DIR, 'serve.log'), 'a');
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', '--port', String(port)], {
+    detached: true,
+    stdio: ['ignore', logFd, logFd],
+    windowsHide: true,
+    env: process.env,
+    cwd: process.cwd(),
+  });
+  child.unref();
+
+  // 等到端口真的应答再开浏览器，否则会打开一个「无法访问」的页面
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    if (await probeServer(url)) {
+      await openInBrowser(url);
+      return;
+    }
+  }
+
+  console.error(red(`服务没能起来，看一眼日志：${join(DATA_DIR, 'serve.log')}`));
+  process.exit(1);
 }
 
 async function cmdServe({ flags }) {
@@ -1416,6 +1487,7 @@ const COMMANDS = {
   restore: cmdRestore,
   mcp: cmdMcp,
   serve: cmdServe,
+  open: cmdOpen,
 };
 
 async function main() {
@@ -1459,7 +1531,8 @@ async function main() {
   restore [目录] [--force]          恢复；默认拒绝覆盖已有数据
   mcp                               以 MCP stdio 服务运行（Claude Code / Codex / Cursor / Cline …）
   demo                              灌一批演示数据（全部虚构）
-  serve [--port 5178] [--open]     打开网页（--open 顺带开浏览器）
+  open [--port 5178]              打开网页（没起服务就自动起；桌面快捷方式用这个）
+  serve [--port 5178] [--open]     起服务不退出（--open 顺带开浏览器）
 
 状态：${Object.values(LABEL).join(' / ')}
 数据目录：${DATA_DIR}（用 JOBDESK_DATA 覆盖）`);
