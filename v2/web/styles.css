@@ -1785,3 +1785,11 @@ dialog menu {
 .onboard-body b { font-size: var(--t-md); }
 .onboard-body p { margin-top: 2px; }
 .onboard .btn { flex: none; }
+/* 简历预览：按 A4 比例放进编辑器里 */
+.mine-preview { margin: 10px 0 4px; }
+.mine-frame {
+  width: 100%;
+  height: 620px;
+  border: 1px solid var(--rule-strong);
+  background: #fff;
+}

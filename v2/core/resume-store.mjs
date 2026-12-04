@@ -9,6 +9,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { RESUME_LAYOUTS } from './resume-layouts.mjs';
 import { join } from 'node:path';
 
 /** 最多几份 */
@@ -67,7 +68,7 @@ export function guessTitle(markdown) {
  * 到上限时抛 ResumeLimitError，并在 detail 里带上「最久没改的那份」，
  * 让界面能直接建议「删掉它」——而不是只说一句「满了」。
  */
-export function addResume(dataDir, { title, markdown, source = 'manual', importedFrom = '' }, { now = new Date() } = {}) {
+export function addResume(dataDir, { title, markdown, source = 'manual', importedFrom = '', layout = 'classic' }, { now = new Date() } = {}) {
   const store = readMine(dataDir);
   const text = String(markdown ?? '').trim();
   if (!text) throw new Error('简历内容不能为空');
@@ -86,6 +87,7 @@ export function addResume(dataDir, { title, markdown, source = 'manual', importe
     markdown: text,
     source,
     importedFrom,
+    layout: RESUME_LAYOUTS.some((item) => item.key === layout) ? layout : 'classic',
     createdAt: now.toISOString(),
     updatedAt: now.toISOString(),
   };
@@ -102,6 +104,9 @@ export function updateResume(dataDir, id, patch, { now = new Date() } = {}) {
 
   const next = { ...store.resumes[index] };
   if (typeof patch.title === 'string' && patch.title.trim()) next.title = patch.title.trim().slice(0, 40);
+  if (typeof patch.layout === 'string' && RESUME_LAYOUTS.some((item) => item.key === patch.layout)) {
+    next.layout = patch.layout;
+  }
   if (typeof patch.markdown === 'string') {
     const text = patch.markdown.trim();
     if (!text) throw new Error('简历内容不能为空（要清空请直接删除这份）');

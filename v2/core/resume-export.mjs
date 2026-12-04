@@ -6,6 +6,7 @@
  */
 
 import { markdownToDocx } from './docx.mjs';
+import { findLayout, parseResume, renderLayout } from './resume-layouts.mjs';
 
 /** 极简 markdown 渲染成 HTML（标题 / 列表 / 段落 / 粗体 / 代码）。 */
 export function markdownToHtmlBody(markdown) {
@@ -71,7 +72,13 @@ export function markdownToHtmlBody(markdown) {
  *
  * 版式按 A4 单栏：这是投递简历的事实标准，也是 ATS 最不容易读错的结构。
  */
-export function markdownToHtml(markdown, { title = '简历' } = {}) {
+export function markdownToHtml(markdown, { title = '简历', layout = 'classic' } = {}) {
+  // 版式：先解析成结构化模型，再交给对应模板渲染（内容只有一份）
+  return renderLayout(parseResume(markdown), layout, { title });
+}
+
+/** 旧的单栏渲染，保留给不做版式选择的调用方 */
+function legacyMarkdownToHtml(markdown, { title = '简历' } = {}) {
   const body = markdownToHtmlBody(markdown);
   return `<!doctype html>
 <html lang="zh-CN">
@@ -116,7 +123,7 @@ ${body}
  * @returns {{ buffer: Buffer, mime: string, ext: string }}
  *   pdf 不在这里做：它需要跑一次浏览器打印，放在服务端。
  */
-export function exportResume(markdown, format, { title = '简历' } = {}) {
+export function exportResume(markdown, format, { title = '简历', layout = 'classic' } = {}) {
   const text = String(markdown ?? '');
   if (!text.trim()) throw new Error('简历内容为空，导出没有意义');
 
@@ -124,7 +131,7 @@ export function exportResume(markdown, format, { title = '简历' } = {}) {
     return { buffer: Buffer.from(text, 'utf8'), mime: 'text/markdown; charset=utf-8', ext: 'md' };
   }
   if (format === 'html') {
-    return { buffer: Buffer.from(markdownToHtml(text, { title }), 'utf8'), mime: 'text/html; charset=utf-8', ext: 'html' };
+    return { buffer: Buffer.from(markdownToHtml(text, { title, layout }), 'utf8'), mime: 'text/html; charset=utf-8', ext: 'html' };
   }
   if (format === 'docx') {
     return {

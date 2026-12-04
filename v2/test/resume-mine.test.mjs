@@ -179,3 +179,36 @@ test('导出 PDF：本机有浏览器时产出真正的 PDF；没有时明确报
     assert.ok(buffer.length > 5000, '不能只返回一个空壳');
   });
 });
+test('版式：接口能列出版式清单，导出按简历自己的版式走', async () => {
+  await withServer(async ({ base }) => {
+    const layouts = await (await fetch(`${base}/api/resume/layouts`)).json();
+    assert.ok(layouts.layouts.length >= 4);
+    assert.ok(layouts.layouts.some((item) => item.key === 'sidebar' && item.atsSafe === false));
+
+    const added = await (await post(base, '/api/resume/mine', {
+      title: '双栏版',
+      markdown: '# 示例同学\n\n## 项目经历\n### 甲\n- 一条',
+      layout: 'sidebar',
+    })).json();
+    assert.equal(added.resume.layout, 'sidebar');
+
+    const html = await post(base, '/api/resume/export', { id: added.resume.id, format: 'html', inline: true });
+    assert.equal(html.status, 200);
+    assert.match(String(html.headers.get('content-type')), /text\/html/);
+    assert.match(await html.text(), /layout-sidebar/);
+
+    // 改版式
+    await post(base, '/api/resume/mine/update', { id: added.resume.id, layout: 'timeline' });
+    const detail = await (await fetch(`${base}/api/resume/mine/one?id=${added.resume.id}`)).json();
+    assert.equal(detail.layout, 'timeline');
+  });
+});
+
+test('版式：非法版式不写入（回落经典单栏）', async () => {
+  await withServer(async ({ base }) => {
+    const added = await (await post(base, '/api/resume/mine', {
+      title: '甲', markdown: '# 甲', layout: '乱写的版式',
+    })).json();
+    assert.equal(added.resume.layout, 'classic', '不认识的版式要回落到默认');
+  });
+});

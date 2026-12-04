@@ -2006,6 +2006,11 @@ function renderSettings() {
 let mineState = null; // { limit, used, resumes: [] }
 let mineEditing = null; // { id, title, markdown } | null
 let mineBusy = '';
+/** 版式清单（进简历页时拉一次） */
+let resumeLayouts = null;
+/** 预览用的 HTML（iframe srcdoc） */
+let minePreview = '';
+let minePreviewLayout = '';
 
 async function loadMine() {
   mineState = await api('/api/resume/mine');
@@ -2063,7 +2068,7 @@ function renderMineSection() {
         text: '编辑',
         onclick: async () => {
           const detail = await api(`/api/resume/mine/one?id=${encodeURIComponent(item.id)}`);
-          mineEditing = { id: detail.id, title: detail.title, markdown: detail.markdown };
+          mineEditing = { id: detail.id, title: detail.title, markdown: detail.markdown, layout: detail.layout ?? 'classic' };
           render();
         },
       }),
@@ -2151,6 +2156,54 @@ function renderMineSection() {
             },
           }),
         ]),
+        el('div', { class: 'toolbar' }, [
+          el('label', { class: 'settings-field' }, [
+            el('span', { text: '版式' }),
+            el('select', {
+              class: 'select',
+              'aria-label': '简历版式',
+              onchange: (event) => {
+                mineEditing.layout = event.target.value;
+                minePreview = '';
+                render();
+              },
+            }, (resumeLayouts?.layouts ?? []).map((item) =>
+              el('option', { value: item.key, text: item.label, selected: (mineEditing.layout ?? 'classic') === item.key }),
+            )),
+          ]),
+          el('button', {
+            class: 'btn',
+            text: mineBusy === 'preview' ? '生成中…' : '预览',
+            disabled: mineBusy === 'preview',
+            onclick: async () => {
+              mineBusy = 'preview';
+              render();
+              try {
+                const res = await fetch('/api/resume/export', {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ markdown: mineEditing.markdown, format: 'html', layout: mineEditing.layout ?? 'classic', inline: true }),
+                });
+                if (!res.ok) throw new Error('预览失败');
+                minePreview = await res.text();
+                minePreviewLayout = mineEditing.layout ?? 'classic';
+              } catch (error) {
+                toast(error.message, true);
+              }
+              mineBusy = '';
+              render();
+            },
+          }),
+        ]),
+        minePreview
+          ? el('div', { class: 'mine-preview' }, [
+              el('div', {
+                class: 'hint-line',
+                text: `预览：${(resumeLayouts?.layouts ?? []).find((item) => item.key === minePreviewLayout)?.label ?? ''}`,
+              }),
+              el('iframe', { class: 'mine-frame', srcdoc: minePreview, title: '简历预览' }),
+            ])
+          : null,
         el('textarea', {
           class: 'mine-textarea',
           'aria-label': '简历正文（Markdown）',
@@ -2172,6 +2225,7 @@ function renderMineSection() {
                   id: mineEditing.id,
                   title: mineEditing.title,
                   markdown: mineEditing.markdown,
+                  layout: mineEditing.layout ?? 'classic',
                 });
                 mineState = await loadMine();
                 toast('已保存');
@@ -2665,6 +2719,13 @@ async function render() {
   if (current === 'resume' && (!aiStatus || !resumeTemplates)) {
     appEl.replaceChildren(el('div', { class: 'skeleton' }, [el('i'), el('i'), el('i')]));
     if (!aiStatus) await loadAiStatus();
+    if (!resumeLayouts) {
+      try {
+        resumeLayouts = await api('/api/resume/layouts');
+      } catch {
+        resumeLayouts = { layouts: [] };
+      }
+    }
     if (!mineState) {
       try {
         mineState = await loadMine();

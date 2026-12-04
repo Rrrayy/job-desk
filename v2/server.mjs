@@ -27,6 +27,7 @@ import { MAX_RESUMES, addResume, findResume, readMine, removeResume, updateResum
 import { importToMarkdown } from './core/resume-import.mjs';
 import { exportResume, markdownToHtml } from './core/resume-export.mjs';
 import { htmlToPdf } from './core/pdf-print.mjs';
+import { RESUME_LAYOUTS } from './core/resume-layouts.mjs';
 import { createBundle, inspectBundle, restoreBundle } from './core/bundle.mjs';
 import { isTemplate, profileToText } from './core/profile.mjs';
 import { fold, canTransition, LABEL, STATES, nextStates, checkInvariants } from './core/model.mjs';
@@ -912,6 +913,11 @@ export function startServer({ port = 5178, logFile, dataDir }) {
 
       // ── 我的简历：最多 5 份，导入 / 编辑 / 导出 ──────────────────
 
+      if (req.method === 'GET' && url.pathname === '/api/resume/layouts') {
+        json(res, 200, { layouts: RESUME_LAYOUTS });
+        return;
+      }
+
       if (req.method === 'GET' && url.pathname === '/api/resume/mine') {
         const store = readMine(dataDir);
         json(res, 200, {
@@ -949,6 +955,7 @@ export function startServer({ port = 5178, logFile, dataDir }) {
             markdown: body.markdown,
             source: body.source ?? 'manual',
             importedFrom: body.importedFrom ?? '',
+            layout: body.layout ?? 'classic',
           });
           json(res, 200, { resume, used: readMine(dataDir).resumes.length, limit: MAX_RESUMES });
         } catch (error) {
@@ -973,6 +980,7 @@ export function startServer({ port = 5178, logFile, dataDir }) {
           const resume = updateResume(dataDir, String(body.id), {
             title: body.title,
             markdown: body.markdown,
+            layout: body.layout,
           });
           json(res, 200, { resume, used: readMine(dataDir).resumes.length, limit: MAX_RESUMES });
         } catch (error) {
@@ -1023,6 +1031,7 @@ export function startServer({ port = 5178, logFile, dataDir }) {
         if (!body) return;
 
         const format = String(body.format ?? 'md');
+        const inlinePreview = body.inline === true;
         // 支持「导出存好的那份」或「导出当前编辑内容」
         const resume = body.id ? findResume(dataDir, String(body.id)) : null;
         const markdown = resume?.markdown ?? String(body.markdown ?? '');
@@ -1032,13 +1041,19 @@ export function startServer({ port = 5178, logFile, dataDir }) {
         }
 
         try {
+          const layout = resume?.layout ?? body.layout ?? 'classic';
           if (format === 'pdf') {
-            const html = markdownToHtml(markdown, { title: resume?.title ?? '简历' });
+            const html = markdownToHtml(markdown, { title: resume?.title ?? '简历', layout });
             const pdf = htmlToPdf(html);
             binary(res, 200, pdf, { mime: 'application/pdf', filename: `${resume?.title ?? '简历'}.pdf` });
             return;
           }
-          const out = exportResume(markdown, format, { title: resume?.title ?? '简历' });
+          const out = exportResume(markdown, format, { title: resume?.title ?? '简历', layout });
+          if (inlinePreview && format === 'html') {
+            res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+            res.end(out.buffer);
+            return;
+          }
           binary(res, 200, out.buffer, { mime: out.mime, filename: `${resume?.title ?? '简历'}.${out.ext}` });
         } catch (error) {
           json(res, 400, { error: String(error?.message ?? error) });
