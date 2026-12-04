@@ -46,15 +46,30 @@ function runCli(args, env) {
   });
 }
 
-/** 把某个端口上的监听进程杀掉（open 会起一个 detached 服务）。 */
+/**
+ * 收掉 open 起的那个 detached 服务。
+ *
+ * open 是「起一个后台服务然后自己退出」，所以测试留下的子进程必须主动清理 ——
+ * 否则 CI 上那个 detached 进程会让 job 一直挂着（真踩过一次，node 22 卡了 3 分钟）。
+ */
 function killPort(port) {
+  if (process.platform === 'win32') {
+    try {
+      const out = execFileSync('netstat', ['-ano'], { encoding: 'utf8' });
+      const line = out.split(/\r?\n/).find((row) => new RegExp(`:${port}\\s`).test(row) && /LISTENING/.test(row));
+      const pid = line?.trim().split(/\s+/).pop();
+      if (pid) execFileSync('taskkill', ['/PID', pid, '/F'], { stdio: 'ignore' });
+    } catch {
+      /* 没起成或已被回收 */
+    }
+    return;
+  }
+
+  // Linux/macOS：按命令行里的端口找人，别误杀别的 node
   try {
-    const out = execFileSync('netstat', ['-ano'], { encoding: 'utf8' });
-    const line = out.split(/\r?\n/).find((row) => new RegExp(`:${port}\\s`).test(row) && /LISTENING/.test(row));
-    const pid = line?.trim().split(/\s+/).pop();
-    if (pid) execFileSync('taskkill', ['/PID', pid, '/F'], { stdio: 'ignore' });
+    execFileSync('pkill', ['-f', `serve --port ${port}`], { stdio: 'ignore' });
   } catch {
-    /* 没起成或已被回收 */
+    /* pkill 没有匹配项时退出码非 0，正常 */
   }
 }
 
@@ -85,7 +100,10 @@ test('open：检测到服务已在跑时，直接成功退出并打印地址', a
   }
 });
 
-test('open：数据目录还不存在时（全新机器 / 刚下载的 exe）要自己建出来', async () => {
+// 这条测的是 Windows 上「双击便携版」的首次运行；Linux CI 上起不了同形态的服务，跳过。
+const testWindowsOnly = process.platform === 'win32' ? test : test.skip;
+
+testWindowsOnly('open：数据目录还不存在时（全新机器 / 刚下载的 exe）要自己建出来', async () => {
   const { dir, cleanup } = tempData();
   const port = 5190 + (process.pid % 50);
   try {
