@@ -55,18 +55,29 @@ const PROFILE = {
 };
 
 /** 装好假 DOM 与假 fetch，加载 app.js，并点一次导航。 */
-async function loadApp({ view = 'today', state = {}, leads = null } = {}) {
+async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null } = {}) {
   const dom = useDom();
   const calls = [];
   globalThis.fetch = async (url, init) => {
     calls.push({ url: String(url), init });
-    const body = String(url).includes('/api/state')
+
+    // 让指定路径「像服务没在跑一样」失败 —— 用来验证错误界面与重试
+    const path = String(url);
+    if (failPaths.some((piece) => path.includes(piece))) {
+      throw new TypeError('Failed to fetch');
+    }
+
+    const body = path.includes('/api/state')
       ? { ...STATE, ...state }
-      : String(url).includes('/api/leads')
+      : path.includes('/api/leads')
         ? (leads ?? LEADS)
-        : String(url).includes('/api/profile')
-          ? PROFILE
-          : {};
+        : path.includes('/api/digest')
+          ? (digest ?? { markdown: '# 简报\n\n正文', stats: { newLeads: 3, todo: 1 } })
+          : path.includes('/api/health')
+            ? (health ?? { rounds: 1, sources: [] })
+            : path.includes('/api/profile')
+              ? PROFILE
+              : {};
     return { ok: true, status: 200, json: async () => body };
   };
 
@@ -444,6 +455,62 @@ test('届别筛选分成 27 届 / 27 届之后 / 没写届别', async () => {
 
   // 默认“全部届别”：三条都在
   assert.equal(root.byClass('job-row').length, 3, '默认应显示全部届别');
+  dom.cleanup();
+});
+
+test('日报：正常能渲染简报正文', async () => {
+  const { root, dom } = await loadApp({
+    view: 'daily',
+    digest: { markdown: '# 2026-12-04 求职简报\n\n## 漏斗\n\n总 11', stats: { newLeads: 5, todo: 2 } },
+  });
+  const text = root.textContent;
+  assert.match(text, /求职简报/, '简报正文要显示出来');
+  assert.doesNotMatch(text, /读不到/, '正常情况不该出现错误提示');
+  dom.cleanup();
+});
+
+test('日报：服务没在跑时给出可恢复的错误界面，点重试能恢复', async () => {
+  const { root, dom, calls } = await loadApp({ view: 'daily', failPaths: ['/api/digest'] });
+
+  // 第一屏应该是错误界面，而不是空白/骨架屏卡死
+  assert.match(root.textContent, /读不到简报/, `实际渲染：${root.textContent.slice(0, 120)}`);
+  assert.match(root.textContent, /重试/, '必须给一个能点的重试，不能只打印错误');
+
+  // 服务恢复后点重试 → 应该重新请求并渲染出简报
+  const before = calls.filter((call) => call.url.includes('/api/digest')).length;
+  const retry = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === '重试')[0];
+  assert.ok(retry, '要有重试按钮');
+
+  // 修好「服务」：让后续请求成功（记得同样记进 calls，否则测不到是否真的重发了）
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes('/api/digest')) {
+      return { ok: true, status: 200, json: async () => ({ markdown: '# 恢复了\n\n正文', stats: { newLeads: 1, todo: 0 } }) };
+    }
+    return originalFetch(url, init);
+  };
+
+  retry.click();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+
+  const after = calls.filter((call) => call.url.includes('/api/digest')).length;
+  assert.ok(after > before, '点重试必须真的重新请求');
+  assert.match(root.textContent, /恢复了/, '恢复后要显示正文');
+  dom.cleanup();
+});
+
+test('日报：错误信息里要带上具体原因，不能只说「读不到」', async () => {
+  const { root, dom } = await loadApp({ view: 'daily', failPaths: ['/api/digest'] });
+  assert.match(root.textContent, /Failed to fetch/, '要把底层错误带出来，方便定位');
+  assert.match(root.textContent, /服务没在跑|重新拉起/, '要给出可操作的提示');
+  dom.cleanup();
+});
+
+test('岗位池：服务挂了也能重试恢复', async () => {
+  const { root, dom } = await loadApp({ view: 'jobs', failPaths: ['/api/leads'] });
+  assert.match(root.textContent, /读不到岗位池/);
+  assert.ok(root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === '重试').length > 0);
   dom.cleanup();
 });
 

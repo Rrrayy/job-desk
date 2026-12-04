@@ -1440,6 +1440,31 @@ function renderChrome() {
   }
 }
 
+/**
+ * 远程数据加载失败时给的「可恢复」错误界面。
+ *
+ * 为什么不能只打印一句话：服务是本地进程，重启（改代码、重新打包、换端口）之后
+ * 已经打开的页面就废了 —— 而用户看到的只有「读不到简报」，不会想到是服务重启了。
+ * 所以这里给两件事：能看懂的诊断 + 一个真能点的重试。
+ */
+function renderLoadError({ what, error, onRetry }) {
+  const likelyDown = /failed to fetch|networkerror|load failed|err_connection/i.test(String(error?.message ?? ''));
+  return el('div', { class: 'empty load-error' }, [
+    el('div', { class: 'load-error-title', text: `读不到${what}` }),
+    el('div', { class: 'load-error-detail', text: error?.message ? String(error.message) : '未知错误' }),
+    likelyDown
+      ? el('p', { class: 'hint-line', text: '看起来服务没在跑（或刚重启过）。双击桌面的「求职工作台」重新拉起，然后点重试。' })
+      : null,
+    el('div', { style: 'margin-top:10px' }, [
+      el('button', {
+        class: 'btn primary',
+        text: '重试',
+        onclick: onRetry,
+      }),
+    ]),
+  ]);
+}
+
 async function render() {
   if (!state) return;
   if (current === 'jobs' && !leadsState) {
@@ -1447,7 +1472,14 @@ async function render() {
     try {
       leadsState = await api('/api/leads');
     } catch (error) {
-      appEl.replaceChildren(el('div', { class: 'empty', text: `读不到岗位池：${error.message}` }));
+      appEl.replaceChildren(renderLoadError({
+        what: '岗位池',
+        error,
+        onRetry: () => {
+          leadsState = null;
+          render();
+        },
+      }));
       return;
     }
   }
@@ -1456,7 +1488,16 @@ async function render() {
     try {
       [dailyState, healthState] = await Promise.all([api('/api/digest'), api('/api/health').catch(() => null)]);
     } catch (error) {
-      appEl.replaceChildren(el('div', { class: 'empty', text: `读不到简报：${error.message}` }));
+      appEl.replaceChildren(renderLoadError({
+        what: '简报',
+        error,
+        onRetry: () => {
+          // 清掉缓存才会重新请求；不清的话 render 会以为已经拿到数据
+          dailyState = null;
+          healthState = null;
+          render();
+        },
+      }));
       return;
     }
   }

@@ -254,6 +254,16 @@ kbd {
 .empty b { display: block; color: var(--text-2); font-weight: 560; margin-bottom: 4px; }
 .empty .btn { margin-top: 14px; }
 
+/* 加载失败：说清是什么坏了，并给一个真能点的重试 */
+.load-error .load-error-title { font-size: 14px; font-weight: 600; color: var(--text); margin-bottom: 6px; }
+.load-error .load-error-detail {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--bad, #ff6b6b);
+  word-break: break-all;
+  margin-bottom: 8px;
+}
+
 /* ============================================================
    看板
    ============================================================ */
