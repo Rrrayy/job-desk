@@ -69,12 +69,29 @@ class El {
     this._text = String(value ?? '');
   }
 
+/**
+   * 追加子节点。
+   *
+   * ⚠️ 这里**刻意不展平数组**：真实浏览器的 `Element.append()` 也不展平 ——
+   * 传进去一个数组，它会被 `String()` 转成 "[object HTMLSpanElement],..." 印在页面上。
+   *
+   * 第一版 shim 用 nodes.flat(3) 图省事，恰好把这类 bug 全挡住了：
+   * 测试绿，页面上是一串 [object ...]。所以这里必须跟浏览器一样严格。
+   */
   append(...nodes) {
-    for (const node of nodes.flat(3)) {
+    for (const node of nodes) {
       if (node === null || node === undefined) continue;
       if (typeof node === 'string') {
         const text = new El('#text');
         text._text = node;
+        text.parentNode = this;
+        this.children.push(text);
+        continue;
+      }
+      if (Array.isArray(node)) {
+        // 浏览器的真实行为：数组 → 字符串
+        const text = new El('#text');
+        text._text = String(node);
         text.parentNode = this;
         this.children.push(text);
         continue;

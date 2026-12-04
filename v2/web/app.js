@@ -80,8 +80,20 @@ function el(tag, props = {}, children = []) {
     else if (key.startsWith('on')) node.addEventListener(key.slice(2).toLowerCase(), value);
     else node.setAttribute(key, value);
   }
-  for (const child of [].concat(children)) if (child) node.append(child);
+  // 深度展平：children 里可能混着 `.map()` 出来的数组。
+  // 只用 [].concat 只展一层，嵌套数组会被 append 当成字符串印成 "[object ...]"。
+  for (const child of flatten(children)) if (child !== null && child !== undefined && child !== false) node.append(child);
   return node;
+}
+
+/** 把任意深度的 children 展平成一维数组，null/false 保留给调用方过滤。 */
+function flatten(value, out = []) {
+  if (Array.isArray(value)) {
+    for (const item of value) flatten(item, out);
+    return out;
+  }
+  out.push(value);
+  return out;
 }
 
 function toast(message, bad = false) {
@@ -383,27 +395,17 @@ function renderCalendar() {
   if (!calendarSelected) calendarSelected = today;
 
   const { year, month } = calendarCursor;
-  // 每月有事项的日子先算出来，格子上点一下就能看到有几件
-  const byDate = new Map();
-  for (const todo of state.todos ?? []) {
-    if (todo.doneAt || todo.droppedAt) continue;
-    if (!byDate.has(todo.date)) byDate.set(todo.date, []);
-    byDate.get(todo.date).push(todo);
-  }
-  // 面试排期也算进来：它挂在投递上（app.due），但日历上应该和其它事一起看
-  for (const app of state.apps ?? []) {
-    if (!app.due) continue;
-    if (!byDate.has(app.due)) byDate.set(app.due, []);
-    byDate.get(app.due).push({ id: `due:${app.id}`, title: `${app.company} · ${app.title}`, date: app.due, time: '', fromApp: true });
-  }
+  const byDate = collectCalendarItems();
 
   const head = el('div', { class: 'cal-head' }, [
-    el('button', { class: 'btn ghost', text: '‹', onclick: () => shiftMonth(-1) }),
-    el('b', { text: `${year} 年 ${month} 月` }),
-    el('button', { class: 'btn ghost', text: '›', onclick: () => shiftMonth(1) }),
+    el('div', { class: 'cal-nav' }, [
+      el('button', { class: 'icon-btn', text: '‹', title: '上一月', onclick: () => shiftMonth(-1) }),
+      el('b', { class: 'cal-title', text: `${year} 年 ${month} 月` }),
+      el('button', { class: 'icon-btn', text: '›', title: '下一月', onclick: () => shiftMonth(1) }),
+    ]),
     el('div', { class: 'spacer' }),
-    el('button', { class: 'btn', text: '回到今天', onclick: () => { const n = new Date(); calendarCursor = { year: n.getFullYear(), month: n.getMonth() + 1 }; calendarSelected = today; render(); } }),
-    el('button', { class: 'btn primary', text: '记一件事', onclick: () => openTodoDialog(calendarSelected) }),
+    el('button', { class: 'btn ghost', text: '今天', onclick: () => { const n = new Date(); calendarCursor = { year: n.getFullYear(), month: n.getMonth() + 1 }; calendarSelected = today; render(); } }),
+    el('button', { class: 'btn primary', text: '＋ 记一件事', onclick: () => openTodoDialog(calendarSelected) }),
   ]);
 
   const grid = el('div', { class: 'cal-grid' });
@@ -416,10 +418,14 @@ function renderCalendar() {
     if (cell.date === today) classes.push('today');
     if (cell.date === calendarSelected) classes.push('selected');
     grid.append(
-      el('button', { class: classes.join(' '), onclick: () => { calendarSelected = cell.date; render(); } }, [
+      el('button', { class: classes.join(' '), onclick: () => { calendarSelected = cell.date; render(); }, title: items.map((item) => item.title).join('\n') || undefined }, [
         el('span', { class: 'cal-day', text: String(cell.day) }),
-        items.length ? el('span', { class: 'cal-count', text: String(items.length) }) : null,
-        items.slice(0, 2).map((item) => el('span', { class: 'cal-dot', title: item.title })),
+        items.length > 2 ? el('span', { class: 'cal-count', text: String(items.length) }) : null,
+        // 直接列事项名，而不是一排没有信息量的圆点
+        items.slice(0, 2).map((item) => el('span', { class: `cal-item ${item.tone}` }, [
+          el('i', { class: `cal-kind ${item.tone}` }),
+          el('span', { text: item.title }),
+        ])),
       ]),
     );
   }
@@ -427,30 +433,70 @@ function renderCalendar() {
   const dayItems = byDate.get(calendarSelected) ?? [];
   const dayList = el('div', { class: 'cal-day-panel' }, [
     el('div', { class: 'cal-day-head' }, [
-      el('b', { text: `${calendarSelected.slice(5).replace('-', ' 月 ')} 日` }),
+      el('b', { text: `${Number(calendarSelected.slice(5, 7))} 月 ${Number(calendarSelected.slice(8, 10))} 日` }),
       el('span', { class: 'hint-line', text: `${dayItems.length} 件` }),
+      el('div', { class: 'spacer' }),
+      el('button', { class: 'btn', text: '＋ 这一天加一件事', onclick: () => openTodoDialog(calendarSelected) }),
     ]),
     dayItems.length
       ? el('div', { class: 'list' }, dayItems.map((item) =>
           el('div', { class: 'row' }, [
+            el('span', { class: `pill ${item.tone}` , text: item.kind }),
             el('div', { class: 'who' }, [
               el('b', { text: item.title }),
-              el('span', { text: [item.time, item.note, item.fromApp ? '来自投递' : ''].filter(Boolean).join(' · ') }),
+              el('span', { text: [item.time, item.note].filter(Boolean).join(' · ') }),
             ]),
             el('div', { class: 'spacer' }),
-            item.fromApp
-              ? el('span', { class: 'pill', text: '排期' })
-              : el('button', { class: 'mini', text: '完成', onclick: () => todoDone(item.id) }),
-            item.fromApp ? null : el('button', { class: 'mini danger', text: '删', onclick: () => todoDrop(item.id) }),
+            item.todoId ? el('button', { class: 'mini', text: '完成', onclick: () => todoDone(item.todoId) }) : null,
+            item.todoId ? el('button', { class: 'mini danger', text: '删', onclick: () => todoDrop(item.todoId) }) : null,
           ]),
         ))
       : el('p', { class: 'hint-line', text: '这一天没有安排。' }),
-    el('button', { class: 'btn', text: `在 ${calendarSelected.slice(5)} 加一件事`, onclick: () => openTodoDialog(calendarSelected) }),
   ]);
 
   return el('div', {}, [head, grid, dayList]);
 }
 
+/**
+ * 把三类东西汇总成「日期 → 事项」。
+ *
+ * 三类都要收，否则对不上账：
+ *   1. 自己记的待办（改简历、组会）
+ *   2. 投递排期（面试时间、笔试截止，来自 app.due）
+ *   3. **投递这件事本身**（app.appliedAt）—— 之前漏了，
+ *      所以用户投了 4 条、日历上只有排过期的 2 条
+ */
+function collectCalendarItems() {
+  const byDate = new Map();
+  const push = (date, item) => {
+    if (!date) return;
+    if (!byDate.has(date)) byDate.set(date, []);
+    byDate.get(date).push(item);
+  };
+
+  for (const todo of state.todos ?? []) {
+    if (todo.doneAt || todo.droppedAt) continue;
+    push(todo.date, { kind: '待办', tone: 'info', title: todo.title, time: todo.time, note: todo.note, todoId: todo.id });
+  }
+
+  for (const app of state.apps ?? []) {
+    if (app.status === 'rejected' || app.status === 'withdrawn' || app.status === 'archived') continue;
+    if (app.appliedAt) {
+      push(app.appliedAt.slice(0, 10), { kind: '投递', tone: 'ok', title: `${app.company} · ${app.title}` });
+    }
+    if (app.due) {
+      push(app.due, { kind: '排期', tone: 'warn', title: `${app.company} · ${app.title}` });
+    }
+  }
+
+  // 同一天里按 排期 → 投递 → 待办 的顺序，最要紧的排前面
+  const order = { 排期: 0, 投递: 1, 待办: 2 };
+  for (const [date, items] of byDate) {
+    items.sort((a, b) => (order[a.kind] ?? 9) - (order[b.kind] ?? 9) || String(a.time).localeCompare(String(b.time)));
+    byDate.set(date, items);
+  }
+  return byDate;
+}
 function shiftMonth(delta) {
   const next = new Date(calendarCursor.year, calendarCursor.month - 1 + delta, 1);
   calendarCursor = { year: next.getFullYear(), month: next.getMonth() + 1 };

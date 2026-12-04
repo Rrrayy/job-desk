@@ -103,27 +103,55 @@ test('日历页：42 个格子 + 7 个星期标题', async () => {
   dom.cleanup();
 });
 
-test('日历页：有事项的日子显示数量角标', async () => {
+test('日历页：有事项的格子直接写事项名，不是一排空圆点', async () => {
   const { root, dom } = await loadApp({ view: 'calendar' });
-  // 12-05 有「改简历」，12-09 有「一面」和投递排期
+  const items = root.byClass('cal-item');
+  assert.ok(items.length >= 2, `格子里应有事项名，实际 ${items.length}`);
+  const texts = items.map((node) => node.textContent);
+  assert.ok(texts.some((text) => text.includes('改简历') || text.includes('一面')), `实际：${texts.join(' / ')}`);
+  dom.cleanup();
+});
+
+test('日历页：投递本身也要出现在日历上（不只是排期）', async () => {
+  // 用户投了 4 条，日历里只有排过期的 2 条 —— 因为只收了 app.due，漏了 app.appliedAt
+  const { root, dom } = await loadApp({
+    view: 'calendar',
+    state: {
+      apps: [
+        { id: 'a2', company: '某公司二', title: '后端实习', status: 'applied', appliedAt: '2026-12-03T02:00:00Z', lastEventAt: '2026-12-03T02:00:00Z', due: '', rounds: 0, notes: [] },
+        { id: 'a3', company: '某公司三', title: 'C++ 实习', status: 'applied', appliedAt: '2026-12-03T03:00:00Z', lastEventAt: '2026-12-03T03:00:00Z', due: '2026-12-10', rounds: 0, notes: [] },
+      ],
+    },
+  });
+  const texts = root.byClass('cal-item').map((node) => node.textContent);
+  assert.ok(texts.some((text) => text.includes('某公司二')), `没有排期的那条投递也应出现，实际：${texts.join(' / ')}`);
+  dom.cleanup();
+});
+
+test('日历页：某天超过 2 件时才有数量角标', async () => {
+  const todos = [1, 2, 3].map((n) => ({ id: `t${n}`, title: `事${n}`, date: '2026-12-15', time: '', note: '', doneAt: '', droppedAt: '' }));
+  const { root, dom } = await loadApp({ view: 'calendar', state: { todos, todoDigest: { today: [], overdue: [], upcoming: [] } } });
   const counts = root.byClass('cal-count');
-  assert.ok(counts.length >= 2, `至少两个角标，实际 ${counts.length}`);
+  assert.equal(counts.length, 1, '只有那一格有 3 件事，应该只有一个角标');
+  assert.equal(counts[0].textContent, '3');
   dom.cleanup();
 });
 
 test('日历页：点某天，下方面板跟着换', async () => {
   const { root, dom } = await loadApp({ view: 'calendar' });
   const cells = root.byClass('cal-cell');
-  const target = cells.find((cell) => cell.byClass('cal-count').length > 0);
+  // 挑一个「有 2 件以上」的格子，确保面板里的内容不可能来自默认选中日
+  const target = cells.find((cell) => cell.byClass('cal-item').length > 0 && cell.byClass('cal-count').length > 0)
+    ?? cells.find((cell) => cell.byClass('cal-item').length > 0);
   assert.ok(target, '应能找到一个有事项的格子');
 
+  const expected = target.byClass('cal-item')[0].textContent.trim();
   target.click();
   await new Promise((resolve) => setTimeout(resolve, 20));
 
   const panel = root.byClass('cal-day-panel')[0];
   assert.ok(panel, '应该有当天面板');
-  const text = panel.textContent;
-  assert.match(text, /改简历|一面/, `面板里要显示当天事项，实际是：${text.slice(0, 80)}`);
+  assert.ok(panel.textContent.includes(expected), `面板应显示「${expected}」，实际：${panel.textContent.slice(0, 120)}`);
   dom.cleanup();
 });
 
@@ -145,6 +173,45 @@ test('今天页：自己记的待办要出现在待办区', async () => {
   });
   const text = root.textContent;
   assert.match(text, /改简历/, '今天页应显示自己记的待办');
+  dom.cleanup();
+});
+
+test('任何页面都不许出现 [object —— 数组被当字符串印出来了', async () => {
+  // 这是一个通用断言：把 el() 的嵌套数组、append 传数组这类错误一次性兜住。
+  // 它真的发生过：日历格子里印着 "[object HTMLSpanElement], [object HTMLSpanElement]"
+  for (const view of ['today', 'board', 'calendar', 'jobs', 'funnel', 'daily']) {
+    const { root, dom } = await loadApp({ view });
+    const text = root.textContent;
+    assert.ok(!text.includes('[object'), `${view} 页出现了 [object：${text.match(/.{0,40}\[object.{0,40}/)?.[0]}`);
+    dom.cleanup();
+  }
+});
+
+test('日历页：同一天投了 4 条，就要能看到这 4 条', async () => {
+  // 用户真实反馈：投了 4 条，日历里只有 2 条——因为只收了「排期」，漏了「投递」本身
+  const makeApp = (n) => ({
+    id: `a${n}`,
+    company: `公司${n}`,
+    title: '实习',
+    status: 'applied',
+    appliedAt: '2026-12-04T02:00:00.000Z',
+    lastEventAt: '2026-12-04T02:00:00.000Z',
+    due: '',
+    rounds: 0,
+    notes: [],
+  });
+  const { root, dom } = await loadApp({ view: 'calendar', state: { apps: [1, 2, 3, 4].map(makeApp), todos: [] } });
+
+  const badge = root.byClass('cal-count')[0];
+  assert.ok(badge, '4 件事该有数量角标');
+  assert.equal(badge.textContent, '4');
+
+  // 点开那天，面板里 4 家都在
+  const cell = root.byClass('cal-cell').find((node) => node.byClass('cal-count').length > 0);
+  cell.click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const panel = root.byClass('cal-day-panel')[0];
+  for (const n of [1, 2, 3, 4]) assert.ok(panel.textContent.includes(`公司${n}`), `面板应有公司${n}`);
   dom.cleanup();
 });
 
