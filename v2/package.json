@@ -1,6 +1,6 @@
 {
   "name": "jobdesk",
-  "version": "2.2.0",
+  "version": "3.0.0",
   "private": true,
   "description": "求职管线：把投递当事件流管。零依赖、零构建、一条命令启动。",
   "type": "module",
