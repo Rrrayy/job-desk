@@ -79,6 +79,18 @@ test('跳过导航链接：键盘第一下就能跳过侧栏', () => {
   assert.match(html, /href="#app"/);
 });
 
+test('书脊里不许塞长句（60px 宽放不下，会挤成几行小字）', () => {
+  const js = read('app.js');
+  const css = read('styles.css');
+
+  // 书脊只有 60px，任何超过 8 个字的文本都会被折行挤成一坨。
+  // 现在的做法：只放一个「本地」标记，详细数字和文件路径放到日报页的注脚里。
+  assert.match(js, /local-mark/, '书脊底部应该只有一个短的本地标记');
+  assert.match(js, /provenance/, '数据出处应该在页面底部（日报），而不是书脊');
+  assert.doesNotMatch(js, /数据只在本地 · data\/events\.jsonl/, '这句长文案不该再出现在书脊里');
+  assert.match(css, /\.provenance/, '注脚要有样式（线 + 小字）');
+});
+
 test('文案里不要用中点拼接元信息（模板痕迹）', () => {
   const js = read('app.js');
   // 允许注释里出现，允许个别必要场景；但成排的 join(' · ') 是模板痕迹

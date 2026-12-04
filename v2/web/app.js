@@ -1425,7 +1425,17 @@ function renderDaily() {
       ])
     : null;
 
-  return el('div', {}, [toolbar, sources, el('section', { class: 'section' }, [renderMarkdown(dailyState.markdown)])]);
+  // 数据出处放在页面底部：这是「数字从哪来、在哪存」的注脚，
+  // 跟日报里的统计是一类信息，不该挤在书脊上。
+  const provenance = el('footer', { class: 'provenance' }, [
+    el('span', { text: '数据只在本机' }),
+    el('span', { class: 'provenance-sep', 'aria-hidden': 'true', text: '/' }),
+    el('span', { text: `${state.apps.length} 条投递，${state.events} 条事件` }),
+    el('span', { class: 'provenance-sep', 'aria-hidden': 'true', text: '/' }),
+    el('code', { text: 'data/events.jsonl' }),
+  ]);
+
+  return el('div', {}, [toolbar, sources, el('section', { class: 'section' }, [renderMarkdown(dailyState.markdown)]), provenance]);
 }
 
 /* ------------------------------ 渲染 ------------------------------ */
@@ -1455,9 +1465,16 @@ function renderChrome() {
   }
 
   if (state) {
+    // 书脊只有 60px 宽，塞不下「11 条投递 · 27 条事件 / 数据只在本机…」两行字。
+    // 这里只留一个能一眼看懂的「本地」标记（悬停给出文件路径），
+    // 具体数字挪到日报页底部 —— 数字该和数字待在一起。
     footEl.replaceChildren(
-      el('div', { text: `${state.apps.length} 条投递 · ${state.events} 条事件` }),
-      el('div', { text: '数据只在本地 · data/events.jsonl' }),
+      el('span', {
+        class: 'local-mark',
+        text: '本地',
+        title: `数据只在本机：data/events.jsonl（${state.apps.length} 条投递，${state.events} 条事件）`,
+        'aria-label': `数据只在本机，共 ${state.apps.length} 条投递、${state.events} 条事件`,
+      }),
     );
   }
 }

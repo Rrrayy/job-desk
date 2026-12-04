@@ -252,13 +252,42 @@ ul { margin: 0; padding: 0; list-style: none; }
 .rail-foot {
   margin-top: auto;
   padding: 0 6px;
-  font-size: var(--t-xs);
-  line-height: 1.5;
-  color: var(--spine-ink-2);
-  text-align: center;
+  display: flex;
+  justify-content: center;
   writing-mode: horizontal-tb;
 }
-.rail-foot b { color: var(--spine-ink); font-weight: 600; }
+/* 书脊底部的「本地」标记：一个词，说清数据在哪 */
+.local-mark {
+  display: inline-block;
+  padding: 2px 5px;
+  border: 1px solid rgba(233, 228, 216, 0.28);
+  border-radius: 2px;
+  color: var(--spine-ink-2);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  cursor: help;
+}
+
+/* 页面底部的数据注脚（日报页） */
+.provenance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 28px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule-soft);
+  font-size: var(--t-xs);
+  color: var(--ink-3);
+}
+.provenance code {
+  padding: 1px 5px;
+  border: 1px solid var(--rule-soft);
+  background: var(--paper-sunk);
+  font-size: 10.5px;
+  color: var(--ink-2);
+}
+.provenance-sep { color: var(--rule-strong); }
 
 /* 纸面 */
 .main {
