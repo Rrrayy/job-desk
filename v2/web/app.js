@@ -147,6 +147,20 @@ async function api(path, init) {
   return body;
 }
 
+/**
+ * 需要用户点头的动作（比如导入数据包会覆盖同名文件）。
+ *
+ * 有原生 confirm 就用它；没有的环境（某些嵌入 webview）直接放行 ——
+ * 调用方必须自己把后果写进文案里，不能指望这个框。
+ */
+function confirmDialog(message) {
+  try {
+    if (typeof globalThis.confirm === 'function') return Promise.resolve(Boolean(globalThis.confirm(message)));
+  } catch {
+    /* 被拦了就当没有 */
+  }
+  return Promise.resolve(true);
+}
 function postJson(path, payload) {
   return api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
 }
@@ -244,12 +258,107 @@ function rowFor(app, pill, actions) {
   return row;
 }
 
+/** 抓岗位时的忙碌态（只在引导里用）。 */
+let onboardBusy = false;
+
+/**
+ * 首次使用引导。
+ *
+ * 为什么要有：解压完打开网页，看到的是一个空表格和一句「没有要跟进的投递」——
+ * 陌生人不知道第一步该干什么，也不知道画像和岗位池是两件事。
+ *
+ * 判断「是不是第一次用」只看三条：没有投递事件、没有岗位、画像没填。
+ * 三条全空才显示引导；只要有一点点数据就不打扰。
+ */
+function shouldOnboard() {
+  if (!state) return false;
+  const events = state.events?.length ?? 0;
+  const hasLeads = Boolean(state.leads?.total ?? 0);
+  const profileReady = Boolean(aiStatus?.profileReady);
+  return events === 0 && !hasLeads && !profileReady;
+}
+
+function renderOnboarding() {
+  const step = (number, title, hint, action) =>
+    el('div', { class: 'onboard-step' }, [
+      el('span', { class: 'onboard-num', text: String(number) }),
+      el('div', { class: 'onboard-body' }, [
+        el('b', { text: title }),
+        el('p', { class: 'hint', text: hint }),
+      ]),
+      el('div', { class: 'spacer' }),
+      action,
+    ]);
+
+  return el('section', { class: 'onboard' }, [
+    el('h2', { text: '第一次用？三步就能跑起来' }),
+    el('p', { class: 'hint', text: '不用注册、不用配数据库。数据全部放在本机 data/ 目录里。' }),
+
+    step(
+      1,
+      '抓一批岗位',
+      '从 11 个源（含央国企）拉最新岗位，几十秒。抓完就能按方向、届别、城市筛。',
+      el('button', {
+        class: 'btn primary',
+        text: onboardBusy ? '抓取中…' : '开始抓岗位',
+        disabled: onboardBusy,
+        onclick: async () => {
+          onboardBusy = true;
+          render();
+          try {
+            const result = await postJson('/api/scan', {});
+            state = await api('/api/state');
+            toast(`抓了 ${result.scanned ?? 0} 条，池子现在 ${result.total ?? 0} 条`);
+          } catch (error) {
+            toast(error.message, true);
+          }
+          onboardBusy = false;
+          render();
+        },
+      }),
+    ),
+
+    step(
+      2,
+      '填一份画像',
+      '学校、专业、技能、项目。简历生成和 AI 判断都靠它 —— 没有画像，简历就是一张废纸。',
+      el('button', {
+        class: 'btn',
+        text: '看怎么填',
+        onclick: () =>
+          // 用原生 alert（没有就什么都不做）：这一步只需要告诉用户跑哪条命令
+          typeof globalThis.alert === 'function' && globalThis.alert([
+            '画像是一个 JSON 文件：data/profile.json。在终端里跑：',
+            'jobdesk profile          # 生成本机模板并打印路径',
+            '然后按里面的字段填（姓名、技能、项目、联系方式、届别与可实习时间）。',
+            '不想写 JSON 也行：jobdesk profile --from 简历.pdf 让模型帮你从现有简历里抽。',
+          ].join('\\n\\n')),
+      }),
+    ),
+
+    step(
+      3,
+      '记下第一条投递',
+      '投出去之后点一下「记一条」，设个跟进日期。之后这一页每天只告诉你「今天该动哪几家」。',
+      el('button', {
+        class: 'btn',
+        text: '记一条',
+        onclick: () => document.getElementById('open-add')?.click(),
+      }),
+    ),
+
+    el('p', { class: 'hint-line', text: '已经有数据了？这些步骤不影响你 —— 直接在侧栏选页面就行。' }),
+  ]);
+}
+
 function renderToday() {
   const { due, follow, silence } = state.today;
   const mine = state.todoDigest ?? { today: [], overdue: [], upcoming: [] };
   const derivedTotal = due.length + follow.length + silence.length;
   const mineTotal = mine.overdue.length + mine.today.length;
   const wrap = el('div');
+
+  if (shouldOnboard()) wrap.append(renderOnboarding());
 
   // 先说清「这一页是什么」——三个词以前没有任何解释，空着的时候又只说一句「去追问」
   wrap.append(
@@ -1807,6 +1916,75 @@ function renderSettings() {
     el('p', { class: 'hint-line', text: '想看图的模型（识别招聘截图）选带「支持看图」的，例如 qwen-vl。' }),
   ]);
 
+  // ── 数据包：换电脑时搬家 ────────────────────────────
+  const bundleInput = el('input', {
+    type: 'file',
+    accept: '.zip',
+    style: 'display:none',
+    onchange: async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      aiBusy = true;
+      render();
+      try {
+        const data = await fileToBase64(file);
+        const info = await postJson('/api/bundle/inspect', { data });
+        const ok = await confirmDialog(
+          `这个包是 ${String(info.manifest.exportedAt).slice(0, 10)} 导出的，` +
+            `${info.manifest.fileCount} 个文件。导入会覆盖同名数据（旧的会另存成 .bak）。继续吗？`,
+        );
+        if (!ok) {
+          aiBusy = false;
+          render();
+          return;
+        }
+        const result = await postJson('/api/bundle/restore', { data });
+        toast(`已导入 ${result.restored} 个文件${result.backedUp ? `，${result.backedUp} 个旧文件已备份` : ''}`);
+        // 数据换了，整页重新取
+        state = await api('/api/state');
+        mineState = null;
+        resumeTemplates = null;
+      } catch (error) {
+        toast(error.message, true);
+      }
+      aiBusy = false;
+      render();
+    },
+  }, []);
+
+  const bundleSection = el('section', { class: 'section' }, [
+    el('div', { class: 'section-head' }, [el('h2', { text: '数据包' }), el('span', { text: '换电脑用' })]),
+    el('p', { class: 'hint', text: '把整个数据目录打成一个 zip：投递记录、岗位池、画像、简历、日报全在里面。默认**不含** API key。' }),
+    el('div', { class: 'toolbar' }, [
+      el('button', {
+        class: 'btn',
+        text: aiBusy ? '处理中…' : '导出数据包',
+        disabled: aiBusy,
+        onclick: async () => {
+          aiBusy = true;
+          render();
+          try {
+            const res = await fetch('/api/bundle');
+            if (!res.ok) throw new Error('导出失败');
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `jobdesk-bundle-${new Date().toISOString().slice(0, 10)}.zip`;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            toast('数据包已开始下载');
+          } catch (error) {
+            toast(error.message, true);
+          }
+          aiBusy = false;
+          render();
+        },
+      }),
+      el('label', { class: 'btn' }, [aiBusy ? '处理中…' : '导入数据包', bundleInput]),
+    ]),
+    el('p', { class: 'hint-line', text: '命令行也一样：jobdesk bundle [文件] / jobdesk unbundle <文件>' }),
+  ]);
   const dataSection = el('section', { class: 'section' }, [
     el('div', { class: 'section-head' }, [el('h2', { text: '数据在哪' })]),
     el('div', { class: 'detail-rows' }, [
@@ -1819,7 +1997,7 @@ function renderSettings() {
     el('p', { class: 'hint', text: '全部在本机，没有云端账号。备份：终端里跑 jobdesk backup；换电脑时把 data/ 一起带走。' }),
   ]);
 
-  return el('div', {}, [aiSection, dataSection]);
+  return el('div', {}, [aiSection, bundleSection, dataSection]);
 }
 
 /* ------------------------------ 我的简历（最多 5 份） ------------------------------ */

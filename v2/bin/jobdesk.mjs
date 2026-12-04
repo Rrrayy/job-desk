@@ -23,6 +23,7 @@ import { PROFILE_TEMPLATE, checkContact, isTemplate, profileToText } from '../co
 import { describeMatch, matchJd } from '../core/match.mjs';
 import { buildResume, checkAts, formatAts, toHtml, toMarkdown } from '../core/resume.mjs';
 import { createBackup, listBackups, restoreBackup, verifyBackup } from '../store/backup.mjs';
+import { createBundle, inspectBundle, restoreBundle } from '../core/bundle.mjs';
 import { buildDigest } from '../core/digest.mjs';
 import { describeHealth, readHealth, summarizeHealth } from '../store/health.mjs';
 import { appendEvent, newId, readEvents } from '../store/log.mjs';
@@ -1919,6 +1920,75 @@ function cmdRestore({ positional, flags }) {
   }
 }
 
+/**
+ * 数据包：一个文件带走 / 带回来。
+ *
+ * 和 `backup` 的区别：backup 是「本地多留几份快照」（防手滑），
+ * bundle 是「换电脑时搬家」—— 单个文件，带清单校验，默认不含 API key。
+ */
+function cmdBundle({ positional, flags }) {
+  // --inspect 后面的路径可能被当成 flag 的值，两种写法都要认
+  if (flags.inspect) {
+    const path = typeof flags.inspect === 'string' ? flags.inspect : positional[0];
+    return cmdInspectBundle({ positional: path ? [path] : [] });
+  }
+  const target = positional[0] ? resolve(String(positional[0])) : join(process.cwd(), `jobdesk-bundle-${todayISO()}.zip`);
+  try {
+    const { buffer, manifest, skipped } = createBundle(DATA_DIR, { withKey: Boolean(flags['with-key']) });
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, buffer);
+    console.log(green(`已打包 ${manifest.fileCount} 个文件（${(buffer.length / 1024).toFixed(0)} KB）`));
+    console.log(dim(`  ${target}`));
+    if (manifest.withKey) console.log(yellow('  注意：这个包里有明文 API key，别发给别人'));
+    else if (skipped.length) console.log(dim(`  没打包：${skipped[0]}`));
+    console.log(dim('  换电脑后：jobdesk unbundle <这个文件>'));
+  } catch (error) {
+    console.error(red(String(error.message ?? error)));
+    process.exit(1);
+  }
+}
+
+/** 导入数据包。先校验清单，再落盘；同名文件先备份成 .bak。 */
+function cmdUnbundle({ positional, flags }) {
+  const file = positional[0] ? resolve(String(positional[0])) : '';
+  if (!file || !existsSync(file)) {
+    console.error(red('用法：jobdesk unbundle <数据包.zip>'));
+    process.exit(1);
+  }
+  try {
+    const result = restoreBundle(readFileSync(file), DATA_DIR);
+    console.log(green(`已导入 ${result.restored} 个文件`));
+    console.log(dim(`  来自 ${result.manifest.exportedAt?.slice(0, 19).replace('T', ' ')}，${result.manifest.fileCount} 个条目`));
+    if (result.backedUp.length) console.log(yellow(`  ${result.backedUp.length} 个已有文件被另存为 .bak`));
+    if (!flags.force) console.log(dim('  提示：导入会覆盖同名文件。想先看看包里有什么，用 jobdesk bundle --inspect <文件>'));
+  } catch (error) {
+    console.error(red(String(error.message ?? error)));
+    process.exit(1);
+  }
+}
+
+/** 只看不导：这个包里有什么。 */
+function cmdInspectBundle({ positional }) {
+  const file = positional[0] ? resolve(String(positional[0])) : '';
+  if (!file || !existsSync(file)) {
+    console.error(red('用法：jobdesk bundle --inspect <数据包.zip>'));
+    process.exit(1);
+  }
+  try {
+    const { manifest } = inspectBundle(readFileSync(file));
+    console.log(`导出时间 ${manifest.exportedAt?.slice(0, 19).replace('T', ' ')}`);
+    console.log(`${manifest.fileCount} 个文件，原始 ${(manifest.totalBytes / 1024 / 1024).toFixed(1)} MB`);
+    console.log(manifest.withKey ? yellow('含明文 API key') : dim('不含 API key'));
+    for (const item of (manifest.files ?? []).slice(0, 12)) {
+      console.log(dim(`  ${pad(String(item.bytes), 9)}${item.path}`));
+    }
+    if ((manifest.files ?? []).length > 12) console.log(dim(`  …还有 ${manifest.files.length - 12} 个`));
+  } catch (error) {
+    console.error(red(String(error.message ?? error)));
+    process.exit(1);
+  }
+}
+
 /** MCP：把同一套能力暴露给任何 MCP 客户端（Claude Code / Codex / Cursor / Cline …）。 */
 async function cmdMcp() {
   const { runStdio } = await import('../mcp/server.mjs');
@@ -1955,6 +2025,8 @@ const COMMANDS = {
   digest: cmdDigest,
   health: cmdHealth,
   daily: cmdDaily,
+  bundle: cmdBundle,
+  unbundle: cmdUnbundle,
   backup: cmdBackup,
   backups: cmdBackups,
   restore: cmdRestore,

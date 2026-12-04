@@ -51,6 +51,18 @@ node bin/jobdesk.mjs serve         # 打开本地网页（127.0.0.1）
 
 不需要 `npm install`。Node 22+ 即可，没有构建步骤，没有前端框架。
 
+## 界面
+
+截图全部来自虚构的演示数据（`jobdesk demo`），不是任何人的真实投递记录。
+
+| 今天：今天该动哪几家 | 岗位池：按方向 / 届别 / 城市筛 |
+|---|---|
+| ![今天](docs/screenshots/today.png) | ![岗位池](docs/screenshots/jobs.png) |
+
+| 看板：每条投递是一串事件 | 简历：最多 5 份，导入后编辑再导出 |
+|---|---|
+| ![看板](docs/screenshots/board.png) | ![简历](docs/screenshots/resume.png) |
+
 ## 十一个源
 
 | 源 | 覆盖 | 要点 |

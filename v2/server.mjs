@@ -27,6 +27,7 @@ import { MAX_RESUMES, addResume, findResume, readMine, removeResume, updateResum
 import { importToMarkdown } from './core/resume-import.mjs';
 import { exportResume, markdownToHtml } from './core/resume-export.mjs';
 import { htmlToPdf } from './core/pdf-print.mjs';
+import { createBundle, inspectBundle, restoreBundle } from './core/bundle.mjs';
 import { isTemplate, profileToText } from './core/profile.mjs';
 import { fold, canTransition, LABEL, STATES, nextStates, checkInvariants } from './core/model.mjs';
 import { snapshot } from './core/views.mjs';
@@ -142,14 +143,16 @@ function json(res, status, body) {
   res.end(text);
 }
 
-/** 下载类响应（导出简历用）：把二进制直接写回去，带文件名。 */
+/** 下载类响应（导出简历 / 数据包）：把二进制直接写回去，带文件名。 */
 function binary(res, status, buffer, { mime, filename }) {
+  // 文件名里不能有路径分隔符和 Windows 保留字符，否则下载会失败或被改名
+  const safe = String(filename || 'download').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80);
   res.writeHead(status, {
     'content-type': mime,
     'content-length': buffer.length,
     'cache-control': 'no-store',
     // 中文文件名走 RFC 5987 的 filename*，否则浏览器会显示成一串乱码
-    'content-disposition': `attachment; filename="resume.${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    'content-disposition': `attachment; filename="export"; filename*=UTF-8''${encodeURIComponent(safe)}`,
   });
   res.end(buffer);
 }
@@ -1032,11 +1035,57 @@ export function startServer({ port = 5178, logFile, dataDir }) {
           if (format === 'pdf') {
             const html = markdownToHtml(markdown, { title: resume?.title ?? '简历' });
             const pdf = htmlToPdf(html);
-            binary(res, 200, pdf, { mime: 'application/pdf', filename: 'pdf' });
+            binary(res, 200, pdf, { mime: 'application/pdf', filename: `${resume?.title ?? '简历'}.pdf` });
             return;
           }
           const out = exportResume(markdown, format, { title: resume?.title ?? '简历' });
-          binary(res, 200, out.buffer, { mime: out.mime, filename: out.ext });
+          binary(res, 200, out.buffer, { mime: out.mime, filename: `${resume?.title ?? '简历'}.${out.ext}` });
+        } catch (error) {
+          json(res, 400, { error: String(error?.message ?? error) });
+        }
+        return;
+      }
+
+      // ── 数据包：一个文件带走 / 带回来 ────────────────────────────
+
+      if (req.method === 'GET' && url.pathname === '/api/bundle') {
+        try {
+          const withKey = url.searchParams.get('withKey') === '1';
+          const { buffer, manifest } = createBundle(dataDir, { withKey });
+          binary(res, 200, buffer, {
+            mime: 'application/zip',
+            filename: `jobdesk-bundle-${new Date().toISOString().slice(0, 10)}.zip`,
+          });
+          // 把清单塞进响应头，前端不用解压也能显示内容
+          void manifest;
+        } catch (error) {
+          json(res, 400, { error: String(error?.message ?? error) });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/bundle/inspect') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+        try {
+          const { manifest } = inspectBundle(Buffer.from(String(body.data ?? ''), 'base64'));
+          json(res, 200, { manifest });
+        } catch (error) {
+          json(res, 400, { error: String(error?.message ?? error) });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/bundle/restore') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+        try {
+          const result = restoreBundle(Buffer.from(String(body.data ?? ''), 'base64'), dataDir);
+          json(res, 200, {
+            restored: result.restored,
+            backedUp: result.backedUp.length,
+            exportedAt: result.manifest.exportedAt,
+          });
         } catch (error) {
           json(res, 400, { error: String(error?.message ?? error) });
         }

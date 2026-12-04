@@ -1733,3 +1733,40 @@ dialog menu {
 .review-group ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
 .review-group li { font-size: var(--t-sm); color: var(--ink-2); overflow-wrap: anywhere; }
 .review-group li b { font-weight: 600; color: var(--ink); }
+/* ------------------------------------------------------------------ */
+/* 首次使用引导                                                       */
+/* ------------------------------------------------------------------ */
+
+.onboard {
+  margin: 18px 0 26px;
+  padding: 18px 20px;
+  border: 1px solid var(--rule-strong);
+  background: var(--paper-sunk);
+}
+.onboard h2 { font-size: 17px; margin-bottom: 4px; }
+.onboard > p { margin-bottom: 12px; }
+
+.onboard-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 0;
+  border-top: 1px solid var(--rule-soft);
+}
+.onboard-num {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--ink-3);
+  border-radius: 50%;
+  font-family: var(--serif);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.onboard-body { min-width: 0; flex: 1 1 260px; }
+.onboard-body b { font-size: var(--t-md); }
+.onboard-body p { margin-top: 2px; }
+.onboard .btn { flex: none; }
