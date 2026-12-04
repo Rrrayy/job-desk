@@ -62,7 +62,7 @@ async function startMockAi() {
       fits: [{ point: 'C++ 高并发', where: '项目一' }],
       gaps: [{ point: '缺 Redis 实践', where: '技能栏', action: '把缓存用法写进技能栏' }],
       risks: [{ point: '岗位要 2027 届', why: '简历写 2028 届，会被直接筛掉' }],
-      actions: [{ where: '项目一', before: '基于 muduo 实现 RPC', after: '参与实现基于 muduo 的 RPC，负责服务发现' }],
+      actions: [{ where: '项目一', before: '实现了一个 C++ 网络服务', after: '参与实现基于事件循环的 C++ 网络服务，负责连接管理' }],
     },
   };
 

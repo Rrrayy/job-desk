@@ -47,7 +47,7 @@ test('没有换行的整段 JD 也能扫出来', () => {
 test('匹配：技能表与项目栈都算覆盖', () => {
   const profile = {
     skills: ['C++17', 'Linux'],
-    projects: [{ name: 'RPC 框架', stack: ['epoll', 'Protobuf'], bullets: [] }],
+    projects: [{ name: '示例项目', stack: ['epoll', 'Protobuf'], bullets: [] }],
   };
   const result = matchJd('要求熟悉 C++、Linux、epoll、Redis', profile);
   assert.deepEqual(result.covered.sort(), ['C++', 'Linux', '网络编程'].sort());

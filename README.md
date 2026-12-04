@@ -266,7 +266,7 @@ jobdesk profile          # 看还缺什么
 {
   "contact": {
     "name": "张三", "email": "you@example.com", "phone": "138…",
-    "school": "南京邮电大学", "major": "计算机科学与技术", "degree": "本科",
+    "school": "示例大学", "major": "计算机相关专业", "degree": "本科",
     "graduation": "2028-06", "city": "南京",
     "links": ["github.com/you", "you.dev"]
   },

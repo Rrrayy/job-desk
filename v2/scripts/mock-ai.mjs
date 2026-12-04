@@ -48,7 +48,7 @@ const analyzeReply = {
 /** 简历审阅（新接口）。 */
 const reviewReply = {
   summary: '网络编程这一块能立住，但项目描述没有把「决策」写出来',
-  positioning: '后端 / 基础架构方向',
+  positioning: '后端方向',
   rewrites: [
     {
       original: '用 C++ 写了一个支持 epoll 的连接池，QPS 从 1k 提到 4k',
@@ -65,8 +65,8 @@ const reviewReply = {
   ],
   gaps: ['缺一个可点开的代码或文档链接'],
   opener: {
-    short: '您好，我是南京邮电大学计算机专业本科生，做过 C++ 高并发连接池（QPS 1k→4k），想投后端实习。',
-    full: '您好，我是南京邮电大学计算机科学与技术专业本科生，方向是后端与基础架构。做过一个 C++ epoll 连接池项目，把压测 QPS 从 1k 提到 4k；也写过 FastAPI 服务。想投贵校后端实习岗，方便的话我把项目说明发您看看。',
+    short: '您好，我是某大学计算机专业本科生，做过一个 C++ 网络服务项目，想投后端实习。',
+    full: '您好，我是某大学计算机专业本科生，方向是后端。做过一个 C++ 网络服务项目（连接复用 + 异步回调），也写过 Python 服务。想投贵校后端实习岗，方便的话我把项目说明发您看看。',
   },
 };
 
@@ -84,10 +84,10 @@ const jdImportReply = {
 const fitReply = {
   summary: '技术栈对口，但届别不符，投了也会被筛',
   verdict: '这条别投',
-  fits: [{ point: 'C++ 高并发与网络编程', where: '分布式 RPC 框架第一条' }],
+  fits: [{ point: 'C++ 网络编程', where: '项目一第一条' }],
   gaps: [{ point: '技能栏没写 Redis', where: '技能栏', action: '把缓存用法补进技能栏，并注明用在哪个项目' }],
   risks: [{ point: '岗位要求 2027 届', why: '简历写 2028 届，HR 筛简历时会直接过滤' }],
-  actions: [{ where: '分布式 RPC 框架第一条', before: '基于 muduo 实现 RPC', after: '参与实现基于 muduo 的 RPC 框架，负责服务发现与一致性哈希模块' }],
+  actions: [{ where: '项目一第一条', before: '实现了一个 C++ 网络服务', after: '参与实现基于事件循环的 C++ 网络服务，负责连接管理与回调调度模块' }],
 };
 
 function pickReply(systemText) {

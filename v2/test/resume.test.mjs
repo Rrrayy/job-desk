@@ -10,7 +10,7 @@ const profile = {
   projects: [
     {
       name: 'RPC 框架',
-      stack: ['C++', 'muduo'],
+      stack: ['C++'],
       bullets: [
         '实现连接池与异步回调',
         '用 Redis 做了结果缓存',

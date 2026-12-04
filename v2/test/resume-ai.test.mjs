@@ -11,7 +11,7 @@ import { buildResumeReviewMessages, parseResumeReview } from '../core/resume-ai.
  */
 
 const RESUME = `# 张三
-本科 · 南京邮电大学 · 计算机科学与技术 · 2028 届
+本科 · 示例大学 · 计算机相关专业 · 2028 届
 ## 项目经历
 - 用 C++ 写了一个支持 epoll 的连接池，QPS 从 1k 提到 4k
 `;
@@ -58,7 +58,7 @@ test('解析正常结果', () => {
         },
       ],
       gaps: ['缺少线上环境经验'],
-      opener: { short: '你好，我是南京邮电大学计算机的大二学生…', full: '更完整的一版…' },
+      opener: { short: '你好，我是某大学计算机专业的学生…', full: '更完整的一版…' },
     }),
   );
 
@@ -67,7 +67,7 @@ test('解析正常结果', () => {
   assert.equal(review.rewrites.length, 1);
   assert.match(review.rewrites[0].boundary, /团队压测工具/);
   assert.equal(review.gaps.length, 1);
-  assert.match(review.opener.short, /南京邮电大学/);
+  assert.match(review.opener.short, /大学/);
 });
 
 test('rewrites 里没有 suggested 的条目被丢弃（避免空建议）', () => {

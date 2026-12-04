@@ -32,7 +32,7 @@ const env = { ...process.env, JOBDESK_DATA: dir, NO_COLOR: '1' };
 const profile = {
   headline: 'C++ 后端',
   skills: ['C++17', 'Linux', 'epoll', '多线程', 'PostgreSQL', 'RPC'],
-  projects: [{ name: 'RPC 框架', stack: ['C++', 'muduo'], bullets: ['实现连接池与异步回调', '处理 TCP 粘包', '压测 16623 QPS'] }],
+  projects: [{ name: '示例项目', stack: ['C++'], bullets: ['实现连接池与异步回调', '处理 TCP 粘包', '压测吞吐量提升明显'] }],
   constraints: { graduationYear: 2028, availableFrom: '2027-01', months: 6, cities: ['南京'] },
 };
 
@@ -125,7 +125,7 @@ try {
 
   const resume = await mcp.send('tools/call', { name: 'jobdesk_resume', arguments: { index: 1, maxBullets: 2 } });
   const resumeText = resume.result.content[0].text;
-  check('jobdesk_resume', /#/.test(resumeText) && /RPC 框架/.test(resumeText), `${resumeText.split('\n').length} 行`);
+  check('jobdesk_resume', /#/.test(resumeText) && /示例项目/.test(resumeText), `${resumeText.split('\n').length} 行`);
 
   const apply = await mcp.send('tools/call', { name: 'jobdesk_apply', arguments: { index: 2 } });
   check('jobdesk_apply', /已记为已投/.test(apply.result.content[0].text));

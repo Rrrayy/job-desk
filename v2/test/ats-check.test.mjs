@@ -9,9 +9,9 @@ const profile = {
   skills: ['C++17', 'Linux', 'epoll', 'Redis'],
   projects: [
     {
-      name: 'RPC 框架',
-      stack: ['C++', 'muduo'],
-      bullets: ['实现连接池与异步回调', '处理 TCP 粘包，双节点压测 16623 QPS'],
+      name: '示例项目',
+      stack: ['C++'],
+      bullets: ['实现连接池与异步回调', '处理 TCP 粘包，压测吞吐量提升明显'],
     },
   ],
 };

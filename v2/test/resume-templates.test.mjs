@@ -18,9 +18,9 @@ const PROFILE = {
   projects: [
     {
       name: '分布式 RPC 框架',
-      stack: ['C++', 'muduo', 'Protobuf'],
+      stack: ['C++', 'Protobuf'],
       bullets: [
-        '基于 muduo 实现 RPC，含服务发现与一致性哈希',
+        '实现了一个 C++ 网络服务，含服务发现与一致性哈希',
         '设计长度前缀协议处理 TCP 粘包',
       ],
     },
@@ -143,7 +143,7 @@ test('简历诊断：解析出适合 / 补强 / 风险 / 改法', () => {
       fits: [{ point: 'C++ 高并发', where: '项目一第一条 bullet' }],
       gaps: [{ point: '缺 Redis 实践', where: '技能栏', action: '把课程项目里的缓存用法写进技能栏' }],
       risks: [{ point: '岗位要 2027 届', why: '简历写 2028 届，筛简历会被直接过滤' }],
-      actions: [{ where: '项目一第一条', before: '基于 muduo 实现 RPC', after: '参与实现基于 muduo 的 RPC 框架，负责服务发现模块' }],
+      actions: [{ where: '项目一第一条', before: '实现了一个 C++ 网络服务', after: '参与实现基于事件循环的 C++ 网络服务，负责服务发现模块' }],
     }),
   );
 
@@ -173,7 +173,7 @@ test('方向模板：画像里没料的方向要明确警告，而不是给一�
     name: '同学',
     headline: '后端',
     skills: ['C++', 'Linux', 'Redis'],
-    projects: [{ name: 'RPC', bullets: ['基于 muduo 实现 RPC'] }],
+    projects: [{ name: 'RPC', bullets: ['实现了一个 C++ 网络服务'] }],
   };
   const templates = buildAllTemplates(profile);
   const backend = templates.find((item) => item.id === 'backend');

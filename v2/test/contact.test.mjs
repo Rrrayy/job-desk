@@ -10,7 +10,7 @@ const fullProfile = {
     email: 'zhang@example.com',
     phone: '13800138000',
     school: '某大学',
-    major: '计算机科学与技术',
+    major: '计算机相关专业',
     degree: '本科',
     graduation: '2028-06',
     city: '南京',
@@ -18,14 +18,14 @@ const fullProfile = {
   },
   headline: 'C++ 后端',
   skills: ['C++17', 'Linux'],
-  projects: [{ name: 'RPC 框架', stack: ['C++'], bullets: ['实现连接池'] }],
+  projects: [{ name: '示例项目', stack: ['C++'], bullets: ['实现连接池'] }],
   constraints: { graduationYear: 2028 },
 };
 
 test('简历头部：联系方式与教育背景各一行，空的自动跳过', () => {
   const resume = buildResume({ profile: fullProfile });
   assert.equal(contactLine(resume), 'zhang@example.com · 13800138000 · 南京');
-  assert.match(educationLine(resume), /某大学 · 计算机科学与技术 · 本科 · 2028\.06 毕业/);
+  assert.match(educationLine(resume), /某大学 · 计算机相关专业 · 本科 · 2028\.06 毕业/);
   assert.match(educationLine(resume), /github\.com\/zhangsan/);
 });
 

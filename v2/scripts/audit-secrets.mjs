@@ -46,7 +46,25 @@ const CONTENT_RULES = [
   { pattern: /"(apiKey|api_key|apiSecret)"\s*:\s*"[^"]{8,}"/, why: '配置里写了密钥字段' },
   { pattern: /\b(?:\+?86)?1[3-9]\d{9}\b/, why: '11 位手机号' },
   { pattern: /[\w.+-]+@(?!example\.(com|org)|test\.|x\.)[\w-]+\.[A-Za-z]{2,}/, why: '真实邮箱' },
+  /**
+   * 简历/画像里的「学校」字段：只允许虚构名。
+   *
+   * 为什么单独列这条：仓库是公开的，简历相关的示例和测试夹具很容易
+   * 顺手写成「我自己的学校」。真实校名 + GitHub 用户名 = 把人定位出来 —— 真发生过一次。
+   *
+   * 为什么只匹配 school 字段而不匹配全文的「××大学」：
+   * 全文匹配会把「国家大学生就业服务平台」和公开岗位数据里的**招聘单位**
+   * （某某大学招人）全部误报 —— 第一版就是这样，17 条假警报，规则等于废掉。
+   * 真正要防的是「把别人的真实履历写进示例」—— 那只出现在画像的 school 字段里。
+   */
+  {
+    pattern: /"school"\s*:\s*"(?!示例大学|某大学|某某大学|你的大学)[^"]{2,30}"/,
+    why: '画像示例里写了真实校名（示例请写「示例大学」）',
+  },
 ];
+
+/** 明确允许的虚构写法 —— 否则示例里正常的「示例大学」也会被误报。 */
+const ALLOW_SCHOOL = new Set(['示例大学', '某大学', '某某大学', '你的大学']);
 
 /** 允许出现的「假数据」白名单：测试夹具里故意写的样例。 */
 const ALLOW = [
@@ -78,12 +96,17 @@ for (const file of listFiles()) {
   }
 
   for (const rule of CONTENT_RULES) {
-    const match = rule.pattern.exec(text);
-    if (!match) continue;
-    const hit = match[0];
-    if (ALLOW.some((pattern) => pattern.test(hit))) continue;
-    const line = text.slice(0, match.index).split('\n').length;
-    problems.push({ file: `${path}:${line}`, why: `${rule.why}（${hit.slice(0, 12)}…）` });
+    // 逐处检查，而不是只看第一处 —— 一个文件里可能既有示例校名又有真校名
+    const pattern = new RegExp(rule.pattern.source, rule.pattern.flags.includes('g') ? rule.pattern.flags : `${rule.pattern.flags}g`);
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      const hit = match[0];
+      if (ALLOW.some((allowed) => allowed.test(hit))) continue;
+      if (ALLOW_SCHOOL.has(hit)) continue;
+      if (rule.ignore?.test(hit)) continue;
+      const line = text.slice(0, match.index).split('\n').length;
+      problems.push({ file: `${path}:${line}`, why: `${rule.why}（${hit.slice(0, 12)}…）` });
+    }
   }
 }
 
