@@ -112,6 +112,47 @@ test('appendEvents：一次写入多行，失败不留半截（capture + transit
   }
 });
 
+test('部分子租户失败（partial）时，本轮的旧岗位要保留，不能整体替换', () => {
+  const dir = tempDir();
+  try {
+    commitScan(dir, [lead('moka', 1), lead('moka', 2), lead('moka', 3)], {
+      now: '2026-12-01T00:00:00.000Z',
+      report: [{ id: 'moka', ok: true }],
+    });
+    assert.equal(readLeads(dir).total, 3);
+
+    // 第二轮 moka 只拉到了 1 号租户的岗位，另外两家失败
+    commitScan(dir, [lead('moka', 1)], {
+      now: '2026-12-02T00:00:00.000Z',
+      report: [{ id: 'moka', ok: true, partial: true }],
+    });
+
+    const after = readLeads(dir);
+    assert.equal(after.total, 3, 'partial 不能把没拉到的子租户岗位删掉');
+    assert.ok(after.leads.some((item) => item.key === 'moka:2'));
+    assert.ok(after.leads.some((item) => item.key === 'moka:3'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('源完全成功（非 partial）时仍然整体替换，删除已下线的岗位', () => {
+  const dir = tempDir();
+  try {
+    commitScan(dir, [lead('moka', 1), lead('moka', 2)], {
+      now: '2026-12-01T00:00:00.000Z',
+      report: [{ id: 'moka', ok: true }],
+    });
+    commitScan(dir, [lead('moka', 1)], {
+      now: '2026-12-02T00:00:00.000Z',
+      report: [{ id: 'moka', ok: true }],
+    });
+    assert.equal(readLeads(dir).total, 1, '完整成功的一轮要如实反映下线');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('无效 --only 在 registry 层就报错，而不是返回空结果去清空池子', async () => {
   const { scanAll } = await import('../sources/registry.mjs');
   await assert.rejects(() => scanAll({ only: ['不存在的源'] }), /没有匹配的数据源/);

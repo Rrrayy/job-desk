@@ -146,5 +146,7 @@ export async function fetchAll({ fetchImpl, now = new Date(), allLocations = fal
     filtered,
     // 个别公司挂掉不该让整个源失败；但要说出来是哪几家
     warning: failed.length ? `${failed.length} 家公司拉取失败（${failed.slice(0, 3).join('；')}${failed.length > 3 ? '…' : ''}）` : null,
+    // 部分子租户/公司失败：这一轮数据不完整，commitScan 会与旧数据合并而不是整体替换
+    partial: failed.length > 0,
   };
 }

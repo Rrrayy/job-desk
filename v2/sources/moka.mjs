@@ -158,5 +158,7 @@ export async function fetchAll({ fetchImpl, now = new Date() } = {}) {
     stale,
     filtered,
     warning: failed.length ? `${failed.length} 家租户拉取失败（${failed.slice(0, 2).join('；')}）` : null,
+    // 部分子租户/公司失败：这一轮数据不完整，commitScan 会与旧数据合并而不是整体替换
+    partial: failed.length > 0,
   };
 }

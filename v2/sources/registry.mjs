@@ -51,6 +51,9 @@ export async function scanAll({ only, fetchImpl, now = new Date(), allLocations 
         // 源自己报的「不致命但要看一眼」的问题（比如字形表缺码位）。
         // 不抛错是因为它不该让整轮扫描失败，但也不该被吞掉。
         warning: result.warning ?? null,
+        // 部分子租户/公司失败：这一轮数据不完整。commitScan 会把它和旧数据合并，
+        // 而不是整体替换 —— 否则失败的子租户岗位会静默消失。
+        partial: result.partial === true,
         ms: Date.now() - started,
         error: null,
       });

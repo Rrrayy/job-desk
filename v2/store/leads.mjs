@@ -134,9 +134,16 @@ export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), 
   // 1. `--only typo` → targets/report 为空：这是无效扫描，不能当全量成功清空池子。
   // 2. 某源 `ok:false` → 保留这个源的旧岗位；站点临时故障不能让岗位消失。
   const successfulIds = new Set(report.filter((item) => item.ok === true && item.id).map((item) => item.id));
+  // 部分失败（有子租户/公司没拉到）的源：这一轮数据不完整，不能整体替换。
+  const partialIds = new Set(report.filter((item) => item.ok === true && item.partial === true && item.id).map((item) => item.id));
   const previous = readLeads(dataDir).leads ?? [];
-  // 失败源和根本没扫到的源都保留历史；只替换成功完成的源。
-  const kept = previous.filter((lead) => !successfulIds.has(lead.sourceId));
+  const roundKeys = new Set(rawLeads.map((lead) => lead?.key).filter(Boolean));
+  // 失败源、没扫到的源都保留历史；成功但只成功了一部分的源，保留那些这一轮没出现的旧岗位。
+  const kept = previous.filter((lead) => {
+    if (!successfulIds.has(lead.sourceId)) return true;
+    if (partialIds.has(lead.sourceId) && !roundKeys.has(lead.key)) return true;
+    return false;
+  });
 
   // 有 report 但无成功源（无效 --only 或全源失败），拒绝写盘，避免破坏已有池子。
   if (report.length > 0 && successfulIds.size === 0) {
