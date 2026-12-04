@@ -11,6 +11,9 @@ v2/daily.log
 
 # 任何人跑 npm test / jobdesk demo 都会生成的临时目录
 v2/.tmp-*/
+# 本地验证用的一次性目录（.ct / .smoke / .probe …）一律不入库
+v2/.*
+!v2/.gitignore
 .tmp-*/
 
 # ---------- 抓取与构建产物 ----------
