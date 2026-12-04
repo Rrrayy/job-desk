@@ -70,6 +70,14 @@ const reviewReply = {
   },
 };
 
+/** 第二双眼睛：审计草稿（只审不改）。 */
+const reviewerReply = {
+  verdict: '需修正',
+  unsupported: [{ claim: 'JD 写明硕士及以上', why: 'JD 里没有这句，是模型补出来的' }],
+  overreach: [{ claim: '主导了 RPC 框架', why: '画像里写的是参与，不是主导' }],
+  missed: [],
+};
+
 /** JD 识别（贴文字 / 截图都走它）。 */
 const jdImportReply = {
   company: '示例公司',
@@ -91,6 +99,7 @@ const fitReply = {
 };
 
 function pickReply(systemText) {
+  if (systemText.includes('独立评审者')) return { kind: 'reviewer', reply: reviewerReply };
   if (systemText.includes('招聘信息整理助手')) return { kind: 'jd-import', reply: jdImportReply };
   if (systemText.includes('现成的简历')) return { kind: 'fit', reply: fitReply };
   if (systemText.includes('简历')) return { kind: 'review', reply: reviewReply };

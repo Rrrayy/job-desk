@@ -30,7 +30,7 @@ const LEAD = {
 };
 
 /** 起一个假模型服务，返回 baseUrl。 */
-async function startMockAi() {
+async function startMockAi({ failReview = false } = {}) {
   const reply = {
     analyze: {
       summary: '方向对口，但学历门槛卡住了，先别投',
@@ -48,6 +48,12 @@ async function startMockAi() {
       opener: { short: '您好，我是…', full: '您好，我是更完整的一版…' },
     },
     score: { verdict: '投', summary: '对口', why: ['x'], gaps: [] },
+    reviewer: {
+      verdict: '需修正',
+      unsupported: [{ claim: 'JD 写明硕士', why: 'JD 里根本没有这句' }],
+      overreach: [],
+      missed: [],
+    },
     jdImport: {
       company: '示例公司',
       title: '后端开发实习生',
@@ -78,7 +84,9 @@ async function startMockAi() {
       } catch {
         /* ignore */
       }
-      const kind = system.includes('招聘信息整理助手')
+      const kind = system.includes('独立评审者')
+        ? 'reviewer'
+        : system.includes('招聘信息整理助手')
         ? 'jdImport'
         : system.includes('现成的简历')
           ? 'fit'
@@ -87,6 +95,11 @@ async function startMockAi() {
             : system.includes('硬门槛')
               ? 'analyze'
               : 'score';
+      if (failReview && kind === 'reviewer') {
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: '评审服务暂时不可用' }));
+        return;
+      }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify(reply[kind]) } }] }));
     });
@@ -98,7 +111,7 @@ async function startMockAi() {
 }
 
 /** 起我们的服务，数据目录预置一条岗位 + 画像。 */
-async function withServer(run, { withAi = true, profile = true } = {}) {
+async function withServer(run, { withAi = true, profile = true, failReview = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'jobdesk-ai-'));
   mkdirSync(join(dir, 'leads'), { recursive: true });
 
@@ -126,7 +139,7 @@ async function withServer(run, { withAi = true, profile = true } = {}) {
 
   let mock = null;
   if (withAi) {
-    mock = await startMockAi();
+    mock = await startMockAi({ failReview });
     writeFileSync(join(dir, 'ai.json'), JSON.stringify({ baseUrl: mock.baseUrl, model: 'mock-model', apiKey: 'sk-test' }), 'utf8');
   }
 
@@ -504,4 +517,29 @@ test('POST /api/ai/test：没配置时 400，而不是假装连通', async () =>
     assert.equal(res.status, 400);
     assert.match((await res.json()).error, /还没配置模型/);
   }, { withAi: false });
+});
+test('两段式：岗位分析现在会带上独立评审结果', async () => {
+  await withServer(async ({ base }) => {
+    const res = await post(base, '/api/analyze', { key: LEAD.key });
+    assert.equal(res.status, 200, await res.clone().text());
+    const payload = await res.json();
+
+    assert.ok(payload.analysis, '主结论要有');
+    assert.ok(payload.review, '评审结果也要有');
+    assert.equal(payload.review.verdict, '需修正');
+    assert.ok(payload.review.unsupported.length > 0, '要指出没依据的说法');
+    assert.equal(payload.reviewError, '', '这次评审应当成功');
+  });
+});
+
+test('两段式：评审失败时降级成 reviewError，主结论照常返回', async () => {
+  await withServer(async ({ base }) => {
+    const res = await post(base, '/api/analyze', { key: LEAD.key });
+    assert.equal(res.status, 200, '评审挂了不该让整次分析失败');
+
+    const payload = await res.json();
+    assert.ok(payload.analysis?.summary, '主结论必须在');
+    assert.equal(payload.review, null, '评审这次没成功');
+    assert.match(payload.reviewError, /.+/, '要说清评审为什么没成，而不是静默为空');
+  }, { failReview: true });
 });

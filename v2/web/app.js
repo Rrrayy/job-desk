@@ -1609,7 +1609,47 @@ function renderAnalysisPanel(payload) {
     matrix,
     fixes,
     analysis.strategy ? el('p', { class: 'ai-strategy', text: `怎么投：${analysis.strategy}` }) : null,
+    renderReviewBlock(payload?.review, payload?.reviewError),
     payload?.at ? el('p', { class: 'ai-meta', text: `${String(payload.at).slice(0, 16).replace('T', ' ')} · ${payload.model ?? ''}` }) : null,
+  ]);
+}
+
+/**
+ * 第二双眼睛的结果：独立评审找出的「没依据 / 越界 / 漏掉」。
+ *
+ * 评审者是另一个上下文，只审不改。它说「需修正」时，用户就该知道
+ * 上面那份结论里哪几句是模型自己加的。
+ */
+function renderReviewBlock(review, reviewError) {
+  if (!review) {
+    return reviewError
+      ? el('p', { class: 'ai-meta', text: `独立评审没跑成：${reviewError}` })
+      : null;
+  }
+
+  const line = (label, items) =>
+    items?.length
+      ? el('div', { class: 'review-group' }, [
+          el('h5', { text: label }),
+          el('ul', {}, items.map((item) =>
+            el('li', {}, [
+              el('b', { text: item.claim ?? item.requirement ?? '' }),
+              el('span', { class: 'hint', text: item.why ? `　${item.why}` : '' }),
+            ]),
+          )),
+        ])
+      : null;
+
+  const tone = review.verdict === '可用' ? 'ok' : 'warn';
+
+  return el('div', { class: 'ai-block review-block' }, [
+    el('h4', {}, [el('span', { text: '独立评审' }), el('span', { class: `pill ${tone}`, text: review.verdict })]),
+    line('没有依据的说法', review.unsupported),
+    line('超出证据的表述', review.overreach),
+    line('JD 里被漏掉的要求', review.missed),
+    review.verdict === '可用'
+      ? el('p', { class: 'hint', text: '另一路评审没挑出问题。' })
+      : el('p', { class: 'hint', text: '标出来的地方，投之前自己核一遍 —— 这些是模型自己加的。' }),
   ]);
 }
 

@@ -22,6 +22,7 @@ import { buildResume, checkAts, toMarkdown, contactLine } from './core/resume.mj
 import { RESUME_DIRECTIONS, buildAllTemplates, buildTemplate, findDirection, mergeTemplates } from './core/resume-templates.mjs';
 import { buildJdImageMessages, buildJdTextMessages, looksLikeJd, normalizeJdText, parseJdExtract } from './core/jd-import.mjs';
 import { buildFitMessages, parseFit } from './core/resume-fit.mjs';
+import { buildReviewMessages, parseReview } from './core/review.mjs';
 import { MAX_RESUMES, addResume, findResume, readMine, removeResume, updateResume } from './core/resume-store.mjs';
 import { importToMarkdown } from './core/resume-import.mjs';
 import { exportResume, markdownToHtml } from './core/resume-export.mjs';
@@ -640,9 +641,30 @@ export function startServer({ port = 5178, logFile, dataDir }) {
         try {
           const jdMap = readJd(dataDir);
           const jd = jdMap[lead.key] ?? '';
-          const content = await chat(config, buildAnalyzeMessages({ lead, jd, profile: profileText(dataDir) }), { json: true });
+          const profile = profileText(dataDir);
+          const content = await chat(config, buildAnalyzeMessages({ lead, jd, profile }), { json: true });
           const analysis = parseAnalysis(content);
-          const cached = { key: lead.key, analysis, at: new Date().toISOString(), model: config.model, hasJd: Boolean(jd) };
+
+          // 第二双眼睛：换一个上下文审计草稿（只审不改）。
+          // 评审失败要降级成「评审不可用」，不能把主结论也弄丢。
+          let review = null;
+          let reviewError = '';
+          try {
+            const reviewContent = await chat(config, buildReviewMessages({ kind: 'analysis', draft: analysis, jd, profile }), { json: true });
+            review = parseReview(reviewContent);
+          } catch (error) {
+            reviewError = String(error?.message ?? error).slice(0, 120);
+          }
+
+          const cached = {
+            key: lead.key,
+            analysis,
+            review,
+            reviewError,
+            at: new Date().toISOString(),
+            model: config.model,
+            hasJd: Boolean(jd),
+          };
           const all = readAnalysis(dataDir);
           all[lead.key] = cached;
           writeAnalysis(dataDir, all);
@@ -1051,10 +1073,26 @@ export function startServer({ port = 5178, logFile, dataDir }) {
             { json: true },
           );
           const fit = parseFit(content);
+
+          let review = null;
+          let reviewError = '';
+          try {
+            const reviewContent = await chat(
+              config,
+              buildReviewMessages({ kind: 'fit', draft: fit, jd, profile: profileText(dataDir), resumeMarkdown: picked.markdown }),
+              { json: true },
+            );
+            review = parseReview(reviewContent);
+          } catch (error) {
+            reviewError = String(error?.message ?? error).slice(0, 120);
+          }
+
           json(res, 200, {
             id: picked.id,
             name: picked.name,
             fit,
+            review,
+            reviewError,
             at: new Date().toISOString(),
             model: config.model,
             jdChars: jd.length,

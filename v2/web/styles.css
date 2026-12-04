@@ -1720,3 +1720,16 @@ dialog menu {
 }
 .mine-textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .btn.is-disabled { opacity: 0.5; pointer-events: none; }
+/* 独立评审：像批注一样挂在结论下面，和主结论视觉上区分开 */
+.review-block {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-left: 2px dashed var(--rule-strong);
+  background: var(--paper-sunk);
+}
+.review-block h4 { display: flex; align-items: center; gap: 8px; font-size: var(--t-sm); color: var(--ink-2); }
+.review-group { margin-top: 7px; }
+.review-group h5 { font-size: var(--t-xs); color: var(--ink-3); font-weight: 500; margin-bottom: 3px; }
+.review-group ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.review-group li { font-size: var(--t-sm); color: var(--ink-2); overflow-wrap: anywhere; }
+.review-group li b { font-weight: 600; color: var(--ink); }

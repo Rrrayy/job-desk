@@ -968,3 +968,48 @@ test('简历页：点「编辑」会拉取正文并打开编辑器', async () =>
   assert.match(String(textarea.value ?? ''), /一条经历/);
   dom.cleanup();
 });
+test('岗位分析：独立评审的意见要显示出来（没依据 / 越界 / 漏掉）', async () => {
+  const lead = {
+    key: 'moka:1', company: '示例公司', title: '后端实习', city: '南京', cities: ['南京'],
+    salary: '', kind: 'campus', cohort: 2027, direction: 'backend',
+    sourceId: 'moka', channel: '官网', url: 'https://example.com/1', isNew: false,
+    jd: '要求本科及以上，熟悉 C++',
+  };
+  const { dom } = await loadApp({
+    view: 'jobs',
+    leads: { generatedAt: '2026-12-04T00:00:00Z', total: 1, leads: [lead] },
+    ai: { configured: true, model: 'deepseek-chat', hasKey: true, profileReady: true },
+    resume: {
+      analysis: {
+        analysis: { summary: '方向对口', verdict: '建议投递', gates: [], matrix: [], fixes: [] },
+        review: {
+          verdict: '需修正',
+          unsupported: [{ claim: 'JD 写明硕士', why: 'JD 里没有这句' }],
+          overreach: [{ claim: '主导了 RPC 框架', why: '画像写的是参与' }],
+          missed: [{ requirement: '熟悉 Redis', why: '硬性要求没提' }],
+        },
+        at: '2026-12-04T10:00:00.000Z',
+        model: 'deepseek-chat',
+      },
+    },
+  });
+
+  dom.root().byClass('job-row')[0].click();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  const analyze = dom.document.getElementById('lead-body')
+    .findAll((node) => node.tagName === 'BUTTON' && node.textContent.includes('AI 分析'))[0];
+  assert.ok(analyze, '详情里要有 AI 分析按钮');
+  analyze.click();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+
+  const text = dom.document.getElementById('lead-body').textContent;
+  assert.match(text, /独立评审/, '要有评审区块');
+  assert.match(text, /需修正/);
+  assert.match(text, /没有依据的说法/);
+  assert.match(text, /JD 写明硕士/, '要点出没依据的那句');
+  assert.match(text, /超出证据的表述/);
+  assert.match(text, /主导了 RPC 框架/);
+  assert.match(text, /JD 里被漏掉的要求/);
+  assert.match(text, /熟悉 Redis/);
+});
