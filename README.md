@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-326%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-331%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -381,7 +381,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**326 条，35 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**331 条，36 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -428,6 +428,35 @@ v2/
 1. `web/` 不许有业务逻辑，不许写库——它只能渲染 `GET /api/state` 拿到的东西。
 2. 所有写操作都是「追加一条事件」，走同一个 `appendEvent`。
 3. `core/` 不许 import 任何 IO——所以它能用纯函数穷举测试。
+
+## 打成单文件 exe
+
+不想装 Node、也不想再面对「未知发布者」的弹窗，就打成一个 exe：
+
+```bash
+cd v2
+npm run build:exe          # 需要联网一次（npx 拉 esbuild 与 postject）
+```
+
+产出 `v2/release/jobdesk.exe`（约 90 MB，内含 Node 运行时 + 全部前端资源）。
+**双击就是命令行；要网页跑 `jobdesk.exe open`。**
+
+打出来的 exe 是自包含的：复制到任何目录、那台机器不用装 Node，`data/` 会自己建出来。
+
+两个构建依赖（`esbuild`、`postject`）走 npx 临时拉取，**不进 `package.json`** ——
+运行时仍然零依赖，CI 里那条「依赖必须为 0」的检查照样成立。
+
+三个必须记住的限制，都写在 `scripts/build-exe.mjs` 里：
+
+| 限制 | 现象 | 处理 |
+| :--- | :--- | :--- |
+| SEA 只能跑**单文件** | 相对 `import` 直接报错 | 先用 esbuild 打成 bundle |
+| SEA 把入口当 **CommonJS** | `Cannot use import statement outside a module` | bundle 必须是 `--format=cjs` |
+| CJS 里 `import.meta.url` 是 `undefined` | `fileURLToPath` 抛 `ERR_INVALID_ARG_TYPE` | 取路径的地方都包 try，取不到就走内嵌资源 |
+
+前端文件（`index.html` / `app.js` / `styles.css` / `icon.svg` / `manifest.webmanifest` / `sw.js`）
+通过 SEA 的 `assets` 内嵌；`server.mjs` 里统一由 `readWebFile()` 出口读 ——
+**给 server 加静态文件时，记得同时加到 `build-exe.mjs` 的 `WEB_ASSETS`**，有测试盯着这一致性。
 
 ## 装成一个应用
 

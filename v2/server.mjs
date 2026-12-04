@@ -25,8 +25,56 @@ import { nextWindow, recruitPhase } from './core/timeline.mjs';
 import { DIRECTIONS } from './core/direction.mjs';
 import { foldTodos, parseTodo, todoDigest } from './core/todo.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const WEB = join(HERE, 'web');
+/**
+ * 前端文件所在目录。
+ *
+ * 打包成单文件 exe 时，代码被 esbuild 转成 CJS，`import.meta.url` 会变成 undefined ——
+ * 直接 `fileURLToPath(undefined)` 会抛 ERR_INVALID_ARG_TYPE，服务根本起不来。
+ * 所以这里只做「能取到就取」，取不到就留 null，让 readWebFile 走内嵌资源或给一句明确报错。
+ */
+let WEB = null;
+try {
+  WEB = join(dirname(fileURLToPath(import.meta.url)), 'web');
+} catch {
+  WEB = null;
+}
+
+/**
+ * 读一个静态文件。
+ *
+ * 两套来源，同一个出口：
+ * - 平时（node bin/jobdesk.mjs serve）：从磁盘上的 web/ 读
+ * - 打包成单文件 exe 后：从前面的 SEA 里内嵌的资源读
+ *   （单文件 exe 里没有 web/ 目录，`readFileSync` 会 ENOENT，页面变白屏）
+ *
+ * `node:sea` 只在 SEA 运行时存在，所以用动态 import 探测，普通运行时走文件系统。
+ */
+let seaGetAsset = null;
+let seaChecked = false;
+async function loadSeaAssets() {
+  if (seaChecked) return seaGetAsset;
+  seaChecked = true;
+  try {
+    const sea = await import('node:sea');
+    if (sea.isSea?.()) seaGetAsset = sea.getAsset;
+  } catch {
+    /* 不是 SEA 运行时 */
+  }
+  return seaGetAsset;
+}
+
+/** 静态资源的字节内容。SEA 里从内嵌资源取，否则读磁盘。 */
+async function readWebFile(name) {
+  const fromSea = await loadSeaAssets();
+  if (fromSea) {
+    const bytes = fromSea(name);
+    if (bytes) return Buffer.from(bytes);
+  }
+  if (!WEB) {
+    throw new Error(`读不到前端文件 ${name}：既没有内嵌资源，也定位不到 web/ 目录`);
+  }
+  return readFileSync(join(WEB, name));
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -335,7 +383,7 @@ export function startServer({ port = 5178, logFile, dataDir }) {
 
       const file = STATIC.get(url.pathname);
       if (req.method === 'GET' && file) {
-        const content = readFileSync(join(WEB, file));
+        const content = await readWebFile(file);
         res.writeHead(200, { 'content-type': MIME[file.slice(file.lastIndexOf('.'))] ?? 'application/octet-stream', 'cache-control': 'no-store' });
         res.end(content);
         return;

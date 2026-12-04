@@ -1,22 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { spawn, execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * `jobdesk open` 是桌面快捷方式唯一的入口，它要处理两种状态：
+ * `jobdesk open` 是桌面快捷方式 / 单文件 exe 的唯一入口，要处理两种状态：
  *   1. 服务没起 → 起一个，再开浏览器
  *   2. 服务已经在跑 → 只开浏览器，绝不再起第二个
  *
  * 第 2 条曾经退化过：直接 `serve --open` 时端口被占用会报错退出，
  * 而快捷方式的窗口是最小化的 —— 用户看到的就是「双击没反应」。
  *
- * ⚠️ 这里必须用异步 spawn 而不是 spawnSync：假服务跑在本进程里，
- * spawnSync 会阻塞事件循环，子进程的探测请求永远等不到应答，测试会挂到超时。
+ * ⚠️ 必须用异步 spawn，不能用 spawnSync：假服务跑在本进程里，
+ * spawnSync 会阻塞事件循环，子进程的探测请求永远等不到应答。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -46,6 +46,18 @@ function runCli(args, env) {
   });
 }
 
+/** 把某个端口上的监听进程杀掉（open 会起一个 detached 服务）。 */
+function killPort(port) {
+  try {
+    const out = execFileSync('netstat', ['-ano'], { encoding: 'utf8' });
+    const line = out.split(/\r?\n/).find((row) => new RegExp(`:${port}\\s`).test(row) && /LISTENING/.test(row));
+    const pid = line?.trim().split(/\s+/).pop();
+    if (pid) execFileSync('taskkill', ['/PID', pid, '/F'], { stdio: 'ignore' });
+  } catch {
+    /* 没起成或已被回收 */
+  }
+}
+
 test('open：检测到服务已在跑时，直接成功退出并打印地址', async () => {
   const { dir, cleanup } = tempData();
   // 一个假的「已在运行」服务：只要 /api/state 返回 200
@@ -69,6 +81,23 @@ test('open：检测到服务已在跑时，直接成功退出并打印地址', a
     assert.match(result.stdout, new RegExp(`http://127\\.0\\.0\\.1:${port}`));
   } finally {
     await new Promise((resolve) => server.close(resolve));
+    cleanup();
+  }
+});
+
+test('open：数据目录还不存在时（全新机器 / 刚下载的 exe）要自己建出来', async () => {
+  const { dir, cleanup } = tempData();
+  const port = 5190 + (process.pid % 50);
+  try {
+    // 指向一个还不存在的子目录，模拟第一次运行
+    const fresh = join(dir, 'data-not-created-yet');
+    const result = await runCli(['open', '--port', String(port)], { JOBDESK_DATA: fresh, JOBDESK_NO_BROWSER: '1' });
+
+    assert.equal(result.code, 0, `首次运行不该失败：${result.stderr}`);
+    assert.ok(existsSync(fresh), '应该把数据目录建出来');
+    assert.ok(existsSync(join(fresh, 'serve.log')), '日志文件要能写');
+  } finally {
+    killPort(port);
     cleanup();
   }
 });

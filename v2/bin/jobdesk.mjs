@@ -602,8 +602,26 @@ async function cmdOpen({ flags }) {
 
   console.log(`启动服务 ${url} …`);
   const { spawn } = await import('node:child_process');
+
+  // 第一次运行（尤其是刚下载的单文件 exe）时，data/ 目录还不存在 ——
+  // 直接 openSync('data/serve.log') 会 ENOENT，而且报错信息完全看不出是「缺目录」。
+  mkdirSync(DATA_DIR, { recursive: true });
   const logFd = openSync(join(DATA_DIR, 'serve.log'), 'a');
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', '--port', String(port)], {
+
+  // 两种运行形态，起子进程的方式不同：
+  // · 平时：node bin/jobdesk.mjs open → 子进程要带上入口脚本路径
+  // · 单文件 exe：就是一个 exe，直接把自己再拉起来，不要脚本参数
+  //   （打包成 CJS 后 import.meta.url 是 undefined，硬传会 spawn 一个空路径）
+  const selfScript = (() => {
+    try {
+      return fileURLToPath(import.meta.url);
+    } catch {
+      return null;
+    }
+  })();
+  const args = selfScript ? [selfScript, 'serve', '--port', String(port)] : ['serve', '--port', String(port)];
+
+  const child = spawn(process.execPath, args, {
     detached: true,
     stdio: ['ignore', logFd, logFd],
     windowsHide: true,
