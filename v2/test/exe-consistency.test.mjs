@@ -65,6 +65,22 @@ test('内嵌清单里的文件都真实存在', () => {
   }
 });
 
+test('便携版构建必须是原子的：先暂存、冒烟、再替换', () => {
+  const source = read('scripts/build-portable.mjs');
+
+  // 构建期写暂存目录，正式目录只在最后 rename 一次
+  assert.match(source, /const STAGING = /, '要有暂存目录');
+  assert.match(source, /const BUILD_DIR = STAGING/, '构建期写暂存目录');
+  // 替换动作收敛到一个可测的原子函数里（scripts/atomic-swap.mjs）
+  assert.match(source, /atomicSwap\(STAGING, OUT, backup\)/, '冒烟通过后才换到正式目录');
+
+  // 关键：不许一开始就把正式目录删掉。
+  // 踩过的坑：清空后构建失败 → release/portable 只剩 node.exe，
+  // 桌面快捷方式指向它 → 双击闪一下就没反应，且没有任何报错。
+  const wipeFirst = /rmSync\(OUT[^)]*\)[\s\S]{0,200}?esbuild/.test(source);
+  assert.equal(wipeFirst, false, '不能先清空正式目录再构建');
+});
+
 test('静态文件读取必须统一走 readWebFile（否则 exe 里会 ENOENT）', () => {
   const source = read('server.mjs');
   const directReads = [...source.matchAll(/readFileSync\(join\(WEB/g)];

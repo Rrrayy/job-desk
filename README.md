@@ -11,7 +11,7 @@
 [快速开始](#快速开始) · [八个源](#八个源) · [为什么不存状态](#为什么不存状态) · [设计决策](#设计决策) · [MCP](#mcp让-ai-直接调用) · [已知限制](#已知限制)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Rrrayy/job-desk/v2.yml?branch=main&style=flat-square&label=CI)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
-[![tests](https://img.shields.io/badge/tests-338%20passing-3ecf8e?style=flat-square)](#测试)
+[![tests](https://img.shields.io/badge/tests-344%20passing-3ecf8e?style=flat-square)](#测试)
 [![deps](https://img.shields.io/badge/dependencies-0-5b8cff?style=flat-square)](#零依赖是刻意的)
 [![license](https://img.shields.io/github/license/Rrrayy/job-desk?style=flat-square)](LICENSE)
 
@@ -381,7 +381,7 @@ npm test            # 173 条
 npm run verify      # 测试 + 八个 MCP 工具逐个真调
 ```
 
-**338 条，37 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
+**344 条，38 个文件，全绿**，跑完约 0.5 秒。没有 mock 框架，只用 `node:test`。
 
 覆盖的都是「错了也不会报错」的地方：
 
@@ -432,6 +432,13 @@ v2/
 ## 打包成软件：两种方式
 
 ### 推荐：便携版（签名完好，不触发 SmartScreen）
+
+**打包时如果点击没反应，先看 `v2/data/open.log`** —— 那里记了每次打开浏览器的过程
+（用了哪种方式、退出码、失败原因）。双击时控制台是最小化的，报错不会显示在屏幕上。
+
+**便携版正在运行时不能重新打包**（Windows 锁定 `node.exe`）。构建脚本会检测到并提示
+「先关掉正在跑的 jobdesk」；而且它会先在暂存目录构建 + 冒烟，成功后才替换正式目录，
+失败会回滚 —— 不会留下「双击没反应」的残缺目录。
 
 ```bash
 cd v2 && npm run build:portable

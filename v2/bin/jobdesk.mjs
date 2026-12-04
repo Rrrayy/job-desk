@@ -12,7 +12,7 @@
  *   jobdesk serve [--port 5178]
  */
 
-import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseList as parseMeituanFixture } from '../sources/meituan.mjs';
@@ -565,22 +565,119 @@ async function probeServer(url) {
   }
 }
 
-/** 用系统默认浏览器打开地址。 */
+/**
+ * 记一行「开浏览器」的过程日志。
+ *
+ * 为什么要写文件：双击快捷方式时控制台是最小化的，出什么错都没人看得见 ——
+ * 用户看到的就是「双击没反应」，而我这边也拿不到任何线索。
+ * 有了 data/open.log，事后一看就知道是哪一步断的。
+ */
+function logOpenAttempt(line) {
+  try {
+    mkdirSync(DATA_DIR, { recursive: true });
+    appendFileSync(join(DATA_DIR, 'open.log'), `${new Date().toISOString()}  ${line}\n`, 'utf8');
+  } catch {
+    /* 日志失败不该影响开浏览器 */
+  }
+}
+
+/**
+ * 双击快捷方式时控制台是最小化的，`console.error` 等于打印到虚空。
+ * 这种情况用系统弹窗说一句 —— 否则用户看到的就是「双击没反应」。
+ * 弹窗失败就算了，不能因为提示而拖垮主流程。
+ */
+async function notifyUser(text) {
+  if (process.platform !== 'win32') return;
+  try {
+    const { spawn } = await import('node:child_process');
+    const safe = String(text).replace(/'/g, "''");
+    spawn(
+      'powershell',
+      [
+        '-NoProfile', '-WindowStyle', 'Hidden', '-Command',
+        `Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('${safe}','jobdesk') | Out-Null`,
+      ],
+      { detached: true, stdio: 'ignore', windowsHide: true },
+    ).unref();
+  } catch {
+    /* 提示失败不影响主流程 */
+  }
+}
+
+/**
+ * 用系统默认浏览器打开地址。
+ *
+ * Windows 上逐个试几种打开方式：`cmd /c start` 最常用，
+ * 但在没有交互控制台（快捷方式最小化、任务计划）或 `start` 被策略禁用时会静默失败，
+ * 所以再退 `rundll32 url.dll` 与 PowerShell 两条路。有一条成功就算成功。
+ */
 async function openInBrowser(url) {
   // 与 open.cmd 同一个约定：设了就不开浏览器（冒烟测试、调度任务里用）
   if (process.env.JOBDESK_NO_BROWSER === '1') {
     console.log(url);
+    logOpenAttempt('JOBDESK_NO_BROWSER=1，只打印地址');
     return;
   }
+
   const { spawn } = await import('node:child_process');
-  const viaCmd = process.platform === 'win32';
-  const command = viaCmd ? 'cmd' : process.platform === 'darwin' ? 'open' : 'xdg-open';
-  // Windows 上必须走 `cmd /c start`：直接 spawn 一个 http URL 会被当成文件名
-  const args = viaCmd ? ['/c', 'start', '', url] : [url];
-  const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true });
-  // 找不到打开器不该让整个命令崩掉：服务已经起来了，URL 也打印了
-  child.on('error', () => console.log(dim(`  打不开浏览器，手动访问：${url}`)));
-  child.unref();
+
+  if (process.platform !== 'win32') {
+    const command = process.platform === 'darwin' ? 'open' : 'xdg-open';
+    try {
+      spawn(command, [url], { detached: true, stdio: 'ignore' }).unref();
+      logOpenAttempt(`已用 ${command} 打开 ${url}`);
+    } catch (error) {
+      logOpenAttempt(`${command} 失败：${error?.message ?? error}`);
+      console.log(dim(`  打不开浏览器，手动访问：${url}`));
+    }
+    return;
+  }
+
+  const attempts = [
+    { label: 'cmd /c start', command: 'cmd', args: ['/c', 'start', '', url] },
+    { label: 'rundll32 url.dll', command: 'rundll32', args: ['url.dll,FileProtocolHandler', url] },
+    {
+      label: 'powershell Start-Process',
+      command: 'powershell',
+      args: ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', `Start-Process '${url}'`],
+    },
+  ];
+
+  for (const attempt of attempts) {
+    const ok = await new Promise((resolve) => {
+      let child;
+      try {
+        child = spawn(attempt.command, attempt.args, { detached: true, stdio: 'ignore', windowsHide: true });
+      } catch (error) {
+        logOpenAttempt(`${attempt.label} 起不来：${error?.message ?? error}`);
+        resolve(false);
+        return;
+      }
+
+      let settled = false;
+      const done = (value, note) => {
+        if (settled) return;
+        settled = true;
+        if (note) logOpenAttempt(`${attempt.label} ${note}`);
+        resolve(value);
+      };
+
+      child.on('error', (error) => done(false, `出错：${error?.message ?? error}`));
+      // `start` 会立刻返回 0；拿不到退出码就当作「交出去了」
+      child.on('exit', (code) => done(code === 0 || code === null, `退出码 ${code}`));
+      child.unref();
+      setTimeout(() => done(true, '超时未返回，按已交出去处理'), 1500);
+    });
+
+    if (ok) {
+      logOpenAttempt(`已用 ${attempt.label} 打开 ${url}`);
+      console.log(dim(`  已在浏览器打开：${url}`));
+      return;
+    }
+  }
+
+  logOpenAttempt(`三种方式都没打开，让用户手动访问 ${url}`);
+  console.log(yellow(`  打不开浏览器，手动访问：${url}`));
 }
 
 /**
@@ -658,6 +755,8 @@ async function cmdOpen({ flags }) {
   }
 
   console.error(red(`服务没能起来，看一眼日志：${join(DATA_DIR, 'serve.log')}`));
+  // 双击场景下控制台是最小化的，光 print 等于没提示
+  await notifyUser(`jobdesk 启动失败。\n\n看一眼日志：${join(DATA_DIR, 'serve.log')}`);
   process.exit(1);
 }
 

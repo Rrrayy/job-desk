@@ -20,11 +20,13 @@
 
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { atomicSwap } from './atomic-swap.mjs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
+/** 正式目录：桌面快捷方式指向这里。 */
 const OUT = join(ROOT, 'release', 'portable');
 
 /** 前端文件：便携版里以真实目录形式放在 node.exe 旁边。 */
@@ -43,11 +45,19 @@ function step(label, fn) {
 
 console.log('\n打包便携版（node.exe 签名保持完好）\n');
 
-rmSync(OUT, { recursive: true, force: true });
-mkdirSync(OUT, { recursive: true });
+// 先在临时目录里完整构建 + 冒烟，成功后才替换正式目录。
+// 为什么：直接清空 release/portable 再构建，一旦中途失败（文件被占用、npx 拉不到），
+// 留下的就是「node.exe 在、app.cjs 没了」的半成品 —— 而桌面快捷方式指向这里，
+// 双击只会闪一下窗口，看着像「没反应」。这个坑真踩过。
+const STAGING = join(ROOT, 'release', 'portable.tmp');
+rmSync(STAGING, { recursive: true, force: true });
+mkdirSync(STAGING, { recursive: true });
+
+// 构建阶段全部写 STAGING，冒烟通过后才换到 OUT
+const BUILD_DIR = STAGING;
 
 // ── 1. bundle（CJS，便于直接 node app.cjs 运行）────────────────
-const appPath = join(OUT, 'app.cjs');
+const appPath = join(BUILD_DIR, 'app.cjs');
 step('打 bundle（esbuild）', () => {
   run('npx', [
     '--yes', 'esbuild', 'bin/jobdesk.mjs',
@@ -62,7 +72,7 @@ step('打 bundle（esbuild）', () => {
 
 // ── 2. 复制前端 ───────────────────────────────────────────────
 step(`复制前端（${WEB_ASSETS.length} 个文件）`, () => {
-  const webDir = join(OUT, 'web');
+  const webDir = join(BUILD_DIR, 'web');
   mkdirSync(webDir, { recursive: true });
   for (const name of WEB_ASSETS) {
     const source = join(ROOT, 'web', name);
@@ -72,20 +82,20 @@ step(`复制前端（${WEB_ASSETS.length} 个文件）`, () => {
 });
 
 // ── 3. 复制 node.exe（不动它，签名因此有效）───────────────────
-const nodePath = join(OUT, 'node.exe');
+const nodePath = join(BUILD_DIR, 'node.exe');
 step('复制 node.exe（不修改，签名保持有效）', () => {
   copyFileSync(process.execPath, nodePath);
 });
 
 // ── 4. 命令行入口（方便手动跑，不依赖快捷键）───────────────────
 writeFileSync(
-  join(OUT, 'jobdesk.cmd'),
+  join(BUILD_DIR, 'jobdesk.cmd'),
   ['@echo off', 'rem 便携版入口：用同目录的 node.exe 跑 app.cjs', '"%~dp0node.exe" "%~dp0app.cjs" %*', ''].join('\r\n'),
   'utf8',
 );
 
 const mb = (file) => (statSync(file).size / 1024 / 1024).toFixed(1);
-console.log(`\n  ${OUT}`);
+console.log(`  暂存目录 ${STAGING}`);
 console.log(`  node.exe ${mb(nodePath)} MB · app.cjs ${(statSync(appPath).size / 1024).toFixed(0)} KB · web/ ${WEB_ASSETS.length} 个文件\n`);
 
 // ── 5. 冒烟 ──────────────────────────────────────────────────
@@ -104,13 +114,37 @@ try {
 } catch (error) {
   console.log('失败\n');
   console.error(String(error?.stderr ?? error?.message ?? error).slice(0, 600));
+  rmSync(STAGING, { recursive: true, force: true });
+  console.error(`\n  构建失败，正式目录未改动（release/portable 保持原样）。\n`);
   process.exit(1);
 } finally {
   rmSync(smokeDir, { recursive: true, force: true });
 }
 
+// ── 6. 冒烟通过，原子替换正式目录 ────────────────────────────
+process.stdout.write('  替换正式目录 … ');
+const backup = join(ROOT, 'release', 'portable.bak');
+const swapped = atomicSwap(STAGING, OUT, backup);
+if (!swapped.ok) {
+  console.log('失败');
+
+  const detail = String(swapped.error?.message ?? swapped.error);
+  // Windows 下最常见的原因：应用正在运行，node.exe 被锁住，整个目录改不了名。
+  // 原始错误是 EPERM，完全看不出该做什么，所以单独翻译一遍。
+  if (/EPERM|EBUSY|EACCES/.test(detail)) {
+    console.error('\n  便携版可能正在运行（node.exe 被占用，Windows 不允许替换）。');
+    console.error('  先关掉正在跑的 jobdesk（或任务管理器结束 node.exe），再重新打包。');
+  } else {
+    console.error(detail.slice(0, 400));
+  }
+  console.error(swapped.moved ? '  已回滚到上一次可用的版本。\n' : '  正式目录未改动，仍是上一次可用的版本。\n');
+  process.exit(1);
+}
+console.log('done');
+
+console.log(`\n  ${OUT}`);
 console.log('  桌面快捷方式这样设（三个都要对）：');
-console.log(`    目标     ${nodePath}`);
-console.log(`    参数     "${appPath}" open`);
+console.log(`    目标     ${join(OUT, 'node.exe')}`);
+console.log(`    参数     "${join(OUT, 'app.cjs')}" open`);
 console.log(`    起始位置 ${ROOT}        ← 数据目录取 .\\data，这里才是你现有的投递`);
 console.log('\n  双击的是签名完好的 node.exe，Windows 不会弹「已保护你的电脑」。\n');
