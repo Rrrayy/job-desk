@@ -564,6 +564,7 @@ function renderJobs() {
     select(
       [
         ['all', '全部类型'],
+        ['new', '本轮新增'],
         ['intern', '实习'],
         ['campus', '校招'],
         ['unknown', '未标注'],
