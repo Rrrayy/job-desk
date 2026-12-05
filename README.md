@@ -37,7 +37,7 @@ Job Desk 把一次求职拆成一条事件流：每一条投递是一串事件�
 
 1. **岗位池** —— 11 个源自动汇总，按方向/届别/城市筛
 2. **投递台账** —— 每一次投递是一串事件，状态、沉默天数、漏斗全由事件算出
-3. **简历档案** —— 最多 5 份，导入 md/html/docx/pdf 编辑，导出 PDF/Word；内置 3 种场景版式（投递 / 展示 / 一页），排版取舍吸收了 [jsonresume-theme-even](https://github.com/rbardini/jsonresume-theme-even) 与 [jsonresume-theme-stackoverflow](https://github.com/phoinixi/jsonresume-theme-stackoverflow) 的做法（均为 MIT，见 [THIRD-PARTY.md](THIRD-PARTY.md)）
+3. **简历档案** —— 最多 5 份，导入 md/html/docx/pdf 编辑，导出 PDF/Word；内置 4 套简历版式（简洁单栏 / 居中抬头 / 深色侧栏 / 紧凑一页），版式骨架参考了 [卡码网简历](https://jianli.kamacoder.com/) 的模板结构，CSS 为本项目自写（见 [THIRD-PARTY.md](THIRD-PARTY.md)）
 
 需要判断的地方（这岗值不值得投、简历哪里要补强）交给模型，但**用的是你自己的 key**，
 而且结论要过一遍**独立评审**：另起一个上下文看草稿有没有编造、有没有越界。

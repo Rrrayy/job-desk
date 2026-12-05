@@ -1,13 +1,19 @@
 /**
  * core/pdf-text.mjs —— 从 PDF 里把文字读出来（零依赖）。
  *
- * 为什么需要：PDF 里的文字**不是明文**。浏览器/Word 生成的中文 PDF 用 CID 字体，
- * 文字被编码成字形 ID（`<2F6A> Tj`），必须解析 ToUnicode CMap 才能还原成汉字。
- * 实测：Edge 导出的中文简历，79 条 CMap 映射能完整还原正文。
+ * 为什么需要：PDF 里的文字**不是明文**。浏览器/Word 生成的中文 PDF 用字体子集，
+ * 文字被编码成字形编号，必须解析 ToUnicode CMap 才能还原成汉字。
+ *
+ * ## 两个必须按「字体」处理的地方（踩过）
+ *
+ * 1. **不能把所有字体的 CMap 合成一张表**：不同字体的编号会撞车，
+ *    结果就是「林知远」读成「服知远」。必须按 `/F1 Tf` 切换当前字体。
+ * 2. **字形码宽度不统一**：CID 字体每个字形 2 字节（4 位十六进制），
+ *    简单字体 1 字节（2 位十六进制）。按单一宽度解会整篇读空。
  *
  * 能力边界：
  * · ✅ 文字型 PDF（Chrome / Word / LaTeX 导出的都算）
- * · ❌ 扫描件（纯图片）：没有文字层，这里读不出来 —— 调用方必须明确告知用户
+ * · ❌ 扫描件（纯图片）：没有文字层，调用方必须明确告知用户
  * · ⚠️ 多栏排版：文字顺序可能错乱，导入后要求用户自己校对
  */
 
@@ -47,29 +53,27 @@ function streamBytes(source, buffer, objects, num) {
   }
 }
 
-/** 解析 ToUnicode CMap：cid → 字符 */
+/** 解析 ToUnicode CMap：字形码 → 字符 */
 function parseToUnicode(text) {
   const map = new Map();
 
   for (const block of text.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
     for (const pair of block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
-      const cid = parseInt(pair[1], 16);
+      const code = parseInt(pair[1], 16);
       const hex = pair[2];
       let value = '';
       for (let i = 0; i + 4 <= hex.length; i += 4) value += String.fromCharCode(parseInt(hex.slice(i, i + 4), 16));
-      map.set(cid, value);
+      map.set(code, value);
     }
   }
 
   for (const block of text.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
-    // 形式一：<lo> <hi> <dst>
     for (const range of block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g)) {
       const from = parseInt(range[1], 16);
       const to = parseInt(range[2], 16);
       const base = parseInt(range[3], 16);
-      for (let cid = from; cid <= to; cid += 1) map.set(cid, String.fromCharCode(base + (cid - from)));
+      for (let code = from; code <= to; code += 1) map.set(code, String.fromCharCode(base + (code - from)));
     }
-    // 形式二：<lo> <hi> [<d1> <d2> …]
     for (const range of block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*\[([\s\S]*?)\]/g)) {
       const from = parseInt(range[1], 16);
       const items = [...range[3].matchAll(/<([0-9A-Fa-f]+)>/g)].map((m) => m[1]);
@@ -84,33 +88,64 @@ function parseToUnicode(text) {
   return map;
 }
 
+/** 一个字体表：map + 字形码宽度（由最大键推断） */
+function makeCodec(map) {
+  const maxCode = map.size ? Math.max(...map.keys()) : 0;
+  const width = maxCode > 255 ? 4 : 2;
+  return {
+    map,
+    width,
+    decode(hex) {
+      let out = '';
+      for (let i = 0; i + width <= hex.length; i += width) {
+        out += map.get(parseInt(hex.slice(i, i + width), 16)) ?? '';
+      }
+      return out;
+    },
+  };
+}
+
 /**
  * 提取 PDF 文字。
  *
- * @param {Buffer} buffer PDF 文件
- * @returns {{ text: string, hasTextLayer: boolean, pages: number }}
- *   hasTextLayer=false 表示「一个字符都没读到」——大概率是扫描件，调用方要明确告知用户。
+ * @param {Buffer} buffer
+ * @returns {{ text: string, hasTextLayer: boolean, pages: number, fonts: number }}
+ *   hasTextLayer=false 表示一个字符都没读到 —— 大概率扫描件，调用方要明确告知用户。
  */
 export function extractPdfText(buffer) {
   const source = buffer.toString('latin1');
   const objects = parseObjects(source);
 
-  // 1) 收集所有 ToUnicode 映射（多个字体时合并；简历通常只有一种字体族）
-  const cidToUnicode = new Map();
-  let fontCount = 0;
-  for (const object of objects.values()) {
+  // 1) 每个字体对象各自的 CMap
+  const codecByFontNum = new Map();
+  for (const [num, object] of objects) {
     if (!/\/Type\s*\/Font/.test(object.dict)) continue;
     const ref = /\/ToUnicode\s+(\d+)\s+0\s+R/.exec(object.dict);
     if (!ref) continue;
     const bytes = streamBytes(source, buffer, objects, Number(ref[1]));
     if (!bytes) continue;
-    fontCount += 1;
-    for (const [cid, value] of parseToUnicode(bytes.toString('latin1'))) cidToUnicode.set(cid, value);
+    codecByFontNum.set(num, makeCodec(parseToUnicode(bytes.toString('latin1'))));
   }
 
-  // 2) 扫所有内容流，按顺序取文本操作符
+  // 2) 字体名（/F1…）→ 字体对象编号：从 Resources 的 /Font 字典里找
+  const codecByName = new Map();
+  for (const object of objects.values()) {
+    const fontDict = /\/Font\s*<<([\s\S]*?)>>/.exec(object.dict);
+    if (!fontDict) continue;
+    for (const pair of fontDict[1].matchAll(/\/([A-Za-z0-9]+)\s+(\d+)\s+0\s+R/g)) {
+      const codec = codecByFontNum.get(Number(pair[2]));
+      if (codec) codecByName.set(pair[1], codec);
+    }
+  }
+
+  // 兜底：认不出字体名时用「唯一可信」的那套（只有一个字体时不会串码）
+  const soloCodec = codecByFontNum.size === 1 ? [...codecByFontNum.values()][0] : null;
+
+  // 3) 扫内容流，按 Tf 切换当前字体
   const pieces = [];
   let pages = 0;
+  let currentCodec = soloCodec;
+
   for (const [num, object] of objects) {
     if (object.streamStart < 0) continue;
     if (/\/Type\s*\/(Font|Metadata|ObjStm|XRef)/.test(object.dict)) continue;
@@ -121,25 +156,42 @@ export function extractPdfText(buffer) {
     const text = bytes.toString('latin1');
     if (!/\bT[Jj]\b/.test(text)) continue;
 
-    for (const match of text.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)) pieces.push(match[1]);
-    for (const match of text.matchAll(/\[([\s\S]*?)\]\s*TJ/g)) {
-      for (const inner of match[1].matchAll(/<([0-9A-Fa-f]+)>/g)) pieces.push(inner[1]);
+    // 逐个操作符走一遍：切字体、抓文字
+    const tokenRe = /\/([A-Za-z0-9]+)\s+[\d.]+\s+Tf|<([0-9A-Fa-f]+)>\s*Tj|\[((?:[^\]])*?)\]\s*TJ|\(((?:\\.|[^)])*)\)\s*Tj/g;
+    let match;
+    while ((match = tokenRe.exec(text)) !== null) {
+      if (match[1]) {
+        const codec = codecByName.get(match[1]);
+        if (codec) currentCodec = codec;
+        continue;
+      }
+      if (match[2]) {
+        pieces.push(currentCodec ? currentCodec.decode(match[2]) : '');
+        continue;
+      }
+      if (match[3]) {
+        for (const inner of match[3].matchAll(/<([0-9A-Fa-f]+)>/g)) {
+          pieces.push(currentCodec ? currentCodec.decode(inner[1]) : '');
+        }
+        continue;
+      }
+      if (match[4]) pieces.push(match[4].replace(/\\([()\\])/g, '$1'));
     }
-    // 纯 ASCII 的老式字面量也要吃（有些 PDF 不用 CID）
-    for (const match of text.matchAll(/\(((?:\\.|[^)]){1,200})\)\s*Tj/g)) pieces.push(`str:${match[1]}`);
   }
 
-  const decode = (hex) => {
-    let out = '';
-    for (let i = 0; i + 4 <= hex.length; i += 4) out += cidToUnicode.get(parseInt(hex.slice(i, i + 4), 16)) ?? '';
-    return out;
-  };
-
+  // NFKC：有些 PDF 把「目」编码成康熙部首（U+2F6C），不归一化会变成「⽬」，
+  // ATS 按字匹配时就会漏。归一化后是正常汉字。
   const text = pieces
-    .map((piece) => (piece.startsWith('str:') ? piece.slice(4) : decode(piece)))
     .join('')
-    .replace(/\s+/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\s*\n\s*/g, ' ')
+    .normalize('NFKC')
     .trim();
 
-  return { text, hasTextLayer: text.replace(/\s/g, '').length > 0, pages: Math.max(pages, 1), fonts: fontCount };
+  return {
+    text,
+    hasTextLayer: text.replace(/\s/g, '').length > 0,
+    pages: Math.max(pages, 1),
+    fonts: codecByFontNum.size,
+  };
 }

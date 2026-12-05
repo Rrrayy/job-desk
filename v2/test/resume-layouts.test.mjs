@@ -5,11 +5,12 @@ import { RESUME_LAYOUTS, findLayout, parseResume, recommendLayout, renderLayout 
 import { markdownToHtml } from '../core/resume-export.mjs';
 
 /**
- * 简历版式：内容一份，壳三套（投递 / 展示 / 一页）。
+ * 简历版式：内容一份，四套壳（简洁单栏 / 居中抬头 / 深色侧栏 / 紧凑一页）。
  *
- * 这里最该保证的两件事：
- *   · 换版式不丢内容（好看是主观的，丢内容是 bug）
- *   · ATS 友好性必须明确标注，不能让人拿双栏去投递还以为是安全的
+ * 这里保证三件事：
+ *   · 换版式不丢内容
+ *   · 双栏必须标「投递慎用」
+ *   · 老版本存的 key 能映射过来，升级不丢版式
  */
 
 const MD = `# 示例同学
@@ -27,7 +28,7 @@ C++ 后端 / 基础架构
 - 实现服务发现与一致性哈希
 - 长度前缀协议处理粘包
 
-## 技能
+## 专业技能
 - C++17/20、Linux、epoll
 - Python、FastAPI`;
 
@@ -45,7 +46,7 @@ const BIG_MD = `${MD}
 ### 戊公司 · 后端实习生
 - 五`;
 
-test('解析：姓名 / 副标题 / 联系方式 / 分区条目都要认出来', () => {
+test('解析：姓名 / 求职意向 / 联系方式 / 分区条目都要认出来', () => {
   const model = parseResume(MD);
 
   assert.equal(model.name, '示例同学');
@@ -55,7 +56,7 @@ test('解析：姓名 / 副标题 / 联系方式 / 分区条目都要认出来',
 
   assert.deepEqual(
     model.sections.map((section) => section.heading),
-    ['教育背景', '项目经历', '技能'],
+    ['教育背景', '项目经历', '专业技能'],
   );
   assert.equal(model.sections[1].items.length, 1);
   assert.equal(model.sections[1].items[0].title, '轻量 RPC 框架（C++）');
@@ -65,7 +66,7 @@ test('解析：姓名 / 副标题 / 联系方式 / 分区条目都要认出来',
 
 test('解析：技能分区自动拆成标签，其他分区不拆', () => {
   const model = parseResume(MD);
-  const skills = model.sections.find((section) => section.heading === '技能');
+  const skills = model.sections.find((section) => section.heading === '专业技能');
   const projects = model.sections.find((section) => section.heading === '项目经历');
 
   assert.ok(skills.tags.length >= 4, '技能要拆成标签');
@@ -73,9 +74,9 @@ test('解析：技能分区自动拆成标签，其他分区不拆', () => {
   assert.equal(projects.tags.length, 0, '项目经历不该被拆成标签');
 });
 
-test('渲染：三种场景版都不许丢内容', () => {
+test('渲染：四套版式都不许丢内容', () => {
   const model = parseResume(MD);
-  const mustHave = ['示例同学', '教育背景', '项目经历', '技能', '轻量 RPC 框架', '138-0000-0000', 'epoll'];
+  const mustHave = ['示例同学', '教育背景', '项目经历', '专业技能', '轻量 RPC 框架', '138-0000-0000', 'epoll'];
 
   for (const layout of RESUME_LAYOUTS) {
     const html = renderLayout(model, layout.key, { title: '测试' });
@@ -86,30 +87,39 @@ test('渲染：三种场景版都不许丢内容', () => {
   }
 });
 
-test('渲染：展示版是双栏，左栏放「查得到」的，右栏放「要读」的', () => {
-  const html = renderLayout(parseResume(MD), 'showcase');
+test('简洁单栏：分区标题左侧有竖条，时间靠右', () => {
+  const html = renderLayout(parseResume(MD), 'clean');
 
-  assert.match(html, /class="cols"/);
-  assert.match(html, /grid-template-columns: 58mm/);
+  assert.match(html, /<span class="bar"><\/span>/, '分区标题要有竖条');
+  assert.match(html, /\.item-head \{[^}]*justify-content: space-between/, '时间靠右');
+  assert.match(html, /\.bar \{[^}]*width: 3px/, '竖条 3px');
+  assert.doesNotMatch(html, /<aside/, '单栏不该有侧栏');
+});
+
+test('居中抬头：姓名居中，分区标题下一条主题色细线', () => {
+  const html = renderLayout(parseResume(MD), 'modern');
+
+  assert.match(html, /\.head-inner \{ text-align: center/);
+  assert.match(html, /\.module-divider \{[^}]*background: #2f6feb/);
+  assert.match(html, /class="module-title"/);
+});
+
+test('深色侧栏：左栏放联系方式与技能，右栏放经历', () => {
+  const html = renderLayout(parseResume(MD), 'sidebar');
+
+  assert.match(html, /class="side"/);
+  assert.match(html, /\.side \{ width: 64mm/);
 
   const aside = /<aside class="side">([\s\S]*?)<\/aside>/.exec(html)?.[1] ?? '';
   const main = /<main class="main">([\s\S]*?)<\/main>/.exec(html)?.[1] ?? '';
-  assert.match(aside, /技能/, '技能归左栏');
+  assert.match(aside, /专业技能/, '技能归左栏');
   assert.match(aside, /138-0000-0000/, '联系方式归左栏');
   assert.match(main, /项目经历/, '经历归右栏');
-  assert.doesNotMatch(main, /技能/, '右栏不该重复放技能');
+  assert.doesNotMatch(main, /专业技能/, '右栏不该重复放技能');
 });
 
-test('渲染：投递版是单栏，时间靠右对齐', () => {
-  const html = renderLayout(parseResume(MD), 'apply');
-
-  assert.doesNotMatch(html, /<aside/, '单栏不该有侧栏');
-  assert.match(html, /\.entry-head \{[^}]*justify-content: space-between/);
-  assert.match(html, /\.date \{[^}]*tabular-nums/, '日期用等宽数字，纵线才对得齐');
-});
-
-test('版式清单：三种场景各司其职，并明确标 ATS 友好性', () => {
-  assert.equal(RESUME_LAYOUTS.length, 3, '版式不是越多越好，三个场景够用');
+test('版式清单：四套各有用途，双栏明确标「投递慎用」', () => {
+  assert.equal(RESUME_LAYOUTS.length, 4, '三个投递向 + 一个展示向');
 
   for (const layout of RESUME_LAYOUTS) {
     assert.match(layout.key, /^[a-z][a-z-]*$/);
@@ -118,32 +128,35 @@ test('版式清单：三种场景各司其职，并明确标 ATS 友好性', () 
     assert.equal(typeof layout.atsSafe, 'boolean');
   }
 
-  assert.equal(findLayout('showcase').atsSafe, false, '双栏必须标「投递慎用」');
-  assert.equal(findLayout('apply').atsSafe, true);
+  assert.equal(findLayout('sidebar').atsSafe, false, '双栏必须标「投递慎用」');
+  assert.equal(findLayout('clean').atsSafe, true);
+  assert.equal(findLayout('modern').atsSafe, true);
 });
 
-test('推荐：内容多推荐一页版，内容少推荐投递版，且给出可解释的理由', () => {
+test('推荐：内容多推荐一页版，内容少推荐简洁单栏，理由要能看懂', () => {
   const small = recommendLayout(parseResume(MD));
-  assert.equal(small.key, 'apply');
+  assert.equal(small.key, 'clean');
   assert.match(small.reason, /单栏/);
 
   const big = recommendLayout(parseResume(BIG_MD));
   assert.equal(big.key, 'onepage');
-  assert.match(big.reason, /溢到第二页/, '理由要说人话');
+  assert.match(big.reason, /溢到第二页/);
 });
 
-test('未知版式回落到投递版，不报错也不给空壳', () => {
-  assert.equal(findLayout('不存在的版式').key, 'apply');
+test('未知版式回落到简洁单栏，不报错也不给空壳', () => {
+  assert.equal(findLayout('不存在的版式').key, 'clean');
   const html = markdownToHtml(MD, { layout: '不存在的版式' });
-  assert.match(html, /class="layout-apply"/);
+  assert.match(html, /class="layout-clean"/);
   assert.match(html, /示例同学/);
 });
 
 test('老版本存的版式 key 要能映射过来（升级不丢版式）', () => {
-  assert.equal(findLayout('sidebar').key, 'showcase');
-  assert.equal(findLayout('stackoverflow').key, 'showcase');
-  assert.equal(findLayout('even').key, 'apply');
-  assert.equal(findLayout('classic').key, 'apply');
+  assert.equal(findLayout('apply').key, 'clean');
+  assert.equal(findLayout('classic').key, 'clean');
+  assert.equal(findLayout('even').key, 'clean');
+  assert.equal(findLayout('timeline').key, 'clean');
+  assert.equal(findLayout('showcase').key, 'sidebar');
+  assert.equal(findLayout('stackoverflow').key, 'sidebar');
   assert.equal(findLayout('compact').key, 'onepage');
 });
 
@@ -158,6 +171,29 @@ test('解析空内容不炸', () => {
   const model = parseResume('');
   assert.equal(model.name, '');
   assert.deepEqual(model.sections, []);
-  const html = renderLayout(model, 'apply');
+  const html = renderLayout(model, 'clean');
   assert.match(html, /姓名/, '没有名字时给占位，不是空白');
+});
+test('导出闭环：四种版式的 PDF 都能被解析器读回文字（ATS 视角）', async (t) => {
+  const { findBrowser } = await import('../core/pdf-print.mjs');
+  if (!findBrowser()) {
+    t.diagnostic('本机没有 Edge/Chrome，跳过 PDF 闭环检查');
+    return;
+  }
+
+  const { htmlToPdf } = await import('../core/pdf-print.mjs');
+  const { extractPdfText } = await import('../core/pdf-text.mjs');
+
+  const md = ['# 示例同学', 'C++ 后端', '138-0000-0000 | sample@example.com', '', '## 项目经历', '### RPC 框架', '- 实现服务发现', '', '## 专业技能', '- C++、Linux'].join('\n');
+  const model = parseResume(md);
+
+  for (const layout of RESUME_LAYOUTS) {
+    const pdf = htmlToPdf(renderLayout(model, layout.key, { title: layout.key }));
+    const back = extractPdfText(pdf);
+
+    assert.equal(back.hasTextLayer, true, `${layout.key} 的 PDF 没有文字层`);
+    for (const keyword of ['示例同学', '项目经历', 'RPC 框架']) {
+      assert.ok(back.text.includes(keyword), `${layout.key} 读回后缺「${keyword}」，实际：${back.text.slice(0, 60)}`);
+    }
+  }
 });
