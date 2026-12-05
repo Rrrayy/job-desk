@@ -76,6 +76,12 @@ jobs:
         working-directory: v2
         run: npm run audit:secrets
 
+      # PDF 闭环测试要真的渲染中文：不装字体的话 CI 里中文会变成空白，
+      # 测出来的就是「模板坏了」而不是「环境缺字体」—— 那是假失败。
+      - name: ② c 安装中文字体（PDF 闭环测试用）
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+
       - name: ③ 单元测试
         run: npm test
 

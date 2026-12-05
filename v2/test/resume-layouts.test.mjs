@@ -187,6 +187,14 @@ test('导出闭环：四种版式的 PDF 都能被解析器读回文字（ATS �
   const md = ['# 示例同学', 'C++ 后端', '138-0000-0000 | sample@example.com', '', '## 项目经历', '### RPC 框架', '- 实现服务发现', '', '## 专业技能', '- C++、Linux'].join('\n');
   const model = parseResume(md);
 
+  // 环境没有中文字体时（某些 CI 镜像），PDF 里的中文会渲染成空白 ——
+  // 那是环境问题，不该记成模板的失败。先用一页已知中文探一下。
+  const probe = extractPdfText(htmlToPdf(renderLayout(model, 'clean', { title: 'probe' })));
+  if (!/[\u4e00-\u9fa5]/.test(probe.text)) {
+    t.diagnostic('本机没有中文字体，PDF 里的中文无法渲染，跳过闭环检查');
+    return;
+  }
+
   for (const layout of RESUME_LAYOUTS) {
     const pdf = htmlToPdf(renderLayout(model, layout.key, { title: layout.key }));
     const back = extractPdfText(pdf);
