@@ -955,6 +955,32 @@ test('简历页：点「编辑」会拉取正文并打开编辑器', async () =>
   assert.match(root.textContent, /一条经历/);
   dom.cleanup();
 });
+test('简历模块排序只更新表单与版式控件，保留已挂载的纸面节点',async()=>{
+	const {root,dom,calls}=await loadApp({
+		view:'resume',
+		mine:{limit:20,used:1,resumes:[{id:'r1',title:'排序练习',chars:30}]},
+		mineOne:{id:'r1',title:'排序练习',markdown:'# 示例\n\n## 教育背景\n本科\n\n## 项目经历\n示例项目'},
+	});
+	const button=(label)=>root.findAll((item)=>item.tagName==='BUTTON'&&item.textContent===label)[0]; // 通过正式按钮操作。
+	try{
+		button('编辑').click(); // 加载待编辑档案。
+		await new Promise((resolve)=>setTimeout(resolve,40)); // 等待模拟的 HTTP 响应。
+		const [paper]=root.byClass('resume-live-paper'); // 记录最早挂载的纸面。
+		const [studio]=root.byClass('resume-studio'); // 记录编辑外壳。
+		button('教育背景').click(); // 选中要下移的模块。
+		button('模块下移').click(); // 改动后仍应使用同一份纸面容器。
+		assert.equal(root.byClass('resume-live-paper')[0],paper); // 防止重绘使 iframe 被卸载。
+		assert.equal(root.byClass('resume-studio')[0],studio); // 外壳也保持挂载。
+		assert.equal(button('教育背景').getAttribute('aria-pressed'),'true'); // 继续编辑移动过的模块。
+		button('刷新预览').click(); // 可尝试重新获取新顺序。
+		const latest=calls.filter((call)=>call.url==='/api/resume/export').at(-1);
+		assert.deepEqual(JSON.parse(latest.init.body).document.sections.map(({title})=>title),['项目经历','教育背景']); // 预览请求收到排序后的文档。
+	}finally{
+		button('简历')?.click(); // 释放临时节点时恢复 DOM。
+		dom.cleanup(); // 清理模拟浏览器。
+	}
+});
+
 test('岗位分析：独立评审的意见要显示出来（没依据 / 越界 / 漏掉）', async () => {
   const lead = {
     key: 'moka:1', company: '示例公司', title: '后端实习', city: '南京', cities: ['南京'],

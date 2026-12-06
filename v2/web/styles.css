@@ -1755,8 +1755,9 @@ dialog menu {
 .resume-preview-pane { min-width:0; padding:12px; background:var(--paper-sunk); border:1px solid var(--rule); } /* 在台账中形成独立的纸面空间。 */
 .resume-paper-tools { display:flex; gap:8px; flex-wrap:wrap; align-items:end; padding-bottom:10px; } /* 把紧凑的排版控件放在纸面上方。 */
 .resume-paper-tools input { max-width:78px; } /* 给纸张保留横向空间。 */
-.resume-live-paper { min-width:0; height:clamp(410px,calc(100dvh - 270px),1180px); display:flex; align-items:start; justify-content:center; overflow:hidden; background:#dce5e0; padding:10px 0; } /* 多页在固定视口内滚动。 */
-.resume-live-frame { display:block; width:811px; max-width:none; height:1160px; flex:none; border:0; } /* 给纸张和滚动条预留空间。 */
+.resume-live-paper { position:relative; min-width:0; height:clamp(410px,calc(100dvh - 270px),1180px); display:flex; align-items:start; justify-content:center; overflow:hidden; background:#dce5e0; padding:10px 0; } /* 多页在固定视口内滚动。 */
+.resume-live-frame { display:block; width:811px; max-width:none; height:var(--resume-paper-height,1160px); zoom:var(--resume-paper-scale,1); flex:none; border:0; } /* 已显示和候选纸面共享相同尺寸。 */
+.resume-live-frame-pending { position:absolute; visibility:hidden; pointer-events:none; } /* 候选纸面完成分页前保持上一张可见。 */
 .resume-studio :focus-visible,
 .resume-library :focus-visible,
 .resume-view-nav :focus-visible,

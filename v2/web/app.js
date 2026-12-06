@@ -2113,7 +2113,7 @@ async function downloadExport({id='',document,layout,title,format,filename='简�
 }
 
 function startResumeEditor(resume){
-	mineEditing?.resizeObserver?.disconnect(); // 切换文档前释放上一份预览测量。
+	if(mineEditing) disposeResumePreview(mineEditing); // 切换文档前释放旧预览。
 	mineEditing={...resume,layout:resume.layout==='classic'?'clean':(resume.layout??'clean'),revision:0,saved:0,section:-1,previewRevision:-1}; // 打开独立的文档编辑状态。
 	render(); // 展示表单和 A4 预览区。
 }
@@ -2164,28 +2164,78 @@ function saveDraft(draft){
 	return draft.saving; // 让关闭编辑器可以等待结果。
 }
 
-async function refreshResumePaper(draft){
+function disposeResumePreview(draft){
+	draft.previewRequest?.abort(); // 取消在途请求和纸面确认。
+	clearTimeout(draft.previewTimer); // 离开时停止发起新的预览。
+	draft.editor?.observer?.disconnect(); // 废弃编辑视图不再跟踪尺寸。
+	draft.editor=null; // 再进入时创建新的已挂载预览。
+	draft.previewRevision=-1; // 新纸面需要重新确认。
+}
+
+function waitForResumePaper(frame,html,signal){
+	const token=crypto.randomUUID(); // 每个纸面独立确认，忽略旧 iframe 的消息。
+	return new Promise((resolve,reject)=>{
+		const listeners=new AbortController(); // 结束时一次移除事件监听。
+		const finish=(error)=>{
+			listeners.abort(); // 移除就绪和取消监听。
+			clearTimeout(timeout); // 完成后不再触发超时。
+			if(error) reject(error); // 保留旧纸面。
+			else resolve(); // 允许切换到新版纸面。
+		};
+		const timeout=setTimeout(()=>finish(new Error('纸面加载超时')),5000); // CSP、分页或浏览器出错时提供重试。
+		signal.addEventListener('abort',()=>finish(signal.reason),{once:true,signal:listeners.signal}); // 让过时的纸面立即退出。
+		window.addEventListener('message',(event)=>{
+			if(event.source===frame.contentWindow&&event.data?.resumePaperReady===token) finish(); // 只接受该沙箱自己发出的确认。
+		},{signal:listeners.signal});
+		const ready=`<script>if(document.querySelector('#resume-pages .paper')) parent.postMessage({resumePaperReady:${JSON.stringify(token)}},'*');</script>`; // 分页完成并生成纸张才确认。
+		frame.setAttribute('srcdoc',html.replace(/<\/html>\s*$/i,'')+ready+'</html>'); // 确认脚本放在分页脚本后面。
+	});
+}
+
+async function refreshResumePaper(draft,force=false){
+	const editor=draft.editor; // 整次更新绑定同一套挂载节点。
+	if(!editor) return; // 离开编辑页后无需预览。
 	const revision=draft.revision; // 关联请求与当前编辑版本。
-	if(draft.previewRevision===revision||draft.previewPending===revision) return; // 复用已生成或正在生成的预览。
+	if(!force&&(draft.previewRevision===revision||draft.previewPending===revision)) return; // 普通重绘复用已有请求。
+	draft.previewRequest?.abort(); // 只让最新请求有机会替换预览。
+	const controller=new AbortController(); // 同时管理网络请求及候选纸面。
+	draft.previewRequest=controller; // 手动刷新可以立即取消一个失败中的请求。
 	draft.previewPending=revision; // 等待响应时避免重复工作。
+	editor.status.textContent=editor.frame?'正在更新预览…':'正在生成预览…'; // 把等待和失败区分开。
+	const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]); // 限制网络请求的等待时间。
+	let candidate; // 预览确认前不替换已显示的纸面。
 	try{
-		const response=await fetch('/api/resume/export',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({document:draft.document,title:draft.title,layout:draft.layout,format:'html',inline:true})}); // 使用正式导出的 HTML 渲染器。
+		const response=await fetch('/api/resume/export',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({document:draft.document,title:draft.title,layout:draft.layout,format:'html',inline:true}),signal}); // 使用正式导出的 HTML 渲染器。
 		if(!response.ok) throw new Error('预览生成失败'); // 卡住时给用户重试入口。
 		const html=await response.text(); // 在沙箱 iframe 里显示纯本地文档。
-		if(mineEditing!==draft||draft.revision!==revision) return; // 较慢的响应不能覆盖新内容。
-		draft.previewHtml=html; // 重绘时保留上一次有效的预览。
+		if(signal.aborted||draft.editor!==editor||draft.revision!==revision) return; // 过时响应不用创建纸面。
+		if(!html.includes('id="resume-pages"')) throw new Error('预览响应缺少纸面'); // 避免把错误页当成预览。
+		candidate=el('iframe',{class:'resume-live-frame resume-live-frame-pending',tabindex:'-1','aria-hidden':'true',sandbox:'allow-scripts'}); // 候选纸面独立加载。
+		editor.paper.append(candidate); // 保持原 iframe 在 DOM 中。
+		await waitForResumePaper(candidate,html,signal); // 等到浏览器完成分页。
+		if(signal.aborted||draft.editor!==editor||draft.revision!==revision) return; // 只有最新版本能显示。
+		editor.frame?.remove(); // 新纸面就绪后才收起上一张。
+		editor.frame=candidate; // 记录实际可见的纸面。
+		candidate.className='resume-live-frame'; // 显示候选纸面。
+		candidate.removeAttribute('tabindex'); // 恢复预览的键盘使用。
+		candidate.removeAttribute('aria-hidden'); // 新纸面可用于阅读。
+		candidate.setAttribute('title','实时 A4 预览'); // 只暴露当前纸面的标题。
 		draft.previewRevision=revision; // 标记预览和编辑内容一致。
-		draft.frame?.setAttribute('srcdoc',html); // 更新纸张，不替换表单节点。
-		if(draft.previewStatus) draft.previewStatus.textContent=''; // 成功后清除状态提示。
+		editor.status.textContent=''; // 成功后收起等待提示。
 	}catch{
-		if(mineEditing===draft&&draft.revision===revision&&draft.previewStatus) draft.previewStatus.textContent='预览暂不可用，请点「刷新预览」'; // 编辑和保存继续可用。
+		if(!controller.signal.aborted&&draft.editor===editor&&draft.revision===revision) editor.status.textContent=editor.frame?'预览更新失败，当前显示上一次结果。可点「刷新预览」重试。':'预览暂不可用，请点「刷新预览」重试。'; // 保留上一张已确认纸面。
 	}finally{
-		if(draft.previewPending===revision) draft.previewPending=null; // 允许同一版本重试渲染。
+		if(candidate&&editor.frame!==candidate) candidate.remove(); // 清理失败或被取消的候选纸面。
+		if(draft.previewRequest===controller){
+			draft.previewRequest=null; // 允许下一次刷新。
+			draft.previewPending=null; // 允许同一版本重试。
+		}
 	}
 }
 
 function changeResumeDraft(draft){
 	draft.revision++; // 每次编辑生成一个逻辑版本。
+	draft.previewRequest?.abort(); // 新输入立即作废旧预览。
 	draft.pdfReport=null; // 当前内容变化后上一个打印检查结果失效。
 	if(draft.pdfReportNode) draft.pdfReportNode.hidden=true; // 输入时无需重绘表单。
 	saveLabel(draft,'等待保存…'); // 让用户知道改动已被接收。
@@ -2199,7 +2249,7 @@ async function closeResumeEditor(draft){
 	while(draft.saved!==draft.revision){
 		if(!await saveDraft(draft)) return; // 保持页面打开，允许修正和重试。
 	}
-	draft.resizeObserver?.disconnect(); // 退出后停止测量预览面板。
+	disposeResumePreview(draft); // 退出后释放候选纸面和测量。
 	mineEditing=null; // 保存完成后回到档案列表。
 	resume_tab='mine'; // 回到工作台首页。
 	try{await loadMine();}catch(error){mineError=error.message;} // 读取失败时仍能展示操作入口。
@@ -2400,29 +2450,35 @@ function renderResumeEditor(draft){
 		])),
 		el('button',{class:'btn',text:'添加条目',onclick:()=>mutate(()=>active.items.push({title:'',meta:'',details:''}))}), // 新条目从空白字段开始。
 	]:Object.entries(personal_fields).map(([key,label])=>resumeField(label,document_model.personal[key],(value)=>{document_model.personal[key]=value;change();},{tag:key==='notes'||key==='links'?'textarea':'input',key:'resume-personal-'+key})); // 个人信息单独编辑。
-	const frame=el('iframe',{class:'resume-live-frame',title:'实时 A4 预览',sandbox:'allow-scripts',srcdoc:draft.previewHtml??''}); // 预览与编辑区域隔离。
-	const preview=el('div',{class:'resume-live-paper'},[frame]); // 提供随面板宽度缩放的纸面。
-	draft.frame=frame; // 局部替换预览时使用当前 iframe。
-	draft.previewStatus=el('span',{role:'status',text:draft.previewHtml?'':'正在生成预览…'}); // 加载期间保持工作台可用。
+	if(!draft.editor){
+		const paper=el('div',{class:'resume-live-paper'}); // 纸面容器整个编辑期间保持挂载。
+		const status=el('span',{role:'status'}); // 输入和重绘期间保留预览状态。
+		const toolbar=el('div',{class:'resume-paper-tools'}); // 排版控件可单独更新。
+		const form=el('aside',{class:'resume-form-pane'}); // 左侧表单排序时只换内部内容。
+		const header=el('div'); // 工具栏和可选 PDF 检查结果单独更新。
+		const preview=el('section',{class:'resume-preview-pane'},[toolbar,status,paper]); // 右侧保留已加载的 iframe。
+		const root=el('div',{},[header,el('div',{class:'resume-studio-grid'},[form,preview])]); // 构造稳定的编辑器骨架。
+		draft.editor={root,header,form,paper,status,toolbar,frame:null}; // 渲染时只更新对应区域。
+		if(typeof ResizeObserver==='function'){
+			draft.editor.observer=new ResizeObserver(([entry])=>{
+				const {width,height}=entry.contentRect; // 测量实际的预览视口。
+				const scale=Math.min(1,width/811); // 为纸张及滚动条保留宽度。
+				if(scale<=0) return; // 隐藏的窄屏预览等待下次测量。
+				paper.style.setProperty('--resume-paper-scale',String(scale)); // 两个 iframe 使用相同的缩放。
+				paper.style.setProperty('--resume-paper-height',height/scale+'px'); // 纸面内部滚动。
+			});
+			draft.editor.observer.observe(paper); // 仅在创建骨架时注册一次。
+		}
+	}
+	const {root,header,form,toolbar}=draft.editor; // 复用已挂载的编辑器。
 	draft.statusNode=el('span',{class:'resume-save-status',role:'status',text:draft.saveLabel??'已保存'}); // 持续显示当前保存状态。
 	draft.pdfReportNode=draft.pdfReport?el('details',{open:true,class:'resume-original'},[
 		el('summary',{text:draft.pdfReport.hasTextLayer?'PDF 提取文字（请核对顺序）':'PDF 未读到文字层'}), // 提供可核对的实际阅读顺序。
 		el('pre',{text:draft.pdfReport.text}), // PDF 提取结果始终以文本显示。
 	]):null;
 	draft.recovery=el('button',{class:'btn',text:'另存副本',hidden:!draft.saveFailed,onclick:()=>createOrImportResume(()=>postJson('/api/resume/mine',{title:('副本 '+draft.title).slice(0,40),layout:draft.layout,document:draft.document,originalMarkdown:draft.originalMarkdown,source:'copy'}))}); // 写入冲突时保留两份独立草稿。
-	if(typeof ResizeObserver==='function'){ // 按预览面板实际宽度适配 210mm 纸张。
-		draft.resizeObserver?.disconnect(); // 重绘时释放已移除节点的观察。
-		draft.resizeObserver=new ResizeObserver(([entry])=>{
-			const {width,height}=entry.contentRect; // 使用实际可用的纸面视口。
-			const scale=Math.min(1,width/811); // 按页面和滚动条的总宽度计算比例。
-			if(scale<=0) return; // 页面切走后跳过零尺寸。
-			frame.style.zoom=String(scale); // 保持纸面和文字比例。
-			frame.style.height=height/scale+'px'; // 多页在预览框内部滚动。
-		});
-		draft.resizeObserver.observe(preview); // 初始化后跟踪面板宽度。
-	}
-	void refreshResumePaper(draft); // 初次进入工作台即生成预览。
-	return el('div',{class:'resume-studio'+(draft.mobilePreview?' resume-mobile-preview':'')},[
+	root.className='resume-studio'+(draft.mobilePreview?' resume-mobile-preview':''); // 窄屏切换不用重建预览。
+	header.replaceChildren(...[
 		el('div',{class:'resume-studio-bar'},[
 			el('button',{class:'btn',text:'返回我的简历',onclick:()=>closeResumeEditor(draft)}), // 退出前保存待写入内容。
 			resumeField('简历名称',draft.title,(value)=>{draft.title=value;change();},{key:'mine-title',maxlength:40}), // 简历名称独立于纸面姓名。
@@ -2453,8 +2509,8 @@ function renderResumeEditor(draft){
 			el('button',{class:'resume-module','aria-pressed':String(!draft.mobilePreview),text:'编辑内容',onclick:()=>{draft.mobilePreview=false;render();}}), // 窄屏下保留切回表单入口。
 			el('button',{class:'resume-module','aria-pressed':String(Boolean(draft.mobilePreview)),text:'A4 预览',onclick:()=>{draft.mobilePreview=true;render();window.scrollTo?.(0,0);}}), // 不必滚过整张表单。
 		]),
-		el('div',{class:'resume-studio-grid'},[
-			el('aside',{class:'resume-form-pane'},[
+	].filter(Boolean)); // 更新编辑器顶部。
+	form.replaceChildren(...[
 				el('div',{class:'toolbar resume-form-tools'},[
 					el('button',{class:'btn',text:'从我的求职档案填充',onclick:()=>chooseProfileFields(draft)}), // 显式选择资料来源。
 					el('button',{class:'btn',text:'添加模块',onclick:()=>mutate(()=>{sections.push({title:'自定义模块',note:'',items:[]});draft.section=sections.length-1;})}), // 支持额外章节。
@@ -2466,9 +2522,8 @@ function renderResumeEditor(draft){
 				]),
 				el('div',{class:'resume-fields'},fields), // 当前区域的字段。
 				draft.originalMarkdown?el('details',{class:'resume-original'},[el('summary',{text:'查看导入或迁移前的原文'}),el('pre',{text:draft.originalMarkdown})]):null, // 提供无损核对入口。
-			]),
-			el('section',{class:'resume-preview-pane'},[
-				el('div',{class:'resume-paper-tools'},[
+	].filter(Boolean)); // 更新表单，不移动右侧纸面。
+	toolbar.replaceChildren(
 					el('label',{class:'resume-field'},[
 						el('span',{text:'版式'}), // 换版式只更新渲染配置。
 						el('select',{class:'select','aria-label':'简历版式',onchange:(event)=>{draft.layout=event.target.value;change();}},[
@@ -2476,14 +2531,10 @@ function renderResumeEditor(draft){
 							draft.layout==='sidebar'?el('option',{value:'sidebar',text:'深色抬头（旧档案）',selected:true}):null, // 旧档案沿用深色样式。
 						]),
 					]),
-					[['字号', 'font',10,18,1],['行距','lineHeight',1.2,2,0.05],['页边距 mm','margin',8,26,1]].map(([label,key,min,max,step])=>resumeField(label,document_model.style[key],(value)=>{document_model.style[key]=value;change();},{type:'number',min,max,step})), // 空值恢复当前版式默认配置。
-					el('button',{class:'mini',text:'刷新预览',onclick:()=>{draft.previewRevision=-1;refreshResumePaper(draft);}}), // 支持请求失败后重试。
-				]),
-				draft.previewStatus, // 仅在加载或失败时出现提示。
-				preview, // 白色 A4 是编辑页的主要视觉内容。
-			]),
-		]),
-	]);
+					...[['字号','font',10,18,1],['行距','lineHeight',1.2,2,.05],['页边距 mm','margin',8,26,1]].map(([label,key,min,max,step])=>resumeField(label,document_model.style[key],(value)=>{document_model.style[key]=value;change();},{type:'number',min,max,step})), // 空值恢复当前版式默认配置。
+					el('button',{class:'mini',text:'刷新预览',onclick:()=>refreshResumePaper(draft,true)}), // 失败或卡住时直接重新请求。
+	); // 更新排版工具栏。
+	return root; // 外层渲染保持这棵 DOM 原地。
 }
 
 
@@ -2825,6 +2876,10 @@ async function render() {
 	}
 	if(current==='resume'&&resume_tab==='fit'&&!aiStatus) await loadAiStatus(); // 只在使用岗位匹配时读取模型配置。
 
+	const scrollTop=window.scrollY??0; // 在表单局部重绘之前记录滚动位置。
+	const active=document.activeElement; // 在原字段被替换前保存焦点信息。
+	const focusKey=active?.dataset?.focusKey; // 定位重绘后的同一个字段。
+	const caret=typeof active?.selectionStart==='number'?active.selectionStart:null; // 记录输入光标。
   // 用 switch 而不是嵌套三元：视图一多，嵌套三元会很快看不懂
   let view;
   switch (current) {
@@ -2853,15 +2908,10 @@ async function render() {
       view = renderToday();
   }
 
-  // 整页重绘会把滚动位置和焦点都清零。
-  // 滚动位置跳回顶部、以及「输一位数字就失焦」都是这么来的 ——
-  // 输入框被 replaceChildren 换成了新节点，键盘输入自然断掉。
-  const scrollTop = window.scrollY ?? 0;
-  const active = document.activeElement;
-  const focusKey = active && active.dataset ? active.dataset.focusKey : null;
-  const caret = typeof active?.selectionStart === 'number' ? active.selectionStart : null;
-
-  appEl.replaceChildren(view);
+	const editor=mineEditing?.editor; // 工作台预览需要连续挂载。
+	if(editor&&editor.root!==view) disposeResumePreview(mineEditing); // 离开编辑页时释放预览。
+	if(appEl.children[0]!==view) appEl.replaceChildren(view); // 不重复挂载同一份预览 iframe。
+	if(editor?.root===view&&mineEditing.previewRevision===-1&&!mineEditing.previewRequest) void refreshResumePaper(mineEditing); // 首次挂载后再开始加载。
   renderChrome();
 
 
