@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { RESUME_DIRECTIONS, buildAllTemplates, buildTemplate, findDirection, mergeTemplates } from '../core/resume-templates.mjs';
+import { parseResume } from '../core/resume-layouts.mjs';
 import { buildJdImageMessages, buildJdTextMessages, looksLikeJd, normalizeJdText, parseJdExtract } from '../core/jd-import.mjs';
 import { FIT_VERDICTS, buildFitMessages, parseFit } from '../core/resume-fit.mjs';
 
@@ -258,4 +259,176 @@ test('方向模板：标题与求职意向都要带方向，六份一眼可辨',
     );
   }
   assert.equal(new Set(templates.map((item) => item.markdown)).size, templates.length, '每份都应该不同');
+});
+/* ------------------------- 模板库：12 个方向的数据层 ------------------------- */
+
+test('12 个方向：字段完整、key/target/order 唯一、family 有归属', async () => {
+  const {
+    RESUME_DIRECTIONS: DIRECTIONS,
+    RESUME_DIRECTION_FAMILIES,
+    sectionTitle,
+    structuralSignature,
+    DEFAULT_SECTION_TITLES,
+  } = await import('../core/resume-templates.mjs');
+
+  assert.equal(DIRECTIONS.length, 12, '模板库要 12 张卡');
+  assert.equal(new Set(DIRECTIONS.map((item) => item.key)).size, 12, 'key 必须唯一');
+  assert.equal(new Set(DIRECTIONS.map((item) => item.target)).size, 12, '求职意向必须两两不同');
+  assert.equal(new Set(DIRECTIONS.map((item) => item.order)).size, 12, 'order 必须唯一（标签行排序）');
+
+  const familyKeys = new Set(RESUME_DIRECTION_FAMILIES.map((item) => item.key));
+  for (const direction of DIRECTIONS) {
+    assert.match(direction.key, /^[a-z][a-z0-9-]*$/);
+    assert.ok(familyKeys.has(direction.family), `${direction.key} 的 family 没有归属`);
+    assert.ok(direction.label.length > 0);
+    assert.ok(direction.short.length > 0, `${direction.key} 缺副标`);
+    assert.ok(direction.probe.length > 6, `${direction.key} 缺「它筛什么」`);
+    assert.ok(direction.terms.length >= 6, `${direction.key} 的技术词太少`);
+    assert.ok(direction.mustStack.length >= 3, `${direction.key} 缺主栈锚点`);
+    assert.ok(direction.searchTags.length >= 2, `${direction.key} 缺搜索别名`);
+    assert.ok(['clean', 'modern', 'sidebar', 'onepage'].includes(direction.defaultLayout));
+    assert.match(direction.summaryLine, /\{target\}|\{stack\}/, `${direction.key} 的一句话定位没有占位符`);
+
+    // 每个章节都要有显示标题（sectionTitles 或默认）
+    for (const key of direction.sections) {
+      const title = sectionTitle(direction, key);
+      assert.ok(title && title.length > 0, `${direction.key}.${key} 没有标题`);
+      assert.ok(title === direction.sectionTitles?.[key] || title === DEFAULT_SECTION_TITLES[key]);
+    }
+    assert.ok(structuralSignature(direction).includes('|'));
+  }
+});
+
+test('12 个方向的章节顺序两两不同，结构签名也两两不同（防「94% 相同」回归）', async () => {
+  const { RESUME_DIRECTIONS: DIRECTIONS, structuralSignature } = await import('../core/resume-templates.mjs');
+
+  const sequences = DIRECTIONS.map((item) => item.sections.join('>'));
+  assert.equal(new Set(sequences).size, 12, `章节顺序有重复：${sequences.join(' / ')}`);
+
+  const signatures = DIRECTIONS.map((item) => structuralSignature(item));
+  assert.equal(new Set(signatures).size, 12, '结构签名重复，说明又写成同一份简历换关键词');
+});
+
+test('12 个方向的 terms 两两重合度 ≤ 50%（不能只换关键词）', async () => {
+  const { RESUME_DIRECTIONS: DIRECTIONS } = await import('../core/resume-templates.mjs');
+
+  const jaccard = (a, b) => {
+    const left = new Set(a.map((word) => String(word).toLowerCase()));
+    const right = new Set(b.map((word) => String(word).toLowerCase()));
+    let shared = 0;
+    for (const word of left) if (right.has(word)) shared += 1;
+    return shared / (left.size + right.size - shared);
+  };
+
+  for (let i = 0; i < DIRECTIONS.length; i += 1) {
+    for (let j = i + 1; j < DIRECTIONS.length; j += 1) {
+      const value = jaccard(DIRECTIONS[i].terms, DIRECTIONS[j].terms);
+      assert.ok(value <= 0.5, `${DIRECTIONS[i].key} 与 ${DIRECTIONS[j].key} 的技术词重合 ${value.toFixed(2)}`);
+    }
+  }
+});
+
+test('12 个方向的 intent 标题至少 4 种写法（9 张卡的首屏都是它）', async () => {
+  const { RESUME_DIRECTIONS: DIRECTIONS, sectionTitle } = await import('../core/resume-templates.mjs');
+
+  const intentTitles = new Set(DIRECTIONS.filter((item) => item.sections.includes('intent')).map((item) => sectionTitle(item, 'intent')));
+  assert.ok(intentTitles.size >= 4, `首屏标题写法只有 ${intentTitles.size} 种：${[...intentTitles].join(' / ')}`);
+});
+
+test('词边界：C++11/17 命中 C++ 方向，JavaScript 不算 Java，Golang 命中 Go', async () => {
+  const { buildTemplate } = await import('../core/resume-templates.mjs');
+
+  // ① 符号结尾词只要求前缀边界：否则 C++11/14/17/20 全部漏匹配，主栈与项目都会空
+  const cppProfile = {
+    name: '甲',
+    skills: ['C++17/20', 'Linux'],
+    projects: [{ name: '网络库', stack: ['C++11'], bullets: ['用 C++11 实现事件循环与内存池'] }],
+  };
+  const cpp = buildTemplate(cppProfile, 'cpp');
+  assert.ok(cpp.keepProjects.includes('网络库'), 'C++11 要能被 C++ 命中（符号结尾词只看前缀边界）');
+  assert.match(cpp.markdown, /\*\*主栈\*\*：/, 'C++17/20 也要算主栈命中');
+
+  // ② JavaScript 不该算 Java（java 后接 s，词边界不成立）
+  const jsProfile = {
+    name: '乙',
+    skills: ['JavaScript'],
+    projects: [{ name: '页面脚本', stack: ['JavaScript'], bullets: ['用 JavaScript 写了交互脚本'] }],
+  };
+  const java = buildTemplate(jsProfile, 'java');
+  assert.equal(java.keepProjects.length, 0, 'JavaScript 不是 Java');
+  assert.doesNotMatch(java.markdown, /\*\*主栈\*\*：/, 'JavaScript 不该进 Java 的主栈');
+
+  // ③ Golang 是显式列出的写法（Go 的词边界匹配不到 Golang）
+  const goProfile = {
+    name: '丙',
+    skills: ['Golang'],
+    projects: [{ name: '云原生网关', stack: ['Golang'], bullets: ['用 Golang 写限流与熔断'] }],
+  };
+  const go = buildTemplate(goProfile, 'go');
+  assert.ok(go.keepProjects.includes('云原生网关'), 'Golang 要命中 Go 方向');
+});
+
+test('示例骨架：12 份都产出 3–6 个章节、500–900 字、含该方向 target，且两两不同', async () => {
+  const { RESUME_DIRECTIONS: DIRECTIONS } = await import('../core/resume-templates.mjs');
+  const { sampleMarkdownForDirection } = await import('../core/resume-samples.mjs');
+
+  const markdowns = [];
+  const headingSequences = [];
+  const firstHeadings = new Set();
+
+  for (const direction of DIRECTIONS) {
+    const markdown = sampleMarkdownForDirection(direction);
+    markdowns.push(markdown);
+
+    assert.ok(markdown.length >= 500 && markdown.length <= 900, `${direction.key} 字数 ${markdown.length} 不在 500–900（缩略图要落在半页到一页）`);
+    assert.ok(markdown.includes(direction.target), `${direction.key} 的示例里没有写求职意向`);
+
+    const headings = markdown.split('\n').filter((line) => line.startsWith('## ')).map((line) => line.slice(3).trim());
+    assert.ok(headings.length >= 3 && headings.length <= 6, `${direction.key} 章节数 ${headings.length} 不合适`);
+    headingSequences.push(headings.join('>'));
+    firstHeadings.add(headings[0]);
+
+    // 每个章节都要有「会真的渲染出来的」正文：
+    // renderLayout 的四个版式只画条目/标签，note 段落会被丢掉 —— 空章节=缩略图上少一块
+    const model = parseResume(markdown);
+    for (const section of model.sections) {
+      assert.ok(
+        section.tags.length > 0 || section.items.length > 0,
+        `${direction.key} 的「${section.heading}」只有标题、没有条目（renderLayout 会画成空章节）`,
+      );
+    }
+  }
+
+  assert.equal(new Set(markdowns).size, 12, '12 份示例内容必须两两不同');
+  assert.equal(new Set(headingSequences).size, 12, '12 份示例的二级标题序列必须两两不同');
+  assert.ok(firstHeadings.size >= 4, `第一节标题只有 ${firstHeadings.size} 种写法：${[...firstHeadings].join(' / ')}`);
+
+  // 确定性：不打时钟、不用随机 —— 缩略图不会每次刷新都变
+  assert.equal(sampleMarkdownForDirection(DIRECTIONS[0]), sampleMarkdownForDirection(DIRECTIONS[0]));
+});
+
+test('旧 6 个 key 仍然兼容：findDirection 认得，buildTemplate 照常工作', async () => {
+  const { findDirection, buildTemplate, mergeTemplates, buildAllTemplates } = await import('../core/resume-templates.mjs');
+
+  for (const key of ['backend', 'infra', 'llm', 'algorithm', 'frontend', 'test']) {
+    const direction = findDirection(key);
+    assert.ok(direction, `老 key ${key} 不能丢 —— templates.json 里已有用户手改内容`);
+    assert.equal(direction.key, key);
+  }
+
+  // 老 templates.json 里的手改内容仍然优先（扩方向不该覆盖用户内容）
+  const generated = buildAllTemplates(PROFILE);
+  const stored = [{ id: 'backend', markdown: '# 我手改的后端版', bullets: 37, edited: true, updatedAt: '2026-01-01T00:00:00.000Z' }];
+  const merged = mergeTemplates(stored, generated);
+  const backend = merged.find((item) => item.id === 'backend');
+  assert.equal(backend.markdown, '# 我手改的后端版');
+  assert.equal(merged.length, 12, '新增的方向也会一起生成');
+});
+
+test('resolveDirection：未知方向直接抛（写路径不许把 null 传下去）', async () => {
+  const { resolveDirection, findDirection } = await import('../core/resume-templates.mjs');
+  assert.equal(findDirection('nope'), null);
+  assert.equal(resolveDirection('backend').key, 'backend');
+  assert.throws(() => resolveDirection('nope'), /未知方向/);
+  assert.throws(() => resolveDirection(''), /未知方向/);
 });

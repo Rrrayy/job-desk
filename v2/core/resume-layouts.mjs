@@ -71,6 +71,18 @@ export function findLayout(key) {
 }
 
 /**
+ * 这个 key 认不认识（含老 key 映射）。
+ *
+ * 模板库需要区分「用户在深链/请求里写了个不存在的版式」和「老 key 正常映射」：
+ * 前者要回 `fallback: true` + 一句「版式 xxx 不认识，已回落 clean」，后者不该吓人。
+ */
+export function isKnownLayout(key) {
+  const text = String(key ?? '');
+  if (!text) return false;
+  return RESUME_LAYOUTS.some((item) => item.key === text) || Object.hasOwn(LEGACY_KEYS, text);
+}
+
+/**
  * 推荐版式：不让用户在四个版式里盲选，先替他判断。
  * 依据只有三条，都可解释：内容量、是否需要给人看、是否投递。
  */
@@ -159,14 +171,14 @@ export function parseResume(markdown) {
     const quote = /^>\s+(.*)$/.exec(line);
     if (quote) {
       if (currentItem) currentItem.meta = currentItem.meta ? `${currentItem.meta}　${quote[1].trim()}` : quote[1].trim();
-      else if (currentSection) currentSection.note = quote[1].trim();
+	  else if(currentSection) currentSection.note=[currentSection.note,quote[1].trim()].filter(Boolean).join('\n'); // 保留每个分区引用段。
       else model.subtitleLines.push(quote[1].trim());
       continue;
     }
 
     if (!model.name && !model.sections.length) model.subtitleLines.push(line);
     else if (currentItem) currentItem.meta = currentItem.meta ? `${currentItem.meta}　${line}` : line;
-    else if (currentSection) currentSection.note = currentSection.note ? `${currentSection.note}　${line}` : line;
+	else if(currentSection) currentSection.note=[currentSection.note,line].filter(Boolean).join('\n'); // 在导入表单时保留段落边界。
     else model.subtitleLines.push(line);
   }
 
@@ -518,24 +530,28 @@ function modernCss() {
 
 /* ───────────────────────────── 入口 ───────────────────────────── */
 
-export function renderLayout(model, layoutKey = 'clean', { title = '简历' } = {}) {
+/**
+ * 版式零件：把「CSS」和「body 片段」拆开返回，不拼成整份文档。
+ *
+ * 为什么需要拆开：模板库的缩略图要把同一份 CSS + body 塞进 Shadow DOM
+ * （`<style>` 在 shadow root 里生效），而整份 `<html>` 文档只能进 iframe。
+ * 拆开之后缩略图与真实导出**走同一条渲染路径**，不会出现「预览和导出的不一样」。
+ *
+ * `renderLayout` 仍然输出原来的整份文档（字节不变），它只是改为调用这个函数。
+ *
+ * @returns {{ layout: object, css: string, body: string }}
+ */
+export function renderLayoutParts(model, layoutKey = 'clean') {
   const layout = findLayout(layoutKey);
 
-  let body;
-  let css;
-  if (layout.key === 'sidebar') {
-    body = renderSidebar(model);
-    css = sidebarCss();
-  } else if (layout.key === 'modern') {
-    body = renderModern(model);
-    css = modernCss();
-  } else if (layout.key === 'onepage') {
-    body = renderClean(model, { compact: true });
-    css = cleanCss({ compact: true });
-  } else {
-    body = renderClean(model);
-    css = cleanCss();
-  }
+  if (layout.key === 'sidebar') return { layout, css: sidebarCss(), body: renderSidebar(model) };
+  if (layout.key === 'modern') return { layout, css: modernCss(), body: renderModern(model) };
+  if (layout.key === 'onepage') return { layout, css: cleanCss({ compact: true }), body: renderClean(model, { compact: true }) };
+  return { layout, css: cleanCss(), body: renderClean(model) };
+}
+
+export function renderLayout(model, layoutKey = 'clean', { title = '简历' } = {}) {
+  const { layout, css, body } = renderLayoutParts(model, layoutKey);
 
   return `<!doctype html>
 <html lang="zh-CN">

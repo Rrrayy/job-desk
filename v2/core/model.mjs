@@ -137,6 +137,12 @@ export function foldDetailed(events) {
     const app = apps.get(ev.appId);
     if (!app) continue;
 
+		if(ev.type==='resumeSnapshot'&&ev.data?.id){
+			app.resumeSnapshots??=[]; // 旧投递在没有快照时保持原结构。
+			app.resumeSnapshots.push({id:ev.data.id,title:ev.data.title,at:ev.at}); // 补传文档不重置招聘方的沉默计时。
+			continue; // 具体文档由单独接口按需读取。
+		}
+
     app.lastEventAt = ev.at;
 
     if (ev.type === 'transition') {
@@ -153,6 +159,7 @@ export function foldDetailed(events) {
       if (text) app.notes.push({ at: ev.at, text });
       continue;
     }
+
 
     if (ev.type === 'schedule') {
       const at = String(ev.data?.at ?? '');

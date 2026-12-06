@@ -20,6 +20,8 @@ import { buildAnalyzeMessages, parseAnalysis } from './core/analyze.mjs';
 import { buildResumeReviewMessages, parseResumeReview } from './core/resume-ai.mjs';
 import { buildResume, checkAts, toMarkdown, contactLine } from './core/resume.mjs';
 import { RESUME_DIRECTIONS, buildAllTemplates, buildTemplate, findDirection, mergeTemplates } from './core/resume-templates.mjs';
+import { buildGallery, buildThumb, SAMPLE_PROFILE } from './core/resume-gallery.mjs'; // 示例只使用公开的虚构资料。
+import { documentFromMarkdown, documentFromProfile, documentMarkdown, normalizeDocument, renderResumeDocument } from './core/resume-document.mjs'; // 结构化编辑与打印共用文档模型。
 import { buildJdImageMessages, buildJdTextMessages, looksLikeJd, normalizeJdText, parseJdExtract } from './core/jd-import.mjs';
 import { buildFitMessages, parseFit } from './core/resume-fit.mjs';
 import { buildReviewMessages, parseReview } from './core/review.mjs';
@@ -27,7 +29,8 @@ import { MAX_RESUMES, addResume, findResume, readMine, removeResume, updateResum
 import { importToMarkdown } from './core/resume-import.mjs';
 import { exportResume, markdownToHtml } from './core/resume-export.mjs';
 import { htmlToPdf } from './core/pdf-print.mjs';
-import { RESUME_LAYOUTS } from './core/resume-layouts.mjs';
+import { extractPdfText } from './core/pdf-text.mjs'; // 检查正式打印结果的文字层。
+import { findLayout, isKnownLayout, RESUME_LAYOUTS } from './core/resume-layouts.mjs'; // 复用版式清单与别名。
 import { createBundle, inspectBundle, restoreBundle } from './core/bundle.mjs';
 import { isTemplate, profileToText } from './core/profile.mjs';
 import { fold, canTransition, LABEL, STATES, nextStates, checkInvariants } from './core/model.mjs';
@@ -254,7 +257,14 @@ function writeDigest(dataDir, day, markdown) {
 
 function buildLeads(dataDir) {
   const { generatedAt, sources, total, leads } = readLeads(dataDir);
-  return { generatedAt, sources, total: total ?? leads.length, leads, scores: readScores(dataDir) };
+	const bodies=readJd(dataDir); // 列表只携带正文状态，按需读取实际内容。
+	return {generatedAt,sources,total:total??leads.length,leads:leads.map((lead)=>({...lead,hasJd:Boolean(String(bodies[lead.key]??lead.jd??'').trim())})),scores:readScores(dataDir)}; // 供列表筛选和详情加载。
+}
+
+function resumeSnapshot(data_dir,resume_id){
+	const resume=findResume(data_dir,String(resume_id)); // 始终从服务器本地读取已保存的版本。
+	if(!resume?.markdown.trim()) return null; // 没有正文时不能冻结投递材料。
+	return {id:newId('rs'),title:resume.title,markdown:resume.markdown,document:resume.document,layout:resume.layout,resumeId:resume.id,revision:resume.updatedAt}; // 将内容与排版一起冻结。
 }
 
 /** 画像：优先 data/profile.md，否则用一句话兜底。 */
@@ -409,7 +419,8 @@ function writeResumeReview(dataDir, value) {
   writeFileSync(join(dir, 'review.json'), `${JSON.stringify(value, null, 2)}\n`, 'utf8');
 }
 
-export function startServer({ port = 5178, logFile, dataDir }) {
+export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf }) {
+	let active_prints=0; // 每个服务实例限制浏览器打印并发。
   // 请求日志：默认关，设 JOBDESK_ACCESS_LOG=1 打开。
   // 用来回答「浏览器到底有没有访问到我」这类问题 —— 双击快捷方式时看不见屏幕，
   // 只能靠服务端有没有收到 GET / 来判断，而不是靠浏览器进程数或窗口标题。
@@ -446,6 +457,14 @@ export function startServer({ port = 5178, logFile, dataDir }) {
         json(res, 200, buildLeads(dataDir));
         return;
       }
+
+		if(req.method==='GET'&&url.pathname==='/api/leads/detail'){
+			const key=url.searchParams.get('key'); // 按唯一键读取当前岗位。
+			const lead=readLeads(dataDir).leads.find((item)=>item.key===key); // 校验该键仍在岗位池。
+			if(!lead) return json(res,404,{error:'岗位池里没有这条岗位'}); // 让过期列表可以提示刷新。
+			const jd=String(readJd(dataDir)[key]??lead.jd??'').trim(); // 正文从独立存储取回。
+			return json(res,200,{...lead,jd,hasJd:Boolean(jd)}); // 详情和岗位匹配使用同份文本。
+		}
 
       if (req.method === 'GET' && url.pathname === '/api/health') {
         const rounds = readHealth(dataDir);
@@ -531,15 +550,27 @@ export function startServer({ port = 5178, logFile, dataDir }) {
           return;
         }
         const appId = newId();
-        appendEvent(logFile, {
-          type: 'capture',
-          appId,
-          data: { company: lead.company, title: lead.title, city: lead.city, url: lead.url, channel: lead.channel, kind: lead.kind, sourceId: lead.sourceId },
-        });
-        appendEvent(logFile, { type: 'transition', appId, from: 'inbox', to: 'applied' });
+		const material=body.resumeId?resumeSnapshot(dataDir,body.resumeId):null; // 用户可选已保存的投递版本。
+		if(body.resumeId&&!material) return json(res,400,{error:'所选简历没有可保存的内容'}); // 校验失败不写入投递。
+		const at=new Date().toISOString(); // 同一批事件保持确定顺序。
+		const data={company:lead.company,title:lead.title,city:lead.city,salary:lead.salary,url:lead.url,channel:lead.channel,kind:lead.kind,sourceId:lead.sourceId}; // 同时记录已知薪资。
+		const records=[{at,type:'capture',appId,data},{at,type:'transition',appId,from:'inbox',to:'applied'}]; // 一次提交完整的已投记录。
+		if(material) records.push({at,type:'resumeSnapshot',appId,data:material}); // 将材料固定在本次投递。
+		appendEvents(logFile,records); // 不留下中间状态。
         json(res, 200, buildState(logFile));
         return;
       }
+
+		if(req.method==='POST'&&url.pathname==='/api/applications/resume'){
+			const body=await readJsonBody(req,res); // 读取用户明确选择的投递和简历。
+			if(!body) return; // 错误已由公共入口返回。
+			const app=fold(readEvents(logFile).events).find((entry)=>entry.id===body.appId); // 保证投递存在。
+			if(!app) return json(res,404,{error:'找不到这条投递'}); // 不产生悬空事件。
+			const material=resumeSnapshot(dataDir,body.resumeId); // 从已保存版本冻结一份内容。
+			if(!material) return json(res,400,{error:'请先保存有内容的简历'}); // 空白草稿无法绑定。
+			appendEvent(logFile,{type:'resumeSnapshot',appId:app.id,data:material}); // 追加历史版本，已有快照仍可回看。
+			return json(res,200,buildState(logFile)); // 用更新后的详情替换当前页面。
+		}
 
       // ── AI：状态 / 岗位分析 / 简历 ────────────────────────────────
       //
@@ -841,6 +872,92 @@ export function startServer({ port = 5178, logFile, dataDir }) {
         return;
       }
 
+      // ── 模板库：清单 / 缩略图 / 套用 ──────────────────────────────
+      //
+      // 两个 GET 是**纯读**（不落盘），写盘只发生在 POST /api/resume/apply。
+      // 老的 GET /api/resume/templates 每次都会 writeTemplates —— 那是既有行为，
+      // 本次不动，只在 README 记一笔（见 R12）。
+
+      if (req.method === 'GET' && url.pathname === '/api/resume/gallery') {
+        const profile = readProfileJson(dataDir);
+        // 只读：readTemplates 不写盘，stored 仅用于在卡片上标「你改过这份」
+        const stored = readTemplates(dataDir);
+        try {
+          const payload = buildGallery({
+            profile,
+            stored,
+            view: url.searchParams.get('view') ?? 'direction',
+            layout: url.searchParams.get('layout') ?? '',
+            withThumbs: url.searchParams.get('thumbs') !== '0',
+          });
+          json(res, 200, payload);
+        } catch (error) {
+          json(res, 400, { error: String(error?.message ?? error) });
+        }
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/resume/thumb') {
+        const mode = url.searchParams.get('mode') ?? 'sample';
+        // 只有 profile 模式才读画像：sample 模式不需要、也不该读（缩略图不许带真人信息）
+        const profile = mode === 'profile' ? readProfileJson(dataDir) : null;
+        try {
+          const payload = buildThumb({
+            direction: url.searchParams.get('direction') ?? '',
+            layout: url.searchParams.get('layout') ?? '',
+            mode,
+            profile,
+          });
+          json(res, 200, payload);
+        } catch (error) {
+          json(res, 400, { error: String(error?.message ?? error) });
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/resume/apply') {
+        const body = await readJsonBody(req, res);
+        if (!body) return;
+
+		try{
+			const direction=body.direction?findDirection(body.direction):null; // 兼容旧链接中的岗位方向。
+			if(body.direction&&!direction) throw new Error('找不到这个简历方向'); // 拒绝无效的方向值。
+			if(body.layout&&!isKnownLayout(body.layout)) throw new Error('找不到这个简历版式'); // 校验模板参数。
+			const layout=findLayout(body.layout??direction?.defaultLayout??'clean').key; // 将旧版式名转换为当前 ID。
+			const document=normalizeDocument(); // 用空白字段进入工作台。
+			if(body.preset==='project') document.sections.unshift(document.sections.splice(1,1)[0]); // 项目优先版把项目移到最前。
+			const resume=addResume(dataDir,{title:body.title??(direction?`${direction.label}简历`:'未命名简历'),document,layout,source:'template'}); // 只保存版式和空白文档。
+			json(res,200,{resume,used:readMine(dataDir).resumes.length,limit:MAX_RESUMES,warnings:[]}); // 返回新的编辑目标。
+        } catch (error) {
+          if (error?.name === 'ResumeLimitError') {
+            json(res, 409, { error: error.message, ...error.detail });
+            return;
+          }
+          json(res, 400, { error: String(error?.message ?? error) });
+        }
+        return;
+      }
+
+		if(req.method==='GET'&&url.pathname==='/api/resume/workbench/profile'){
+			const profile=readProfileJson(dataDir); // 仅在用户打开填充面板时读取档案。
+			if(!profile) return json(res,404,{error:'本机还没有可填充的求职档案，你可以直接填写简历'}); // 给出可继续编辑的路径。
+			return json(res,200,documentFromProfile(profile)); // 内容由用户勾选并确认后才进入草稿。
+		}
+
+		if(req.method==='GET'&&url.pathname==='/api/resume/workbench/paper'){
+			const id=url.searchParams.get('id'); // 已有简历使用自己的文档。
+			const resume=id?findResume(dataDir,id):null; // 未传 ID 时渲染虚构模板示例。
+			if(id&&!resume) return json(res,404,{error:'找不到这份简历'}); // 已删除的记录不显示示例替代。
+			const layout=resume?.layout??findLayout(url.searchParams.get('layout')).key; // 获取当前版式。
+			const project_indices=layout==='modern'?[4,5]:layout==='onepage'?[2,6]:[0,1]; // 每套版式用少量虚构项目展示成品效果。
+			const sample={...SAMPLE_PROFILE,headline:'软件开发工程师',projects:project_indices.map((index)=>SAMPLE_PROFILE.projects[index]),skills:SAMPLE_PROFILE.skills.slice(0,9)}; // 示例在一页里展示代表性经历。
+			const document=resume?(resume.document??documentFromMarkdown(resume.markdown)):documentFromProfile(sample); // 简历和示例各有明确的数据来源。
+			if(!resume&&url.searchParams.get('preset')==='project') document.sections.unshift(document.sections.splice(1,1)[0]); // 和项目优先版的起始顺序一致。
+			res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'}); // 不缓存含真实资料的 HTML。
+			res.end(renderResumeDocument(document,{layout,title:resume?.title??'虚构示例'})); // 交给 A4 缩略图显示。
+			return; // 结束当前请求。
+		}
+
       if (req.method === 'POST' && url.pathname === '/api/jd/import') {
         const body = await readJsonBody(req, res);
         if (!body) return;
@@ -927,6 +1044,7 @@ export function startServer({ port = 5178, logFile, dataDir }) {
             id: item.id,
             title: item.title,
             source: item.source,
+			layout:item.layout, // 列表保留已选版式。
             importedFrom: item.importedFrom,
             chars: item.markdown.length,
             createdAt: item.createdAt,
@@ -942,7 +1060,7 @@ export function startServer({ port = 5178, logFile, dataDir }) {
           json(res, 404, { error: '找不到这份简历' });
           return;
         }
-        json(res, 200, resume);
+		json(res,200,{...resume,document:resume.document??documentFromMarkdown(resume.markdown),originalMarkdown:resume.originalMarkdown??(resume.document?undefined:resume.markdown)}); // 旧档案按需载入可编辑表单和原文。
         return;
       }
 
@@ -956,6 +1074,8 @@ export function startServer({ port = 5178, logFile, dataDir }) {
             source: body.source ?? 'manual',
             importedFrom: body.importedFrom ?? '',
             layout: body.layout ?? 'classic',
+			document:body.document, // 保存新建、导入或复制的结构化内容。
+			originalMarkdown:body.originalMarkdown, // 保留旧内容或导入原文。
           });
           json(res, 200, { resume, used: readMine(dataDir).resumes.length, limit: MAX_RESUMES });
         } catch (error) {
@@ -981,10 +1101,12 @@ export function startServer({ port = 5178, logFile, dataDir }) {
             title: body.title,
             markdown: body.markdown,
             layout: body.layout,
+			document:body.document, // 更新编辑字段和排版。
+			expectedUpdatedAt:body.expectedUpdatedAt, // 校验页面打开时读到的版本。
           });
           json(res, 200, { resume, used: readMine(dataDir).resumes.length, limit: MAX_RESUMES });
         } catch (error) {
-          json(res, 400, { error: String(error?.message ?? error) });
+			json(res,error?.name==='ResumeConflictError'?409:400,{error:String(error?.message??error)}); // 告知页面保留冲突草稿。
         }
         return;
       }
@@ -1019,7 +1141,7 @@ export function startServer({ port = 5178, logFile, dataDir }) {
             return;
           }
           const result = importToMarkdown({ name, buffer });
-          json(res, 200, { ...result, name, chars: result.markdown.length });
+			json(res,200,{...result,name,chars:result.markdown.length,document:documentFromMarkdown(result.markdown)}); // 导入一次即可进入表单。
         } catch (error) {
           json(res, 400, { error: String(error?.message ?? error) });
         }
@@ -1033,22 +1155,33 @@ export function startServer({ port = 5178, logFile, dataDir }) {
         const format = String(body.format ?? 'md');
         const inlinePreview = body.inline === true;
         // 支持「导出存好的那份」或「导出当前编辑内容」
-        const resume = body.id ? findResume(dataDir, String(body.id)) : null;
-        const markdown = resume?.markdown ?? String(body.markdown ?? '');
-        if (!markdown.trim()) {
-          json(res, 400, { error: resume ? '这份简历是空的' : '没有要导出的内容' });
-          return;
-        }
-
+		const saved_snapshot=body.snapshotId?readEvents(logFile).events.find((event)=>event.type==='resumeSnapshot'&&event.appId===body.appId&&event.data?.id===body.snapshotId):null; // 只在目标投递下查找历史材料。
+		const resume=body.snapshotId?saved_snapshot?.data:body.id?findResume(dataDir,String(body.id)):null; // 复用正式导出路径处理历史版本。
         try {
+			if((body.id||body.snapshotId)&&!resume) return json(res,404,{error:'找不到这份简历'}); // 避免用其他内容替代不存在的档案。
+			const document=!body.snapshotId&&body.document!==undefined?normalizeDocument(body.document):resume?.document; // 历史版本只能使用其冻结的内容。
+			const markdown=document?documentMarkdown(document):(resume?.markdown??String(body.markdown??'')); // 旧档案继续支持 Markdown。
+			if(!markdown.trim()&&!(document&&format==='html'&&inlinePreview)) return json(res,400,{error:'请先填写简历内容'}); // 空草稿可以预览。
           const layout = resume?.layout ?? body.layout ?? 'classic';
-          if (format === 'pdf') {
-            const html = markdownToHtml(markdown, { title: resume?.title ?? '简历', layout });
-            const pdf = htmlToPdf(html);
-            binary(res, 200, pdf, { mime: 'application/pdf', filename: `${resume?.title ?? '简历'}.pdf` });
-            return;
-          }
-          const out = exportResume(markdown, format, { title: resume?.title ?? '简历', layout });
+			const title=resume?.title??String(body.title??'简历'); // 正式导出使用当前档案标题。
+		if(format==='pdf'||format==='check'){
+			if(active_prints>=2) return json(res,429,{error:'当前有两份简历正在打印，请稍后重试'}); // 防止并发启动过多浏览器。
+			const cancellation=new AbortController(); // 客户端断开时取消该打印。
+			const cancel=()=>cancellation.abort(); // 绑定本次 HTTP 响应的生命周期。
+			res.once('close',cancel); // 响应中途关闭时触发取消。
+			active_prints++; // 取得一个并发名额。
+			try{
+			const html=document?renderResumeDocument(document,{title,layout}):markdownToHtml(markdown,{title,layout}); // 和预览共用同一套结构化渲染。
+				const pdf=await printPdf(html,{signal:cancellation.signal}); // 其他页面和自动保存仍能响应。
+				if(res.destroyed) return; // 客户端离开后不再回写。
+				if(format==='check') return json(res,200,extractPdfText(pdf)); // 返回本机提取到的原始阅读顺序。
+				return binary(res,200,pdf,{mime:'application/pdf',filename:title+'.pdf'}); // 发送生成的投递文件。
+			}finally{
+				active_prints--; // 任何结果都释放并发名额。
+				res.off('close',cancel); // 清理本次监听器。
+			}
+		}
+			const out=document&&format==='html'?{buffer:Buffer.from(renderResumeDocument(document,{title,layout}),'utf8'),mime:'text/html; charset=utf-8',ext:'html'}:exportResume(markdown,format,{title,layout}); // Word 和 Markdown 继续走原导出器。
           if (inlinePreview && format === 'html') {
             res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
             res.end(out.buffer);
@@ -1056,7 +1189,7 @@ export function startServer({ port = 5178, logFile, dataDir }) {
           }
           binary(res, 200, out.buffer, { mime: out.mime, filename: `${resume?.title ?? '简历'}.${out.ext}` });
         } catch (error) {
-          json(res, 400, { error: String(error?.message ?? error) });
+			if(!res.destroyed) json(res,400,{error:String(error?.message??error)}); // 已断开的客户端无需响应。
         }
         return;
       }
@@ -1117,12 +1250,13 @@ export function startServer({ port = 5178, logFile, dataDir }) {
           return;
         }
 
-        const templates = readTemplates(dataDir);
-        const picked = templates.find((item) => item.id === String(body.id ?? ''));
+		const mine=body.resumeId?findResume(dataDir,String(body.resumeId)):null; // 新入口诊断选定的投递档案。
+		const picked=body.resumeId?(mine&&{...mine,name:mine.title}):readTemplates(dataDir).find((item)=>item.id===String(body.id??'')); // 旧调用仍可按方向模板 ID 诊断。
         if (!picked) {
-          json(res, 404, { error: '找不到这份简历模板：先在简历页生成一次' });
+			json(res,404,{error:'找不到选中的简历'}); // 已删除的档案需要重新选择。
           return;
         }
+		if(!picked.markdown.trim()) return json(res,400,{error:'请先填写并保存这份简历'}); // 空白草稿不能用于匹配。
 
         const config = loadAiConfig(dataDir);
         if (!config) {
@@ -1143,7 +1277,7 @@ export function startServer({ port = 5178, logFile, dataDir }) {
           try {
             const reviewContent = await chat(
               config,
-              buildReviewMessages({ kind: 'fit', draft: fit, jd, profile: profileText(dataDir), resumeMarkdown: picked.markdown }),
+              buildReviewMessages({ kind: 'fit', draft: fit, jd, profile: mine ? '' : profileText(dataDir), resumeMarkdown: picked.markdown }),
               { json: true },
             );
             review = parseReview(reviewContent);
@@ -1160,6 +1294,7 @@ export function startServer({ port = 5178, logFile, dataDir }) {
             at: new Date().toISOString(),
             model: config.model,
             jdChars: jd.length,
+			resumeUpdatedAt:mine?.updatedAt, // 复制建议前验证诊断使用的简历版本。
           });
         } catch (error) {
           json(res, 400, { error: error instanceof AiError ? error.message : String(error?.message ?? error) });

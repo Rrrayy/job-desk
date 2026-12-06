@@ -22,6 +22,8 @@ import { parseList as parseMokaFixture } from '../sources/moka.mjs';
 import { PROFILE_TEMPLATE, checkContact, isTemplate, profileToText } from '../core/profile.mjs';
 import { describeMatch, matchJd } from '../core/match.mjs';
 import { buildResume, checkAts, formatAts, toHtml, toMarkdown } from '../core/resume.mjs';
+import { addResume } from '../core/resume-store.mjs'; // 演示模式生成一份可编辑的虚构简历。
+import package_info from '../package.json' with { type: 'json' }; // CLI 和发布包使用同一版本号。
 import { createBackup, listBackups, restoreBackup, verifyBackup } from '../store/backup.mjs';
 import { createBundle, inspectBundle, restoreBundle } from '../core/bundle.mjs';
 import { buildDigest } from '../core/digest.mjs';
@@ -937,8 +939,8 @@ function cmdDemo() {
 
   // 岗位池：全部虚构，不掺任何真实公司。演示要能看出结构，但不能让人误以为是真的在招。
   const demoLeads = [
-    { company: '云栖数据', title: '后端开发实习生（基础架构）', city: '杭州', salary: '300-400/天', kind: 'intern' },
-    { company: '北辰科技', title: 'C++ 服务端实习生', city: '上海', salary: '250-350/天', kind: 'intern' },
+		{company:'云栖数据',title:'后端开发实习生（基础架构）',city:'杭州',salary:'300-400/天',kind:'intern',jd:'岗位职责：参与检索服务、接口设计与日志分析。任职要求：熟悉 Node.js 或 Python，了解数据库索引，有可演示的个人项目。'}, // 演示有正文的岗位。
+		{company:'北辰科技',title:'C++ 服务端实习生',city:'上海',salary:'250-350/天',kind:'intern',jd:'岗位职责：协助维护服务端和编写测试。任职要求：熟悉 C++ 基础，了解计算机网络或 Linux。'}, // 保留可对照的第二份正文。
     { company: '青禾网络', title: '高性能计算实习生', city: '南京', salary: '200/天', kind: 'intern' },
     { company: '星野智能', title: '推理引擎实习生', city: '北京', salary: '', kind: 'intern' },
     { company: '南风软件', title: '中间件研发（2028 届校招）', city: '南京', salary: '18-25K/月', kind: 'campus' },
@@ -954,6 +956,14 @@ function cmdDemo() {
     ...item,
   }));
   commitScan(dir, demoLeads, { now: new Date().toISOString() });
+	const demo_resume=addResume(dir,{title:'后端实习 · 演示简历',layout:'clean',document:{ // 在隔离数据目录添加示例。
+		personal:{name:'示例同学',target:'后端开发实习生',email:'demo@example.com',city:'南京'}, // 虚构联系资料。
+		sections:[
+			{title:'项目经历',items:[{title:'岗位检索与提醒平台',meta:'Node.js / SQLite',details:'实现职位搜索、去重与收藏。\n为筛选和去重规则编写回归测试。'}]}, // 可在工作台打开预览。
+			{title:'教育背景',items:[{title:'示例大学',meta:'软件工程 · 本科'}]}, // 使用虚构学校。
+		],
+	}}); // 通过正式档案存储生成。
+	appendEvent(file,{type:'resumeSnapshot',appId:'a_demo01',data:{...demo_resume,id:'rs_demo01',resumeId:demo_resume.id,revision:demo_resume.updatedAt}},day(18)); // 看板里可演示历史版本。
   console.log(dim(`演示岗位池 ${demoLeads.length} 条（全部虚构，不是真实在招岗位）`));
 
   console.log(green(`\n演示数据已写入 ${file}`));
@@ -2049,6 +2059,10 @@ const COMMANDS = {
 async function main() {
   const argv = process.argv.slice(2);
   const command = argv[0];
+	if(command==='--version'||command==='-v'){
+		console.log(package_info.version); // 便携包验收可直接查询版本。
+		return; // 版本命令不读写应用数据。
+	}
 
   if (!command || command === '--help' || command === '-h') {
     console.log(`jobdesk —— 把投递当事件流管

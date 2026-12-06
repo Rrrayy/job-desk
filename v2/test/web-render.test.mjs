@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { useDom } from './dom-shim.mjs';
+import { documentFromMarkdown, normalizeDocument } from '../core/resume-document.mjs';
 
 /**
  * 网页渲染层的测试。
@@ -89,6 +90,12 @@ async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [
       throw new TypeError('Failed to fetch');
     }
 
+	if(path==='/api/resume/apply'){
+		return {ok:true,status:200,json:async()=>({resume:{id:'r_new',title:'未命名简历',document:normalizeDocument(),layout:'modern'},used:1,limit:20})}; // 模拟空白套版。
+	}
+	if(path==='/api/resume/export'){
+		return {ok:true,status:200,text:async()=>'<html><body>A4</body></html>'}; // 模拟服务端生成的同源排版。
+	}
     const body = path.includes('/api/state')
       ? { ...STATE, ...state }
       : path.includes('/api/leads')
@@ -96,7 +103,7 @@ async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [
         : path.includes('/api/ai')
           ? (ai ?? { configured: false, model: '', hasKey: false, profileReady: true })
           : path.includes('/api/resume/mine/one')
-            ? (mineOne ?? { id: 'r1', title: '后端版', markdown: '# 后端版' })
+            ? (mineOne ? { ...mineOne, document: documentFromMarkdown(mineOne.markdown), originalMarkdown: mineOne.markdown } : { document: normalizeDocument(), id: 'r1', title: '后端版', markdown: '# 后端版' })
             : path.includes('/api/resume/mine')
               ? (mine ?? { limit: 5, used: 0, resumes: [] })
               : path.includes('/api/resume/templates')
@@ -154,6 +161,22 @@ async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [
   }
 
   return { dom, calls, root: dom.root() };
+}
+
+/**
+ * 等到条件成立（默认 3s 上限，20ms 轮询）。
+ *
+ * 为什么不能写死 `await sleep(120)`：模板库的搜索是 120ms 防抖，
+ * 「等 200ms 再断言」在机器一忙时就不够用 —— 那是**靠机器速度**的断言，全量并行时会抖。
+ * 这里改为等到状态真的变了再断言，断言本身一字不改（强度不变），只是不再赌时间。
+ */
+async function waitFor(predicate, { timeout = 3000, interval = 20, what = '条件' } = {}) {
+  const started = Date.now();
+  for (;;) {
+    if (predicate()) return;
+    if (Date.now() - started > timeout) throw new Error(`等待「${what}」超时（${timeout}ms）`);
+    await new Promise((resolve) => setTimeout(resolve, interval));
+  }
 }
 
 test('首屏能渲染，且没有抛异常', async () => {
@@ -616,65 +639,43 @@ test('自动重连：一直不通时横幅保留，但不会把页面弄崩', as
   dom.cleanup();
 });
 
-test('简历页：没配模型时给引导，而不是报错', async () => {
-  const { root, dom } = await loadApp({ view: 'resume', ai: { configured: false, model: '', hasKey: false, profileReady: true } });
-
-  const text = root.textContent;
-  assert.match(text, /还没接上模型/, '要有引导，不是红字报错');
-  assert.match(text, /jobdesk ai --preset/, '要给出可照做的命令');
-  assert.match(text, /本地生成/, '要说清不配模型也能用');
-  dom.cleanup();
+test('简历首页可离线使用，岗位匹配页才显示模型引导',async()=>{
+	const {root,dom,calls}=await loadApp({view:'resume'}); // 以未配置模型的用户身份打开。
+	assert.match(root.textContent,/我的简历/); // 默认先看到简历档案。
+	assert.doesNotMatch(root.textContent,/还没接上模型/); // 新建和编辑无需模型。
+	root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='岗位匹配')[0].click(); // 主动进入 JD 工具。
+	await new Promise((resolve)=>setTimeout(resolve,40)); // 等待模型状态。
+	assert.match(root.textContent,/还没接上模型/); // 仅这里显示接入引导。
+	assert.equal(calls.some((call)=>call.url.includes('/api/resume/templates')),false); // 不触发生成方向模板的旧接口。
+	dom.cleanup(); // 恢复全局 DOM。
 });
 
-test('简历页：展示固定的方向模板，而不是按岗位增殖', async () => {
-  const { root, dom } = await loadApp({
-    view: 'resume',
-    ai: { configured: true, model: 'deepseek-chat', hasKey: true, profileReady: true },
-  });
-
-  const text = root.textContent;
-  assert.match(text, /方向简历/);
-  assert.match(text, /后端 \/ 服务端/, '要列出方向模板');
-  assert.match(text, /前端 \/ 全栈/);
-  assert.match(text, /不按岗位增殖/, '要说明为什么不按岗位生成');
-  // 默认预览第一份
-  assert.match(text, /连接池/, '默认预览第一份的正文');
-  dom.cleanup();
-});
-
-test('简历页：模板可以编辑并保存', async () => {
-  const { root, dom, calls } = await loadApp({
-    view: 'resume',
-    ai: { configured: true, model: 'deepseek-chat', hasKey: true, profileReady: true },
-  });
-
-  const edit = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === '编辑')[0];
-  assert.ok(edit, '要有编辑按钮');
-  edit.click();
-  await new Promise((resolve) => setTimeout(resolve, 30));
-
-  const textarea = root.findAll((node) => node.tagName === 'TEXTAREA')[0];
-  assert.ok(textarea, '编辑态要有输入框');
-  textarea.value = '# 我改过的内容';
-  textarea.fire('input');
-
-  const save = root.findAll((node) => node.tagName === 'BUTTON' && node.textContent === '保存')[0];
-  assert.ok(save, '要有保存按钮');
-  save.click();
-  await new Promise((resolve) => setTimeout(resolve, 50));
-
-  const posted = calls.find((call) => String(call.url).includes('/api/resume/templates') && call.init?.method === 'POST');
-  assert.ok(posted, '保存要发 POST');
-  assert.match(String(posted.init.body), /我改过的内容/);
-  dom.cleanup();
+test('无画像也能挑选三个版式并打开空白文档',async()=>{
+	const {root,dom,calls}=await loadApp({view:'resume',ai:{configured:false,profileReady:false}}); // 无真实资料的新用户。
+	root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='选模板')[0].click(); // 打开版式页。
+	await new Promise((resolve)=>setTimeout(resolve,30)); // 等待页面重绘。
+	assert.equal(root.byClass('resume-library-card').length,3); // 三个起始版式各显示一次。
+	assert.match(root.textContent,/虚构示例/); // 说明缩略图的数据来源。
+	const [first,project]=root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='使用此版式'); // 取得版式按钮。
+	assert.equal(first.getAttribute('disabled'),null); // 空白套版无需画像。
+	project.click(); // 用项目优先版创建简历。
+	await new Promise((resolve)=>setTimeout(resolve,50)); // 等待创建并进入工作台。
+	const request=calls.find((call)=>call.url==='/api/resume/apply'); // 读取浏览器实际发送的请求。
+	assert.deepEqual(JSON.parse(request.init.body),{layout:'modern',preset:'project'}); // 只提交版式。
+	assert.ok(root.byClass('resume-studio').length); // 独立表单编辑器已打开。
+	assert.equal(calls.some((call)=>call.url.includes('/workbench/profile')),false); // 用户未选择填充时不读取档案。
+	dom.cleanup(); // 恢复全局 DOM。
 });
 
 test('简历页：导入 JD 后能做「简历 vs JD」诊断，显示适合/补强/风险/改法', async () => {
-  const { root, dom } = await loadApp({
+  const { root, dom, calls } = await loadApp({
     view: 'resume',
+    mine: {limit:20,used:1,resumes:[{id:'backend',title:'后端投递版',chars:200}]},
     ai: { configured: true, model: 'deepseek-chat', hasKey: true, profileReady: true },
   });
 
+  root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='岗位匹配')[0].click();
+  await new Promise((resolve)=>setTimeout(resolve,30));
   // 粘贴 JD
   const textarea = root.findAll((node) => node.tagName === 'TEXTAREA')[0];
   assert.ok(textarea, '要有粘贴框');
@@ -694,6 +695,7 @@ test('简历页：导入 JD 后能做「简历 vs JD」诊断，显示适合/补
   runFit.click();
   await new Promise((resolve) => setTimeout(resolve, 60));
 
+  assert.equal(JSON.parse(calls.find((call)=>call.url==='/api/resume/fit').init.body).resumeId,'backend');
   const text = root.textContent;
   assert.match(text, /这条别投/, '要给出结论');
   assert.match(text, /已经能打的点/, '适合的点');
@@ -760,40 +762,6 @@ test('岗位池页：方向与城市下拉框从数据里生成', async () => {
   const directionSelect = selects[0];
   const labels = directionSelect.children.map((option) => option.textContent);
   assert.ok(labels.some((text) => text.includes('后端')), `方向选项应含「后端」，实际：${labels.join('/')}`);
-  dom.cleanup();
-});
-test('简历页：方向模板显示相关性与「没料」警告', async () => {
-  const { root, dom } = await loadApp({
-    view: 'resume',
-    ai: { configured: true, model: 'deepseek-chat', hasKey: true, profileReady: true },
-    templates: {
-      profileReady: true,
-      templates: [
-        { id: 'backend', name: '后端 / 服务端', markdown: '# 甲 · 后端 / 服务端', bullets: 3, edited: false, relevance: { hits: 5, total: 13, words: ['C++'] }, notice: '' },
-        { id: 'frontend', name: '前端 / 全栈', markdown: '# 甲 · 前端 / 全栈', bullets: 1, edited: false, relevance: { hits: 0, total: 9, words: [] }, notice: '画像里没有「前端 / 全栈」相关的内容，这份模板基本等于通用版 —— 别拿它去投这个方向。' },
-      ],
-    },
-  });
-
-  const text = root.textContent;
-  assert.match(text, /相关 5\/13/, '要显示方向相关性');
-  assert.match(text, /相关 0\/9/);
-  dom.cleanup();
-});
-
-test('简历页：选中没料的方向时，预览上方要出现警告', async () => {
-  const { root, dom } = await loadApp({
-    view: 'resume',
-    ai: { configured: true, model: 'deepseek-chat', hasKey: true, profileReady: true },
-    templates: {
-      profileReady: true,
-      templates: [
-        { id: 'frontend', name: '前端 / 全栈', markdown: '# 甲 · 前端 / 全栈', bullets: 1, edited: false, relevance: { hits: 0, total: 9, words: [] }, notice: '画像里没有「前端 / 全栈」相关的内容，这份模板基本等于通用版 —— 别拿它去投这个方向。' },
-      ],
-    },
-  });
-
-  assert.match(root.textContent, /别拿它去投这个方向/, '警告要显示在预览上方');
   dom.cleanup();
 });
 test('刷新后回到原来那一页：地址栏有 #/jobs 就直接渲染岗位池', async () => {
@@ -951,8 +919,7 @@ test('简历页：我的简历显示数量与上限，到顶时给出提示', as
   const text = root.textContent;
   assert.match(text, /我的简历/, '要有「我的简历」区');
   assert.match(text, /5 \/ 5/, '要显示已用 / 上限');
-  assert.match(text, /最多 5 份/, '要说清上限');
-  assert.match(text, /已到上限/, '到顶时要提示');
+  assert.match(text, /简历已达上限/, '到顶时要提示');
   dom.cleanup();
 });
 
@@ -963,7 +930,7 @@ test('简历页：空列表时给导出/导入入口，不显示空表格', asyn
     mine: { limit: 5, used: 0, resumes: [] },
   });
 
-  assert.match(root.textContent, /还没有简历/);
+  assert.match(root.textContent, /开始做第一份简历/);
   assert.ok(root.findAll((node) => node.textContent.includes('导入文件')).length > 0);
   assert.ok(root.findAll((node) => node.textContent.includes('新建空白')).length > 0);
   dom.cleanup();
@@ -985,7 +952,7 @@ test('简历页：点「编辑」会拉取正文并打开编辑器', async () =>
   assert.ok(calls.some((call) => String(call.url).includes('/api/resume/mine/one')), '要按 id 取正文');
   const textarea = root.findAll((node) => node.tagName === 'TEXTAREA')[0];
   assert.ok(textarea, '要有编辑框');
-  assert.match(String(textarea.value ?? ''), /一条经历/);
+  assert.match(root.textContent, /一条经历/);
   dom.cleanup();
 });
 test('岗位分析：独立评审的意见要显示出来（没依据 / 越界 / 漏掉）', async () => {
@@ -1059,3 +1026,4 @@ test('首次使用：已有数据时不打扰', async () => {
   assert.doesNotMatch(root.textContent, /第一次用/, '有数据就不该出现引导');
   dom.cleanup();
 });
+/* ------------------------- 模板库（简历页） ------------------------- */

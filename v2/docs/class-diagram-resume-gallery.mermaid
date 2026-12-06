@@ -1,0 +1,133 @@
+%% 简历模板库（Resume Gallery）类图 —— v3.2 设计稿
+%% 对应 docs/DESIGN-resume-gallery.md §9
+classDiagram
+  class ResumeDirection {
+    +string key
+    +string family
+    +number order
+    +string label
+    +string short
+    +string probe
+    +string target
+    +string focus
+    +string keywords
+    +string[] terms
+    +string[] mustStack
+    +string[] sections
+    +object sectionTitles
+    +string summaryLine
+    +string[] searchTags
+    +string defaultLayout
+    +resolveDirection(key) ResumeDirection
+    +structuralSignature() string
+  }
+
+  class DirectionFamily {
+    +string key
+    +string label
+    +string defaultLayout
+    +string[] fallbackSections
+  }
+
+  class SampleProfile {
+    +string name
+    +Contact contact
+    +string[] skills
+    +Project[] projects
+    +Internship[] internships
+    +Award[] awards
+    +sampleMarkdownForDirection(direction) string
+  }
+
+  class ResumeTemplate {
+    +string id
+    +string direction
+    +string name
+    +string target
+    +string markdown
+    +number bullets
+    +object relevance
+    +string notice
+    +boolean edited
+    +boolean stale
+    +buildTemplate(profile, directionKey) ResumeTemplate
+    +buildAllTemplates(profile) ResumeTemplate[]
+    +mergeTemplates(existing, generated) ResumeTemplate[]
+  }
+
+  class ResumeRender {
+    +Layout[] RESUME_LAYOUTS
+    +object parseResume(markdown) ResumeModel
+    +object renderLayoutParts(model, layoutKey) RenderParts
+    +string renderLayout(model, layoutKey, title) string
+    +object recommendLayout(model) LayoutPick
+    +Layout findLayout(key) Layout
+  }
+
+  class GalleryService {
+    +object buildGallery(input) GalleryPayload
+    +object buildThumb(input) ThumbPayload
+    +object applyTemplate(input) ApplyPayload
+  }
+
+  class GalleryPayload {
+    +boolean profileReady
+    +string view
+    +DirectionCard[] directions
+    +Layout[] layouts
+    +Map~string,Thumb~ thumbs
+  }
+
+  class DirectionCard {
+    +string id
+    +string key
+    +string label
+    +string short
+    +string probe
+    +string target
+    +string layout
+    +string[] layouts
+    +object readiness
+    +object stored
+  }
+
+  class ThumbPayload {
+    +string direction
+    +string layout
+    +string mode
+    +string html
+    +object meta
+    +boolean fallback
+  }
+
+  class ResumeStore {
+    +number MAX_RESUMES
+    +readMine(dataDir) Store
+    +addResume(dataDir, input) Resume
+    +updateResume(dataDir, id, patch) Resume
+    +removeResume(dataDir, id) Resume
+    +findResume(dataDir, id) Resume
+  }
+
+  class Server {
+    +startServer(opts) ServerHandle
+    +getGallery()
+    +getThumb()
+    +postApply()
+    +templates()
+  }
+
+  ResumeDirection --> DirectionFamily : family 分组（不继承内容）
+  ResumeDirection --> SampleProfile : 缩略图内容来源
+  SampleProfile --> ResumeRender : renderDirectionResume → parseResume
+  ResumeTemplate --> ResumeRender : markdown 由 renderDirectionResume 产出
+  GalleryService --> ResumeDirection : 读 12 个方向
+  GalleryService --> SampleProfile : mode=sample
+  GalleryService --> ResumeTemplate : readiness / stored
+  GalleryService --> ResumeRender : renderLayoutParts
+  GalleryService --> GalleryPayload : 产出
+  GalleryPayload --> DirectionCard
+  GalleryPayload --> ThumbPayload
+  Server --> GalleryService
+  Server --> ResumeStore : apply 唯一写入口
+  Server --> ResumeDirection : /api/resume/templates

@@ -1470,20 +1470,6 @@ dialog menu {
 .ats-name { color: var(--ink); }
 .ats-fix { color: var(--ink-3); font-size: var(--t-xs); }
 
-.resume-preview {
-  margin: 0;
-  padding: 16px 18px;
-  background: var(--paper);
-  border: 1px solid var(--rule);
-  font-family: var(--sans);
-  font-size: var(--t-sm);
-  line-height: 1.75;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 520px;
-  overflow: auto;
-}
-
 .ai-summary {
   font-family: var(--serif);
   font-size: var(--t-base);
@@ -1518,44 +1504,6 @@ dialog menu {
   white-space: pre-wrap;
   word-break: break-word;
 }
-
-/* 方向模板列表：像一份清单，不像卡片 */
-.tpl-list { border-top: 1px solid var(--rule); margin: 12px 0 14px; }
-.tpl-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 8px 4px;
-  border-bottom: 1px solid var(--rule-soft);
-  transition: background var(--t-fast);
-}
-.tpl-row:hover { background: var(--paper-sunk); }
-.tpl-row.is-active { background: var(--paper-sunk); box-shadow: inset 2px 0 0 var(--seal); }
-.tpl-name { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
-.tpl-name b { font-size: var(--t-md); font-weight: 560; color: var(--ink); }
-.tpl-meta {
-  font-size: var(--t-xs);
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-/* 编辑器 */
-.tpl-editor { display: grid; gap: 10px; }
-.tpl-textarea {
-  width: 100%;
-  min-height: 380px;
-  padding: 14px 16px;
-  background: var(--paper);
-  border: 1px solid var(--rule-strong);
-  border-radius: var(--r);
-  color: var(--ink);
-  font-family: var(--sans);
-  font-size: var(--t-sm);
-  line-height: 1.7;
-  resize: vertical;
-}
-.tpl-textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 
 /* JD 输入 */
 .jd-textarea {
@@ -1704,37 +1652,6 @@ dialog menu {
     transition-duration: 0.001ms !important;
   }
 }
-/* 我的简历：列表 + 编辑器 */
-.mine-list { border-top: 1px solid var(--rule); margin: 10px 0 12px; }
-.mine-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  flex-wrap: wrap;
-  padding: 8px 4px;
-  border-bottom: 1px solid var(--rule-soft);
-}
-.mine-name { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.mine-name b { font-size: var(--t-md); font-weight: 560; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mine-meta { font-size: var(--t-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.mine-export { padding: 2px 6px; font-size: var(--t-xs); }
-
-.mine-editor { display: grid; gap: 10px; margin-top: 12px; }
-.mine-textarea {
-  width: 100%;
-  min-height: 420px;
-  padding: 14px 16px;
-  background: var(--paper);
-  border: 1px solid var(--rule-strong);
-  border-radius: var(--r);
-  color: var(--ink);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: var(--t-sm);
-  line-height: 1.75;
-  resize: vertical;
-}
-.mine-textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
-.btn.is-disabled { opacity: 0.5; pointer-events: none; }
 /* 独立评审：像批注一样挂在结论下面，和主结论视觉上区分开 */
 .review-block {
   margin-top: 10px;
@@ -1785,11 +1702,73 @@ dialog menu {
 .onboard-body b { font-size: var(--t-md); }
 .onboard-body p { margin-top: 2px; }
 .onboard .btn { flex: none; }
-/* 简历预览：按 A4 比例放进编辑器里 */
-.mine-preview { margin: 10px 0 4px; }
-.mine-frame {
-  width: 100%;
-  height: 620px;
-  border: 1px solid var(--rule-strong);
-  background: #fff;
+/* 简历工作台沿用台账纸色，预览区使用白纸与冷绿色底。 */
+.resume-view-nav,
+.resume-module-nav { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:16px; } /* 用同一套开关显示所在页面和模块。 */
+.resume-view-nav { border-bottom:1px solid var(--rule); padding-bottom:8px; } /* 标出简历下的两个入口。 */
+.resume-module { padding:6px 10px; border:1px solid transparent; background:transparent; color:var(--ink-2); cursor:pointer; font:inherit; } /* 保持小面板的键盘可操作性。 */
+.resume-module[aria-pressed="true"] { border-color:var(--rule-strong); background:var(--paper-sunk); color:var(--ink); font-weight:650; } /* 强调当前项。 */
+.resume-library-head,
+.resume-studio-bar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:18px; } /* 主任务入口与当前标题同排。 */
+.resume-library-head h2 { font:600 25px/1.3 var(--serif); } /* 与台账标题系统一致。 */
+.resume-library-head p,
+.resume-card-body p,
+.resume-card-body time { color:var(--ink-2); font-size:var(--t-sm); } /* 保持时间与说明信息可读。 */
+.resume-cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(245px,100%),1fr)); gap:16px; align-items:start; } /* 纸面卡片按宽度自动换行。 */
+.resume-library-card { border:1px solid var(--rule); min-width:0; overflow:hidden; background:var(--paper); } /* 让每份简历有清楚的可点击范围。 */
+.resume-card-body { display:grid; padding:12px; gap:5px; overflow-wrap:anywhere; } /* 给标题、更新时间和操作保留可读间隙。 */
+.resume-card-body .toolbar { flex-wrap:wrap; } /* 极窄空间时允许操作换行。 */
+.resume-thumb-button { display:block; appearance:none; border:0; padding:0; background:none; cursor:pointer; width:100%; } /* 纸面缩略区整体打开编辑。 */
+.resume-thumb { position:relative; height:305px; display:grid; place-items:center; background:var(--paper-deep); overflow:hidden; } /* 为真实纸面预留足够高度。 */
+.resume-thumb iframe { display:block; width:794px; height:1123px; border:0; box-shadow:0 8px 28px #172d2630; zoom:.25; pointer-events:none; background:white; } /* 按 A4 比例缩小首张纸。 */
+.resume-empty { padding:36px 20px; border:1px dashed var(--rule-strong); color:var(--ink-2); } /* 让空列表和已存在的卡片区别清楚。 */
+.resume-empty h3 { margin-bottom:6px; color:var(--ink); } /* 强调开始动作。 */
+.resume-import { position:relative; overflow:hidden; } /* 文件输入覆盖整个按钮区域。 */
+.resume-import input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; } /* 保留原生键盘文件选择。 */
+.resume-studio-bar { justify-content:flex-start; padding-bottom:12px; border-bottom:1px solid var(--rule); } /* 编辑页顶部始终可找到保存与导出。 */
+.resume-studio-bar > .resume-field { flex:1 1 180px; } /* 优先给简历标题留出宽度。 */
+.resume-save-status { color:var(--ink-2); font-size:var(--t-sm); } /* 将失败与成功状态靠近保存按钮。 */
+.resume-studio-bar [hidden] { display:none; } /* 保存正常时隐藏副本恢复入口。 */
+.resume-studio-grid { display:grid; grid-template-columns:minmax(285px,.75fr) minmax(0,1.25fr); gap:20px; align-items:start; } /* 为白纸预览保留较大的列宽。 */
+.resume-form-pane { min-width:0; border:1px solid var(--rule); padding:16px; background:var(--paper); } /* 正文表单沿用台账底色。 */
+.resume-form-tools { flex-wrap:wrap; margin-bottom:12px; } /* 工具入口在窄屏可换行。 */
+.resume-fields,
+.resume-entry { display:grid; gap:10px; } /* 为当前模块提供紧凑而明确的节奏。 */
+.resume-fields .toolbar { flex-wrap:wrap; } /* 长操作名称不会撑宽编辑列。 */
+.resume-entry { min-width:0; margin:0; padding:12px; border:1px solid var(--rule); } /* 项目、教育和实习都使用条目分组。 */
+.resume-entry legend { padding:0 5px; font-size:var(--t-sm); color:var(--ink-2); } /* 让重复字段有可访问的上下文。 */
+.resume-field { display:grid; gap:3px; min-width:0; font-size:var(--t-sm); color:var(--ink-2); } /* 保持标签与输入同行为。 */
+.resume-field :is(input,textarea,select) { width:100%; min-width:0; } /* 防止长字段撑出列。 */
+.mine-textarea { min-height:78px; padding:8px; background:var(--paper); border:1px solid var(--rule-strong); color:var(--ink); font:inherit; resize:vertical; } /* 用正文样式填写经历。 */
+.mine-export { padding:2px 6px; font-size:var(--t-xs); } /* 保持卡片操作区紧凑。 */
+.btn.is-disabled { opacity:.5; pointer-events:none; } /* 保留文件选择按钮的禁用显示。 */
+.resume-profile,
+.resume-original { margin:12px 0; padding:10px; border:1px solid var(--rule); background:var(--paper-sunk); } /* 给资料核对和原文独立区域。 */
+.resume-original pre,
+.resume-profile-option p { white-space:pre-wrap; overflow-wrap:anywhere; } /* 长链接和多行资料照常换行。 */
+.resume-profile-option { display:flex; align-items:start; gap:8px; margin:8px 0; } /* 明确勾选与资料的对应关系。 */
+.resume-profile-option p { margin:2px 0; color:var(--ink-2); } /* 在确认前读到实际将导入的值。 */
+.resume-import-review { margin-bottom:18px; } /* 导入核对区与档案卡片分隔。 */
+.resume-import-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:12px 0; } /* 并排核对原文与提取结果。 */
+.resume-import-columns pre,.resume-original pre { max-height:270px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; } /* 长文档在面板内滚动。 */
+.resume-mobile-mode { display:none; } /* 桌面可同时使用编辑区与纸面。 */
+.resume-preview-pane { min-width:0; padding:12px; background:var(--paper-sunk); border:1px solid var(--rule); } /* 在台账中形成独立的纸面空间。 */
+.resume-paper-tools { display:flex; gap:8px; flex-wrap:wrap; align-items:end; padding-bottom:10px; } /* 把紧凑的排版控件放在纸面上方。 */
+.resume-paper-tools input { max-width:78px; } /* 给纸张保留横向空间。 */
+.resume-live-paper { min-width:0; height:clamp(410px,calc(100dvh - 270px),1180px); display:flex; align-items:start; justify-content:center; overflow:hidden; background:#dce5e0; padding:10px 0; } /* 多页在固定视口内滚动。 */
+.resume-live-frame { display:block; width:811px; max-width:none; height:1160px; flex:none; border:0; } /* 给纸张和滚动条预留空间。 */
+.resume-studio :focus-visible,
+.resume-library :focus-visible,
+.resume-view-nav :focus-visible,
+.resume-import:focus-within { outline:2px solid var(--ink); outline-offset:2px; } /* 键盘操作时清楚标示焦点。 */
+@media (max-width:1000px) { /* 空间不足时采用上下编辑与预览。 */
+	.resume-studio-grid { grid-template-columns:minmax(0,1fr); } /* 小屏避免强行压缩输入列。 */
+	.resume-mobile-mode { display:flex; gap:6px; margin-bottom:12px; } /* 预览切换始终在编辑区上方。 */
+	.resume-studio:not(.resume-mobile-preview) .resume-preview-pane,
+	.resume-mobile-preview .resume-form-pane { display:none; } /* 窄屏用单面板切换减少滚动。 */
+	.resume-import-columns { grid-template-columns:minmax(0,1fr); } /* 窄屏按原文、结果顺序阅读。 */
+}
+@media (min-width:1001px) { /* 在宽屏上同时保留表单和预览。 */
+	.resume-form-pane { max-height:calc(100dvh - 175px); overflow:auto; } /* 长章节在左栏独立滚动。 */
+	.resume-preview-pane { position:sticky; top:96px; } /* 滚动时仍可看纸面顶部。 */
 }

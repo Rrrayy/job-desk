@@ -191,6 +191,8 @@ test('e2e：demo 默认写 demo-data，不会污染真实数据目录', () => {
     const demo = run(['demo'], { JOBDESK_DATA: dir });
     assert.equal(demo.code, 0);
     assert.ok(existsSync(join(dir, 'events.jsonl')));
+		assert.ok(existsSync(join(dir,'leads','jd.json'))); // 演示支持从岗位打开正文。
+		assert.ok(existsSync(join(dir,'resumes','mine.json'))); // 演示可直接进入简历工作台。
     assert.match(run(['check'], { JOBDESK_DATA: dir }).out, /不变量全部成立/);
   } finally {
     cleanup();

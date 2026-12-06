@@ -134,3 +134,15 @@ test('Ashby：isListed=false 的岗位不收（未公开的草稿岗）', () => 
 test('Ashby：结构不对就抛', () => {
   assert.throws(() => parseAshby({}, { token: 'd', label: 'D' }, { now: NOW }), /Ashby 响应里没有 jobs/);
 });
+
+test('Ashby 保留已下载的岗位纯文本，跳过 HTML 和超长内容',()=>{
+	const payload=fixture('ashby-board.json'); // 复用已验证的入选岗位。
+	for(const job of payload.jobs){
+		job.descriptionPlain='岗位描述'.repeat(4000); // 检查采集正文上限。
+		job.descriptionHtml='<p>HTML only</p>'; // 正文取纯文本字段。
+	}
+	const {leads}=parseAshby(payload,{token:'demo',label:'Demo AI'},{now:NOW}); // 执行实际来源转换。
+	assert.equal(leads[0].jd.length,12000); // 保持每条文本的可控体积。
+	assert.match(leads[0].jd,/^岗位描述/); // 已下载的正文可进入后续岗位详情。
+	assert.doesNotMatch(leads[0].jd,/HTML only/); // HTML 不会被存为纯文本。
+});

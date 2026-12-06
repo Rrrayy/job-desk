@@ -16,6 +16,7 @@ const leadBody = document.getElementById('lead-body');
 const detailBody = document.getElementById('detail-body');
 /** 当前详情面板对应的投递 id（加备注时要它）。 */
 let detailAppId = null;
+let opened_lead_key=''; // 防止较慢的岗位详情响应覆盖刚打开的另一条。
 const form = document.getElementById('add-form');
 const titleEl = document.getElementById('page-title');
 const subEl = document.getElementById('page-sub');
@@ -28,7 +29,7 @@ const TITLES = {
   jobs: ['岗位池', '各厂官网抓来的在招岗位'],
   funnel: ['漏斗', '转化率与口径是否自洽'],
   daily: ['日报', '这一轮抓到了什么、今天该做什么'],
-  resume: ['简历', '按岗位生成，检查 ATS，再让 AI 挑毛病'],
+  resume: ['简历', '编辑简历、预览排版和导出投递版本'],
   settings: ['设置', '接上你自己的模型；数据放在哪'],
 };
 
@@ -40,6 +41,7 @@ let healthState = null;
 let goneState = null;
 let query = '';
 let jobFilter = 'all';
+let only_with_jd=false; // 优先筛选已有正文、可直接匹配的岗位。
 /** 城市与薪资下限：与 CLI 的 --city / --min-pay 用同一套归一化字段。 */
 let cityFilter = '';
 let minPay = 0;
@@ -734,6 +736,38 @@ function renderAppDetail(app) {
   row('最后活动', app.lastEventAt ? dayOfLocal(app.lastEventAt) : '');
   if (app.rounds) row('面到', `第 ${app.rounds} 轮`);
   if (app.due) row('下一个时间点', app.due);
+	const attachments=el('div',{class:'detail-block'},[
+		el('h3',{text:'投递时使用的简历'}),
+		(app.resumeSnapshots??[]).map((item)=>el('div',{class:'toolbar'},[
+			el('span',{text:item.title+'（'+dayOfLocal(item.at)+'）'}), // 显示这次保存的历史版本。
+			el('button',{class:'mini',text:'下载快照 PDF',onclick:async(event)=>{ // 下载被冻结的正文。
+				const button=event.currentTarget; // 防止重复发起打印。
+				button.disabled=true; // 打印过程中保持当前对话框。
+				try{await downloadExport({appId:app.id,snapshotId:item.id,format:'pdf',filename:item.title});}catch(error){toast(error.message,true);} // 提供失败反馈。
+				finally{button.disabled=false;} // 允许重试。
+			}}),
+		])),
+		el('button',{class:'btn',text:'绑定一份简历',onclick:async(event)=>{ // 现有投递也能补充冻结版本。
+			const button=event.currentTarget; // 暂停重复加载。
+			button.disabled=true; // 用户仍可关闭对话框。
+			try{
+				const list=await loadMine(); // 读取已保存的草稿。
+				if(detailAppId!==app.id||!detailDialog.open) return; // 忽略过时响应。
+				const usable=list.resumes.filter((item)=>item.chars>0); // 仅显示有正文的版本。
+				if(!usable.length) return toast('请先在简历工作台保存一份有正文的简历',true); // 引导建立可用版本。
+				const select=el('select',{class:'select','aria-label':'选择投递版本'},usable.map((item)=>el('option',{value:item.id,text:item.title}))); // 将选择权交给用户。
+				attachments.append(el('div',{class:'toolbar'},[select,el('button',{class:'btn primary',text:'保存简历快照',onclick:async(click)=>{ // 确认后才冻结正文。
+					click.currentTarget.disabled=true; // 防止重复提交。
+					try{
+						state=await postJson('/api/applications/resume',{appId:app.id,resumeId:select.value}); // 服务端保存版本快照。
+						if(detailAppId===app.id&&detailDialog.open) detailBody.replaceChildren(renderAppDetail(state.apps.find((item)=>item.id===app.id))); // 更新可下载列表。
+					}catch(error){toast(error.message,true);click.target.disabled=false;} // 失败时保留下拉选项。
+				}})])); // 将确认区放在快照列表下。
+				button.remove(); // 当前面板保留一个选择区域。
+			}catch(error){toast(error.message,true);} // 档案读取失败允许重试。
+			finally{button.disabled=false;} // 恢复按钮状态。
+		}}),
+	]); // 与岗位备注、历史轨迹并列展示。
 
   // 链接：只渲染 http(s)，别的协议（javascript: 之类）一律不变成可点链接
   const safeUrl = /^https?:\/\//i.test(String(app.url ?? '')) ? String(app.url) : '';
@@ -759,6 +793,7 @@ function renderAppDetail(app) {
   const history = (state.history?.[app.id] ?? []).map((event) => {
     const label =
       event.type === 'capture' ? '记下这条岗位'
+		: event.type==='resumeSnapshot' ? '保存投递简历快照'
         : event.type === 'transition' ? `→ ${LABEL()[event.to] ?? event.to}`
           : event.type === 'schedule' ? `排期 ${event.dueAt}`
             : event.type === 'note' ? `备注：${event.text}`
@@ -779,6 +814,7 @@ function renderAppDetail(app) {
     ]),
     el('div', { class: 'detail-rows' }, rows),
     notes.length ? el('div', { class: 'detail-block' }, [el('h3', { text: '备注' }), ...notes]) : null,
+	attachments, // 从看板、日历打开都能找回实际投递材料。
     history.length ? el('div', { class: 'detail-block' }, [el('h3', { text: '轨迹' }), ...history]) : null,
   ]);
 }
@@ -937,6 +973,7 @@ function channelAdvice(lead) {
 function filteredLeads() {
   const all = leadsState?.leads ?? [];
   return all.filter((lead) => {
+	if(only_with_jd&&!lead.hasJd&&!lead.jd) return false; // 使用列表的正文可用标记。
     if (!cohortAllowed(lead)) return false;
     if (onlyNow && channelAdvice(lead).verdict !== 'now') return false;
     if (jobFilter === 'new' && !lead.isNew) return false;
@@ -1048,7 +1085,10 @@ function renderLeadDetail(lead) {
   const jd = String(lead.jd ?? '').trim();
   const body = jd
     ? el('div', { class: 'detail-jd' }, [el('pre', { text: jd.slice(0, 8000) })])
-    : el('p', { class: 'hint-line', text: '这条岗位没抓到 JD 正文。源不给的话，用 jobdesk jd 手动补。' });
+	:el('div',{class:'detail-jd'},[
+		el('p',{class:'hint-line',text:lead.jdLoading?'正在读取岗位正文…':lead.jdError?'读取正文失败：'+lead.jdError:'此岗位暂无已收录的 JD。可以打开原岗位复制正文。'}), // 区分加载、失败和确实无内容。
+		lead.jdError?el('button',{class:'mini',text:'重试正文',onclick:()=>openLeadDetail(lead.key)}):null, // 失败时可以重新读取。
+	]);
 
   return el('div', {}, [
     el('div', { class: 'detail-head' }, [
@@ -1060,6 +1100,28 @@ function renderLeadDetail(lead) {
     ]),
     el('div', { class: 'detail-rows' }, rows),
     el('div', { class: 'detail-block' }, [el('h3', { text: 'JD 正文' }), body]),
+	isApplied(lead)?null:el('button',{class:'btn',text:'选简历并记录投递',onclick:async(event)=>{ // 将已发送的版本和岗位一起记录。
+		const button=event.currentTarget; // 读取时阻止重复打开确认区。
+		button.disabled=true; // 允许用户同时关闭详情。
+		try{
+			const list=await loadMine(); // 只加载本机已保存档案。
+			if(opened_lead_key!==lead.key||!leadDialog.open) return; // 用户切换岗位时忽略迟到响应。
+			const select=el('select',{class:'select','aria-label':'实际投递的简历'},[
+				el('option',{value:'',text:'仅记录岗位'}),
+				...list.resumes.filter((item)=>item.chars>0).map((item)=>el('option',{value:item.id,text:item.title})), // 允许选择实际送出的版本。
+			]);
+			button.parentElement.append(el('div',{class:'toolbar'},[select,el('button',{class:'btn primary',text:'确认为已投',onclick:async(click)=>{ // 用户确认后一次写入投递和版本。
+				click.currentTarget.disabled=true; // 防止重复提交。
+				try{
+					state=await postJson('/api/apply',{key:lead.key,resumeId:select.value}); // 原子记录投递。
+					if(opened_lead_key===lead.key&&leadDialog.open) leadDialog.close(); // 关闭已完成的详情。
+					render(); // 更新岗位和台账状态。
+				}catch(error){toast(error.message,true);click.target.disabled=false;} // 保留选择供重试。
+			}})])); // 提供一次确认。
+			button.remove(); // 避免同一详情出现多套确认控件。
+		}catch(error){toast(error.message,true);} // 列表读取失败时可以再次打开。
+		finally{button.disabled=false;} // 恢复入口状态。
+	}}),
     renderLeadAiBlock(lead),
   ]);
 }
@@ -1086,7 +1148,7 @@ function renderLeadAiBlock(lead) {
       try {
         const payload = await postJson('/api/analyze', { key: lead.key });
         analysisByKey.set(lead.key, payload);
-        leadBody.replaceChildren(renderLeadDetail(lead));
+		if(opened_lead_key===lead.key&&leadDialog.open) leadBody.replaceChildren(renderLeadDetail(lead)); // 忽略已经关闭的详情。
       } catch (error) {
         button.disabled = false;
         button.textContent = 'AI 分析这条岗位';
@@ -1098,12 +1160,15 @@ function renderLeadAiBlock(lead) {
   const resumeButton = el('button', {
     class: 'btn',
     text: '用这条岗位改简历',
+	disabled:Boolean(lead.jdLoading), // 正文加载完毕后将同一份 JD 带入匹配。
     onclick: () => {
       // 不再「一条岗位生成一份简历」：把这条件岗位的 JD 带进简历页当诊断目标
       const jd = lead.jd ? String(lead.jd) : '';
       jdInput = jd || `${lead.company}｜${lead.title}`;
       jdResult = jd ? { extracted: false, jd, company: lead.company, title: lead.title, city: lead.city, hardRequirements: [], keywords: [] } : null;
       fitResult = null;
+	  fit_checked.clear(); // 新岗位重新确认改写建议。
+	  resume_tab='fit'; // 从岗位详情直接进入岗位匹配。
       leadDialog.close();
       switchView('resume');
     },
@@ -1113,19 +1178,26 @@ function renderLeadAiBlock(lead) {
 
   return el('div', { class: 'detail-block ai-block-wrap' }, [
     el('h3', { text: 'AI 岗位分析' }),
-    configured
-      ? el('div', { class: 'toolbar' }, [runButton, resumeButton])
-      : el('p', { class: 'hint-line', text: '还没配模型。终端里跑 jobdesk ai --preset deepseek --key sk-xxx 之后就能用；现在也能用「本地匹配」看规则判断。' }),
+	el('div',{class:'toolbar'},[configured?runButton:null,resumeButton]), // 无模型也可从岗位进入匹配页并查看原文。
+	configured?null:el('p',{class:'hint-line',text:'配置模型后可以生成 AI 分析。'}), // 将模型要求与正文入口分开。
     panel,
   ]);
 }
 
 /** 打开岗位池里某条岗位的详情。 */
-function openLeadDetail(key) {
+async function openLeadDetail(key) {
   const lead = (leadsState?.leads ?? []).find((item) => item.key === key);
   if (!lead) return;
-  leadBody.replaceChildren(renderLeadDetail(lead));
-  leadDialog.showModal();
+	opened_lead_key=key; // 记住当前打开的岗位。
+	leadBody.replaceChildren(renderLeadDetail({...lead,jdLoading:!lead.jd})); // 立即展示已有的基本信息。
+	if(!leadDialog.open) leadDialog.showModal(); // 重试时沿用已打开的对话框。
+	if(lead.jd) return; // 兼容已经提供正文的列表。
+	try{
+		const detail=await api('/api/leads/detail?key='+encodeURIComponent(key)); // 只为当前详情读取正文。
+		if(opened_lead_key===key&&leadDialog.open) leadBody.replaceChildren(renderLeadDetail({...lead,...detail})); // 确认仍是同一条岗位。
+	}catch(error){
+		if(opened_lead_key===key&&leadDialog.open) leadBody.replaceChildren(renderLeadDetail({...lead,jdError:error.message})); // 可重试且保留岗位信息。
+	}
 }
 
 function jobRow(lead) {
@@ -1262,7 +1334,7 @@ function renderJobs() {
   const directionOptions = [...directionCounts.entries()].sort((a, b) => b[1] - a[1]);
   const cityOptions = [...cityCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30);
 
-  const activeFilters = Boolean(query || cityFilter || minPay || directionFilter !== 'all' || jobFilter !== 'all' || onlyNow);
+  const activeFilters = Boolean(query || cityFilter || minPay || directionFilter !== 'all' || jobFilter !== 'all' || onlyNow || only_with_jd);
   const clearFilters = () => {
     query = '';
     cityFilter = '';
@@ -1270,6 +1342,7 @@ function renderJobs() {
     directionFilter = 'all';
     ownerFilter = 'all';
     jobFilter = 'all';
+	only_with_jd=false; // 清空筛选时恢复全部岗位。
     cohortFilter = 'all';
     onlyNow = false;
     render();
@@ -1376,6 +1449,7 @@ function renderJobs() {
           },
         })
       : null,
+	el('button',{class:'chip'+(only_with_jd?' on':''),'aria-pressed':String(only_with_jd),text:'有 JD 正文',onclick:()=>{only_with_jd=!only_with_jd;render();}}), // 单独筛出可直接使用的职位。
     activeFilters ? el('button', { class: 'chip', text: '清空筛选', onclick: clearFilters }) : null,
     el('div', { class: 'spacer' }),
     el('button', {
@@ -1405,6 +1479,7 @@ function renderJobs() {
   const hint = [
     phase ? `${phase.label}（离毕业 ${phase.monthsLeft} 个月）` : '',
     nextWindowInfo ? `下一个窗口：${nextWindowInfo.label} ${nextWindowInfo.at}（${nextWindowInfo.monthsAway} 个月后）` : '',
+	leadsState.leads?.length?`已收录 JD ${leadsState.leads.filter((lead)=>lead.hasJd||lead.jd).length} / ${leadsState.leads.length}`:'', // 显示当前岗位池的正文覆盖量。
   ].filter(Boolean).join('　');
 
   const hint2 = [
@@ -1615,14 +1690,10 @@ function renderDaily() {
 
 /** AI 能力状态（是否配了模型 / 有没有画像），进入页面时拉一次。 */
 let aiStatus = null;
-/** 方向模板列表（固定几份，不按岗位增殖）。 */
-let resumeTemplates = null;
-/** 正在预览/编辑的模板 id。 */
-let activeTemplateId = null;
-/** 是否处于编辑态；编辑中的草稿单独存，避免每次输入都整页重绘。 */
-let resumeEditing = false;
-let resumeDraft = null;
-/** 当前忙什么：'' | 'template' | 'import' | 'fit'。 */
+/** 方向模板列表（固定几份，不按岗位增殖）—— 只保留给「对比诊断」选哪份简历用。 */
+let active_resume_id=null; // 记录用户选择用于岗位匹配的档案。
+let fit_checked=new Set(); // 记录明确勾选并准备写入副本的建议。
+/** 当前忙什么：'' | 'import' | 'fit'。 */
 let resumeBusy = '';
 /** 导入的 JD（识别结果）与诊断结果。 */
 let jdInput = '';
@@ -1943,7 +2014,6 @@ function renderSettings() {
         // 数据换了，整页重新取
         state = await api('/api/state');
         mineState = null;
-        resumeTemplates = null;
       } catch (error) {
         toast(error.message, true);
       }
@@ -2002,460 +2072,446 @@ function renderSettings() {
 
 /* ------------------------------ 我的简历（最多 5 份） ------------------------------ */
 
-/** 我的简历状态：列表、上限、正在编辑哪份。 */
-let mineState = null; // { limit, used, resumes: [] }
-let mineEditing = null; // { id, title, markdown } | null
-let mineBusy = '';
-/** 版式清单（进简历页时拉一次） */
-let resumeLayouts = null;
-/** 预览用的 HTML（iframe srcdoc） */
-let minePreview = '';
-let minePreviewLayout = '';
+/* ------------------------------ 简历工作台 ------------------------------ */
 
-async function loadMine() {
-  mineState = await api('/api/resume/mine');
-  return mineState;
+const resume_presets=[ // 首页提供三个清楚区分的起点。
+	{key:'clean',title:'技术校招',note:'教育在前，适合校招和实习投递'},
+	{key:'modern',preset:'project',title:'项目优先',note:'项目在前，适合已经有代表作的求职者'},
+	{key:'onepage',title:'紧凑单栏',note:'收紧字号和间距，给经历留出空间'},
+];
+const personal_fields={name:'姓名',target:'求职意向',phone:'手机号',email:'邮箱',city:'所在城市',links:'个人链接',notes:'其他说明'}; // 表单与档案确认共用字段名称。
+let mineState=null; // 当前本地档案列表。
+let mineError=''; // 档案列表读取失败时允许重试。
+let mineEditing=null; // 当前文档及其保存和预览状态。
+let mineBusy=false; // 列表的创建和导入操作互斥。
+let resume_tab='mine'; // 默认先打开已有档案。
+let pending_import=null; // 解析后的文件由用户核对后才进入档案库。
+let import_loading=false; // 上传期间禁用重复选择。
+
+async function loadMine(){
+	mineState=await api('/api/resume/mine'); // 更新工作台列表和容量信息。
+	mineError=''; // 清除上一次读取错误。
+	return mineState; // 让调用方可以等待列表更新。
 }
 
-/** 把一个文件读成 base64（去掉 data: 前缀）。 */
-function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result ?? '');
-      resolve(result.slice(result.indexOf(',') + 1));
-    };
-    reader.onerror = () => reject(new Error('读不了这个文件'));
-    reader.readAsDataURL(file);
-  });
+function fileToBase64(file){
+	return new Promise((resolve,reject)=>{ // 将用户选中的文件交给本地解析接口。
+		const reader=new FileReader(); // 浏览器只读取明确选择的文件。
+		reader.onload=()=>resolve(String(reader.result??'').split(',')[1]??''); // 剥离数据 URL 前缀。
+		reader.onerror=()=>reject(new Error('读不了这个文件')); // 保留可理解的错误信息。
+		reader.readAsDataURL(file); // 返回解析接口所需的编码。
+	});
 }
 
-/** 触发一次浏览器下载。 */
-async function downloadExport({ id = '', markdown = '', format, filename = '简历' }) {
-  const res = await fetch('/api/resume/export', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ id, markdown, format }),
-  });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error ?? `导出失败（HTTP ${res.status}）`);
-  }
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${filename}.${format === 'md' ? 'md' : format}`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+async function downloadExport({id='',document,layout,title,format,filename='简历',appId,snapshotId}){
+	const response=await fetch('/api/resume/export',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,document,layout,title,format,appId,snapshotId})}); // 提交当前编辑版本或冻结的历史材料。
+	if(!response.ok) throw new Error((await response.json().catch(()=>({}))).error??'导出失败'); // 把打印失败原因显示给用户。
+	const url=URL.createObjectURL(await response.blob()); // 创建当前下载的临时地址。
+	const link=el('a',{href:url,download:filename+'.'+format}); // 使用当前简历名称命名文件。
+	link.click(); // 触发浏览器下载。
+	setTimeout(()=>URL.revokeObjectURL(url),1000); // 下载开始后释放临时资源。
 }
 
-/**
- * 推荐版式。
- *
- * 不在界面上让用户在三个版式里盲选 —— 先替他判断，并说明理由。
- * 判断依据和 core/resume-layouts.mjs 里一致，只是这里只需粗略计数。
- */
-function recommendLayoutFor(markdown) {
-  const entries = (String(markdown).match(/^###\s/gm) ?? []).length;
-  const chars = String(markdown).length;
-  if (entries >= 6 || chars > 1800) {
-    return { key: 'onepage', reason: `内容偏多（${entries} 段经历），投递版可能溢到第二页` };
-  }
-  return { key: 'clean', reason: '投递场景默认单栏 —— 机器读得最准' };
-}
-/** 我的简历列表 + 编辑器。 */
-function renderMineSection() {
-  const state = mineState ?? { limit: 5, used: 0, resumes: [] };
-  const full = state.used >= state.limit;
-
-  const rows = state.resumes.map((item) =>
-    el('div', { class: 'mine-row' }, [
-      el('div', { class: 'mine-name' }, [
-        el('b', { text: item.title }),
-        item.importedFrom ? el('span', { class: 'pill', text: `来自 ${item.importedFrom}` }) : null,
-      ]),
-      el('div', { class: 'mine-meta', text: `${item.chars} 字　${String(item.updatedAt).slice(0, 10)}` }),
-      (() => {
-        const meta = (resumeLayouts?.layouts ?? []).find((layout) => layout.key === (item.layout ?? 'clean'));
-        if (!meta) return null;
-        // 双栏要提醒：好看，但投递系统可能读串行
-        return el('span', { class: `pill ${meta.atsSafe ? '' : 'warn'}`, text: meta.atsSafe ? meta.label : `${meta.label} · 投递慎用` });
-      })(),
-      el('div', { class: 'spacer' }),
-      el('button', {
-        class: 'mini',
-        text: '编辑',
-        onclick: async () => {
-          const detail = await api(`/api/resume/mine/one?id=${encodeURIComponent(item.id)}`);
-          mineEditing = { id: detail.id, title: detail.title, markdown: detail.markdown, layout: detail.layout ?? 'clean' };
-          render();
-        },
-      }),
-      el('select', {
-        class: 'select mine-export',
-        'aria-label': `导出 ${item.title}`,
-        onchange: async (event) => {
-          const format = event.target.value;
-          event.target.value = '';
-          if (!format) return;
-          mineBusy = 'export';
-          render();
-          try {
-            await downloadExport({ id: item.id, format, filename: item.title });
-            toast(`已导出 ${format}`);
-          } catch (error) {
-            toast(error.message, true);
-          }
-          mineBusy = '';
-          render();
-        },
-      }, [
-        el('option', { value: '', text: '导出 ▾' }),
-        el('option', { value: 'pdf', text: 'PDF（投递用）' }),
-        el('option', { value: 'docx', text: 'Word（学校系统常用）' }),
-        el('option', { value: 'html', text: 'HTML（可再编辑）' }),
-        el('option', { value: 'md', text: 'Markdown' }),
-      ]),
-      el('button', {
-        class: 'mini danger',
-        text: '删除',
-        onclick: async () => {
-          try {
-            await postJson('/api/resume/mine/delete', { id: item.id });
-            mineState = await loadMine();
-            if (mineEditing?.id === item.id) mineEditing = null;
-            toast('已删除');
-          } catch (error) {
-            toast(error.message, true);
-          }
-          render();
-        },
-      }),
-    ]),
-  );
-
-  const importInput = el('input', {
-    type: 'file',
-    accept: '.md,.markdown,.txt,.html,.htm,.docx,.pdf',
-    style: 'display:none',
-    onchange: async (event) => {
-      const file = event.target.files?.[0];
-      if (!file) return;
-      mineBusy = 'import';
-      render();
-      try {
-        const data = await fileToBase64(file);
-        const parsed = await postJson('/api/resume/import', { name: file.name, data });
-        const saved = await postJson('/api/resume/mine', {
-          title: parsed.name.replace(/\.[^.]+$/, ''),
-          markdown: parsed.markdown,
-          source: 'imported',
-          importedFrom: parsed.format,
-        });
-        mineState = await loadMine();
-        toast(parsed.notice ? `已导入（${parsed.notice}）` : '已导入');
-      } catch (error) {
-        toast(error.message, true);
-      }
-      mineBusy = '';
-      render();
-    },
-  }, []);
-
-  const editor = mineEditing
-    ? el('div', { class: 'mine-editor' }, [
-        el('label', { class: 'settings-field' }, [
-          el('span', { text: '标题' }),
-          el('input', {
-            class: 'text-input',
-            value: mineEditing.title,
-            'aria-label': '简历标题',
-            oninput: (event) => {
-              mineEditing.title = event.target.value;
-            },
-          }),
-        ]),
-        el('div', { class: 'toolbar' }, [
-          el('label', { class: 'settings-field' }, [
-            el('span', { text: '版式' }),
-            (() => {
-              const rec = recommendLayoutFor(mineEditing.markdown);
-              const label = (resumeLayouts?.layouts ?? []).find((item) => item.key === rec.key)?.label ?? rec.key;
-              return el('span', { class: 'hint', text: `推荐：${label}（${rec.reason}）` });
-            })(),
-            el('select', {
-              class: 'select',
-              'aria-label': '简历版式',
-              onchange: (event) => {
-                mineEditing.layout = event.target.value;
-                minePreview = '';
-                render();
-              },
-            }, (resumeLayouts?.layouts ?? []).map((item) =>
-              el('option', { value: item.key, text: item.label, selected: (mineEditing.layout ?? 'clean') === item.key }),
-            )),
-          ]),
-          el('button', {
-            class: 'btn',
-            text: mineBusy === 'preview' ? '生成中…' : '预览',
-            disabled: mineBusy === 'preview',
-            onclick: async () => {
-              mineBusy = 'preview';
-              render();
-              try {
-                const res = await fetch('/api/resume/export', {
-                  method: 'POST',
-                  headers: { 'content-type': 'application/json' },
-                  body: JSON.stringify({ markdown: mineEditing.markdown, format: 'html', layout: mineEditing.layout ?? 'clean', inline: true }),
-                });
-                if (!res.ok) throw new Error('预览失败');
-                minePreview = await res.text();
-                minePreviewLayout = mineEditing.layout ?? 'clean';
-              } catch (error) {
-                toast(error.message, true);
-              }
-              mineBusy = '';
-              render();
-            },
-          }),
-        ]),
-        minePreview
-          ? el('div', { class: 'mine-preview' }, [
-              el('div', {
-                class: 'hint-line',
-                text: `预览：${(resumeLayouts?.layouts ?? []).find((item) => item.key === minePreviewLayout)?.label ?? ''}`,
-              }),
-              el('iframe', { class: 'mine-frame', srcdoc: minePreview, title: '简历预览' }),
-            ])
-          : null,
-        el('textarea', {
-          class: 'mine-textarea',
-          'aria-label': '简历正文（Markdown）',
-          value: mineEditing.markdown,
-          oninput: (event) => {
-            mineEditing.markdown = event.target.value;
-          },
-        }, []),
-        el('div', { class: 'toolbar' }, [
-          el('button', {
-            class: 'btn primary',
-            text: mineBusy === 'save' ? '保存中…' : '保存',
-            disabled: mineBusy === 'save',
-            onclick: async () => {
-              mineBusy = 'save';
-              render();
-              try {
-                await postJson('/api/resume/mine/update', {
-                  id: mineEditing.id,
-                  title: mineEditing.title,
-                  markdown: mineEditing.markdown,
-                  layout: mineEditing.layout ?? 'clean',
-                });
-                mineState = await loadMine();
-                toast('已保存');
-              } catch (error) {
-                toast(error.message, true);
-              }
-              mineBusy = '';
-              render();
-            },
-          }),
-          el('button', {
-            class: 'btn ghost',
-            text: '关闭',
-            onclick: () => {
-              mineEditing = null;
-              render();
-            },
-          }),
-        ]),
-      ])
-    : null;
-
-  return el('section', { class: 'section' }, [
-    el('div', { class: 'section-head' }, [
-      el('h2', { text: '我的简历' }),
-      el('span', { text: `${state.used} / ${state.limit}` }),
-    ]),
-    el('p', { class: 'hint', text: '最多 5 份。可以导入 md / html / docx / pdf，在应用里改完再导出 PDF 或 Word。' }),
-    rows.length ? el('div', { class: 'mine-list' }, rows) : el('p', { class: 'hint-line', text: '还没有简历。导入一份，或从下面的方向模板里挑一份「存到我的简历」。' }),
-    el('div', { class: 'toolbar' }, [
-      el('label', { class: `btn${full ? ' is-disabled' : ''}`, title: full ? '最多 5 份，先删一份' : '导入 md / html / docx / pdf' }, [
-        mineBusy === 'import' ? '导入中…' : '＋ 导入文件',
-        importInput,
-      ]),
-      el('button', {
-        class: 'btn',
-        text: '＋ 新建空白',
-        disabled: full,
-        title: full ? '最多 5 份，先删一份' : '从空白开始写',
-        onclick: async () => {
-          try {
-            const saved = await postJson('/api/resume/mine', {
-              title: '未命名简历',
-              markdown: '# 姓名\n\n求职意向\n\n## 教育背景\n\n## 项目经历\n\n## 技能',
-              source: 'manual',
-            });
-            mineState = await loadMine();
-            mineEditing = { id: saved.resume.id, title: saved.resume.title, markdown: saved.resume.markdown, layout: saved.resume.layout ?? 'clean' };
-            toast('已新建');
-          } catch (error) {
-            toast(error.message, true);
-          }
-          render();
-        },
-      }),
-      full ? el('span', { class: 'hint', text: '已到上限，删一份才能再加。' }) : null,
-    ]),
-    editor,
-  ]);
+function startResumeEditor(resume){
+	mineEditing?.resizeObserver?.disconnect(); // 切换文档前释放上一份预览测量。
+	mineEditing={...resume,layout:resume.layout==='classic'?'clean':(resume.layout??'clean'),revision:0,saved:0,section:-1,previewRevision:-1}; // 打开独立的文档编辑状态。
+	render(); // 展示表单和 A4 预览区。
 }
 
-/** 简历页：方向模板 + JD 导入 + 对比诊断。 */
+async function createOrImportResume(action){
+	if(mineBusy) return; // 防止连续点击创建重复档案。
+	mineBusy=true; // 在动作完成前锁定新建入口。
+	render(); // 显示正在执行的状态。
+	try{
+		const payload=await action(); // 由调用者描述新建、导入或复制操作。
+		if(mineState) mineState={...mineState,used:payload.used??mineState.used}; // 即使列表刷新失败也知道档案已创建。
+		startResumeEditor(payload.resume); // 优先打开已经保存的草稿。
+		await loadMine(); // 刷新档案列表。
+	}catch(error){
+		toast(error.message,true); // 创建失败时留在当前页面。
+	}finally{
+		mineBusy=false; // 恢复列表操作。
+		render(); // 同步页面状态。
+	}
+}
+
+function saveLabel(draft,text){
+	draft.saveLabel=text; // 保留最新状态供重绘使用。
+	if(draft.statusNode) draft.statusNode.textContent=text; // 直接更新文字，保持输入焦点。
+	if(draft.recovery) draft.recovery.hidden=!draft.saveFailed; // 只在保存失败时展示副本恢复入口。
+}
+
+function saveDraft(draft){
+	if(draft.saving) return draft.saving; // 同一份草稿只允许一个保存请求在途。
+	if(draft.saved===draft.revision) return Promise.resolve(true); // 当前版本已经写入。
+	clearTimeout(draft.saveTimer); // 避免手动和自动保存重复触发。
+	const revision=draft.revision; // 标记这次提交的版本，后续输入继续留在页面。
+	saveLabel(draft,'保存中…'); // 提供及时的反馈。
+	draft.saving=postJson('/api/resume/mine/update',{id:draft.id,title:draft.title,layout:draft.layout,document:draft.document,expectedUpdatedAt:draft.updatedAt}).then(({resume})=>{ // 提交当前文档快照。
+		draft.updatedAt=resume.updatedAt; // 使用服务端返回的并发校验标记。
+		draft.saved=revision; // 只标记已经确认写入的版本。
+		draft.saveFailed=false; // 保存成功后恢复正常状态。
+		saveLabel(draft,draft.saved===draft.revision?'已保存':'等待保存…'); // 新输入不被旧响应标成已保存。
+		return true; // 允许关闭或导出流程继续执行。
+	}).catch((error)=>{ // 写入失败保留当前表单和预览。
+		draft.saveFailed=true; // 向用户提供另存和重试两条路径。
+		saveLabel(draft,'保存失败 · '+error.message); // 在编辑器里公开可重试的状态。
+		return false; // 保留草稿并阻止误以为已完成保存。
+	}).finally(()=>{ // 无论请求结果如何均释放保存锁。
+		draft.saving=null; // 下一次可重新保存。
+		if(draft.saved===revision&&draft.saved!==draft.revision) saveDraft(draft); // 串行保存请求期间收到的新输入。
+	});
+	return draft.saving; // 让关闭编辑器可以等待结果。
+}
+
+async function refreshResumePaper(draft){
+	const revision=draft.revision; // 关联请求与当前编辑版本。
+	if(draft.previewRevision===revision||draft.previewPending===revision) return; // 复用已生成或正在生成的预览。
+	draft.previewPending=revision; // 等待响应时避免重复工作。
+	try{
+		const response=await fetch('/api/resume/export',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({document:draft.document,title:draft.title,layout:draft.layout,format:'html',inline:true})}); // 使用正式导出的 HTML 渲染器。
+		if(!response.ok) throw new Error('预览生成失败'); // 卡住时给用户重试入口。
+		const html=await response.text(); // 在沙箱 iframe 里显示纯本地文档。
+		if(mineEditing!==draft||draft.revision!==revision) return; // 较慢的响应不能覆盖新内容。
+		draft.previewHtml=html; // 重绘时保留上一次有效的预览。
+		draft.previewRevision=revision; // 标记预览和编辑内容一致。
+		draft.frame?.setAttribute('srcdoc',html); // 更新纸张，不替换表单节点。
+		if(draft.previewStatus) draft.previewStatus.textContent=''; // 成功后清除状态提示。
+	}catch{
+		if(mineEditing===draft&&draft.revision===revision&&draft.previewStatus) draft.previewStatus.textContent='预览暂不可用，请点「刷新预览」'; // 编辑和保存继续可用。
+	}finally{
+		if(draft.previewPending===revision) draft.previewPending=null; // 允许同一版本重试渲染。
+	}
+}
+
+function changeResumeDraft(draft){
+	draft.revision++; // 每次编辑生成一个逻辑版本。
+	draft.pdfReport=null; // 当前内容变化后上一个打印检查结果失效。
+	if(draft.pdfReportNode) draft.pdfReportNode.hidden=true; // 输入时无需重绘表单。
+	saveLabel(draft,'等待保存…'); // 让用户知道改动已被接收。
+	clearTimeout(draft.saveTimer); // 快速输入合并为一次写入。
+	clearTimeout(draft.previewTimer); // 快速输入合并为一次预览请求。
+	draft.saveTimer=setTimeout(()=>saveDraft(draft),600); // 停止输入后保存。
+	draft.previewTimer=setTimeout(()=>refreshResumePaper(draft),140); // 停止输入后刷新右侧纸面。
+}
+
+async function closeResumeEditor(draft){
+	while(draft.saved!==draft.revision){
+		if(!await saveDraft(draft)) return; // 保持页面打开，允许修正和重试。
+	}
+	draft.resizeObserver?.disconnect(); // 退出后停止测量预览面板。
+	mineEditing=null; // 保存完成后回到档案列表。
+	resume_tab='mine'; // 回到工作台首页。
+	try{await loadMine();}catch(error){mineError=error.message;} // 读取失败时仍能展示操作入口。
+	render(); // 更新列表和最后编辑时间。
+}
+
+function resumePaperThumb(url){
+	return el('div',{class:'resume-thumb','aria-hidden':'true'},[el('iframe',{src:url,tabindex:'-1',sandbox:'allow-scripts',loading:'lazy',title:'A4 缩略图'})]); // 缩小真实 A4 页面，保持布局比例。
+}
+
+function renderResumeLibrary(){
+	const state=mineState??{limit:20,used:0,resumes:[]}; // 请求失败时仍可访问模板页。
+	const full=state.used>=state.limit; // 在界面上展示服务端容量。
+	const add_disabled=full||mineBusy||import_loading; // 执行中不能发起第二个创建请求。
+	const cards=state.resumes.map((item)=>{ // 为每份简历显示自己的成品缩略图。
+		const open=async()=>{ // 用 ID 打开单份文档。
+			try{startResumeEditor(await api('/api/resume/mine/one?id='+encodeURIComponent(item.id)));}catch(error){toast(error.message,true);} // 档案打不开可以留在列表继续操作。
+		};
+		return el('article',{class:'resume-library-card'},[
+			el('button',{class:'resume-thumb-button','aria-label':'编辑 '+item.title,onclick:open},[resumePaperThumb('/api/resume/workbench/paper?id='+encodeURIComponent(item.id))]), // 整张纸面都可点击。
+			el('div',{class:'resume-card-body'},[
+				el('h3',{text:item.title}), // 使用本地档案名称。
+				el('time',{datetime:item.updatedAt,text:'更新于 '+String(item.updatedAt).slice(0,10)}), // 展示更新时间。
+				el('div',{class:'toolbar'},[
+					el('button',{class:'mini',text:'编辑',onclick:open}), // 能通过键盘进入编辑器。
+					el('button',{class:'mini',text:'复制',disabled:add_disabled,onclick:()=>createOrImportResume(async()=>{ // 复制旧版到独立草稿。
+						const value=await api('/api/resume/mine/one?id='+encodeURIComponent(item.id)); // 获取原草稿的内容和版式。
+						return postJson('/api/resume/mine',{title:('副本 · '+value.title).slice(0,40),layout:value.layout,document:value.document,originalMarkdown:value.originalMarkdown,source:'copy'}); // 新 ID 对应一份独立稿件。
+					})}),
+					el('select',{class:'select mine-export','aria-label':'导出 '+item.title,onchange:async(event)=>{ // 旧档案继续支持多种格式。
+						const format=event.target.value; // 读取所选的导出格式。
+						event.target.value=''; // 允许再次选择同一格式。
+						if(format) try{await downloadExport({id:item.id,format,filename:item.title});}catch(error){toast(error.message,true);} // 下载失败留在列表。
+					}},['','pdf','docx','html','md'].map((format)=>el('option',{value:format,text:format?format.toUpperCase():'导出'}))),
+					el('button',{class:'mini danger',text:'删除',onclick:async()=>{ // 删除前清楚提示目标名称。
+						if(!window.confirm('删除「'+item.title+'」？')) return; // 用户取消时保留档案。
+						try{await postJson('/api/resume/mine/delete',{id:item.id});await loadMine();render();}catch(error){toast(error.message,true);} // 刷新档案列表。
+					}}),
+				]),
+			]),
+		]);
+	});
+	const file_input=el('input',{type:'file',accept:'.md,.markdown,.txt,.html,.htm,.docx,.pdf',disabled:add_disabled,'aria-label':'导入简历文件',onchange:async(event)=>{ // 只处理明确选中的文件。
+		const file=event.target.files?.[0]; // 读取当前选择。
+		if(!file) return; // 文件选择取消时无动作。
+		import_loading=true; // 提示文件解析中。
+		render(); // 显示等待状态。
+		try{pending_import=await postJson('/api/resume/import',{name:file.name,data:await fileToBase64(file)});}catch(error){toast(error.message,true);} // 仅解析，确认前不写档案。
+		finally{import_loading=false;render();} // 展示核对区或恢复原入口。
+	}});
+	const templates=resume_presets.map((item)=>el('article',{class:'resume-library-card'},[ // 为三个版式提供一致的预览尺度。
+		resumePaperThumb('/api/resume/workbench/paper?layout='+item.key+'&preset='+(item.preset??'')), // 此 URL 没有档案 ID，只展示虚构资料。
+		el('div',{class:'resume-card-body'},[
+			el('h3',{text:item.title}), // 说明版式适用场景。
+			el('p',{text:item.note}), // 协助用户挑选。
+			el('button',{class:'btn primary',text:'使用此版式',disabled:add_disabled,onclick:()=>createOrImportResume(()=>postJson('/api/resume/apply',{layout:item.key,preset:item.preset}))}), // 用空白内容进入编辑器。
+		]),
+	]));
+	return el('section',{class:'resume-library'},[
+		el('div',{class:'resume-library-head'},[
+			el('div',{},[el('h2',{text:resume_tab==='templates'?'模板库':'我的简历'}),el('p',{text:resume_tab==='templates'?'预览使用虚构示例，选中后填写自己的内容。':state.used+' / '+state.limit+' 份简历'})]), // 只显示当前页面所需的信息。
+			el('div',{class:'toolbar'},[
+				el('button',{class:'btn',text:resume_tab==='templates'?'我的简历':'选模板',onclick:()=>{resume_tab=resume_tab==='templates'?'mine':'templates';render();}}), // 在档案与版式之间导航。
+				el('label',{class:'btn resume-import'+(add_disabled?' is-disabled':'')},[mineBusy?'处理中…':'导入文件',file_input]), // 原生文件输入仍可用键盘操作。
+				el('button',{class:'btn primary',text:'新建空白',disabled:add_disabled,onclick:()=>createOrImportResume(()=>postJson('/api/resume/mine',{title:'未命名简历',layout:'clean',document:{version:1}}))}), // 随时从空白开始。
+			]),
+		]),
+		full?el('p',{class:'hint',text:'简历已达上限。删除一份后可继续新建、导入或复制。'}):null, // 解释新建按钮为何不可用。
+		mineError?el('button',{class:'btn',text:'读取失败，重试',title:mineError,onclick:()=>{mineError='';render();}}):null, // 提供列表恢复入口。
+		pending_import?renderImportReview(pending_import,add_disabled):null, // 核对原文和可编辑字段后再创建。
+		resume_tab==='templates'?el('div',{class:'resume-cards'},templates):cards.length?el('div',{class:'resume-cards'},cards):el('div',{class:'resume-empty'},[
+			el('h3',{text:'开始做第一份简历'}), // 空列表有明确的下一步。
+			el('p',{text:'选一个版式，或导入已有的 Word、PDF 简历。'}),
+		]),
+	]);
+}
+
+function renderImportReview(value,disabled){
+	const parsed=[...Object.values(value.document.personal),...value.document.sections.flatMap((section)=>[section.title,section.note,...section.items.flatMap((item)=>[item.title,item.meta,item.details])])].filter(Boolean).join('\n'); // 展示识别出的字段与文字。
+	return el('section',{class:'resume-profile resume-import-review'},[
+		el('h3',{text:'核对导入 · '+value.name}),
+		value.notice?el('p',{text:value.notice}):null, // 把格式限制放在确认操作旁。
+		el('div',{class:'resume-import-columns'},[
+			el('section',{},[el('h4',{text:'提取原文'}),el('pre',{text:value.markdown})]), // 保留可用于校对的原文。
+			el('section',{},[el('h4',{text:'已识别的简历内容'}),el('pre',{text:parsed})]), // 可在创建后继续修订。
+		]),
+		el('div',{class:'toolbar'},[
+			el('button',{class:'btn primary',text:'确认导入并编辑',disabled,onclick:()=>createOrImportResume(async()=>{
+				const saved=await postJson('/api/resume/mine',{title:value.name.replace(/\.[^.]+$/,''),layout:'clean',document:value.document,originalMarkdown:value.markdown,source:'imported',importedFrom:value.format}); // 原文随档案保留。
+				pending_import=null; // 成功后关闭核对区。
+				return saved; // 打开新的表单。
+			})}),
+			el('button',{class:'btn',text:'取消导入',disabled:mineBusy,onclick:()=>{pending_import=null;render();}}), // 取消不产生档案。
+		]),
+	]);
+}
+
+function resumeField(label,value,update,{tag='input',type='text',min,max,step,key,maxlength}={}){
+	return el('label',{class:'resume-field'},[
+		el('span',{text:label}), // 字段有与输入关联的文字标签。
+		el(tag,{class:tag==='textarea'?'mine-textarea':'text-input',type:tag==='input'?type:null,min,max,step,maxlength,value:value??'','data-focus-key':key,oninput:(event)=>update(event.target.value)}), // 更新对应结构化字段。
+	]);
+}
+
+function moveResumeItem(list,from,to){
+	list.splice(to,0,list.splice(from,1)[0]); // 只调整已选列表的位置。
+}
+
+function renderProfilePicker(draft){
+	const options=draft.profile??[]; // 每个字段和模块可独立确认。
+	if(!options.length) return null; // 未打开或档案没有内容时不显示选项。
+	return el('section',{class:'resume-profile'},[
+		el('h3',{text:'选择要填充的资料'}), // 在写入草稿前展示真实资料。
+		el('p',{text:'勾选后才会填入或替换对应字段。新经历会追加到对应模块。'}), // 解释现有内容的合并规则。
+		options.map((option)=>el('label',{class:'resume-profile-option'},[
+			el('input',{type:'checkbox',checked:option.checked,onchange:(event)=>{option.checked=event.target.checked;}}), // 由用户主动勾选。
+			el('div',{},[el('b',{text:option.label}),el('p',{text:option.display})]), // 先展示将进入草稿的内容。
+		])),
+		el('div',{class:'toolbar'},[
+			el('button',{class:'btn primary',text:'填充已选内容',onclick:()=>{ // 仅合并明确选中的资料。
+				if(!options.some((option)=>option.checked)) return toast('请选择要填充的资料',true); // 保留未选状态。
+				options.filter((option)=>option.checked).forEach((option)=>option.apply()); // 逐项执行用户确认的动作。
+				draft.profile=null; // 关闭已完成的确认面板。
+				changeResumeDraft(draft); // 同步预览和自动保存。
+				render(); // 展示被填充的字段。
+			}}),
+			el('button',{class:'btn',text:'取消',onclick:()=>{draft.profile=null;render();}}), // 取消时不修改任何正文。
+		]),
+	]);
+}
+
+async function chooseProfileFields(draft){
+	if(draft.loadingProfile) return; // 同时只加载一次档案。
+	draft.loadingProfile=true; // 避免重复请求本地资料。
+	try{
+		const profile=await api('/api/resume/workbench/profile'); // 用户显式打开才读取真实资料。
+		if(mineEditing!==draft) return; // 已关闭编辑器时忽略响应。
+		const personal=Object.entries(profile.personal).filter(([key,value])=>value&&value!==draft.document.personal[key]).map(([key,value])=>({ // 空字段与冲突字段都可以独立确认。
+			label:personal_fields[key], // 保留与表单相同的字段名。
+			display:draft.document.personal[key]?'当前：'+draft.document.personal[key]+'\n填入：'+value:value, // 展示现值和将填入的值。
+			apply:()=>{draft.document.personal[key]=value;}, // 只有勾选该字段才会执行替换。
+		}));
+		const sections=profile.sections.flatMap((section)=>{
+			const existing=draft.document.sections.find((item)=>item.title===section.title); // 比较草稿中同名模块。
+			const target=()=>{ // 用户确认后才创建缺失的模块。
+				const current=draft.document.sections.find((item)=>item.title===section.title); // 前一个勾选可能已创建模块。
+				if(current) return current; // 保留原有草稿内容。
+				const created={title:section.title,note:'',items:[]}; // 为所选资料建立分区。
+				draft.document.sections.push(created); // 与现有模块并列保存。
+				return created; // 返回当前待填入的模块。
+			};
+			const note=section.note&&section.note!==existing?.note?[{
+				label:section.title,display:existing?.note?'当前：'+existing.note+'\n填入：'+section.note:section.note, // 对模块说明也提供差异。
+				apply:()=>{target().note=section.note;}, // 只有勾选说明才会覆盖。
+			}]:[];
+			const entries=section.items.filter((item)=>(item.title||item.meta||item.details)&&!existing?.items.some((value)=>JSON.stringify(value)===JSON.stringify(item))); // 排除空项与已存在项。
+			return [...note,...entries.map((item)=>({
+				label:section.title+' / '+(item.title||'经历'), // 项目等经历可以逐条选中。
+				display:[item.meta,item.details].filter(Boolean).join('\n'), // 确认前展示技术栈、时间和成果。
+				apply:()=>{target().items.push({...item});}, // 追加当前选中的经历。
+			}))];
+		});
+		draft.profile=[...personal,...sections]; // 把待审核的结果交给选择界面。
+		if(!draft.profile.length) toast('当前没有可填充的资料'); // 全部已填时说明结果。
+	}catch(error){
+		toast(error.message,true); // 档案缺失时允许照常编辑。
+	}finally{
+		draft.loadingProfile=false; // 允许之后重试。
+		if(mineEditing===draft) render(); // 显示选择面板或保留当前表单。
+	}
+}
+
+function renderResumeEditor(draft){
+	const document_model=draft.document; // 本页所有输入都编辑同一个结构化文档。
+	const change=()=>changeResumeDraft(draft); // 共享保存与预览触发逻辑。
+	const mutate=(action)=>{action();change();render();}; // 增删排序需要刷新表单结构。
+	const sections=document_model.sections; // 模块顺序同时决定纸面顺序。
+	const active=sections[draft.section]; // 未选模块时编辑个人信息。
+	const module_buttons=sections.map((section,index)=>el('button',{class:'resume-module','aria-pressed':draft.section===index?'true':'false',text:section.title||'未命名模块',onclick:()=>{draft.section=index;render();}})); // 键盘可切换到每个模块。
+	const fields=active?[
+		resumeField('模块名称',active.title,(value)=>{active.title=value;module_buttons[draft.section].textContent=value||'未命名模块';change();},{key:'resume-module-title'}), // 同步模块导航名称。
+		el('div',{class:'toolbar'},[
+			el('button',{class:'mini',text:'模块上移',disabled:draft.section===0,onclick:()=>mutate(()=>{moveResumeItem(sections,draft.section,draft.section-1);draft.section--;})}), // 不依赖拖放完成排序。
+			el('button',{class:'mini',text:'模块下移',disabled:draft.section>=sections.length-1,onclick:()=>mutate(()=>{moveResumeItem(sections,draft.section,draft.section+1);draft.section++;})}), // 可把项目放在教育之前。
+			el('button',{class:'mini danger',text:'移除模块',onclick:()=>{if(window.confirm('移除「'+active.title+'」及其内容？')) mutate(()=>{sections.splice(draft.section,1);draft.section=-1;});}}), // 确认后删除整节。
+		]),
+		resumeField('模块说明',active.note,(value)=>{active.note=value;change();},{tag:'textarea'}), // 允许技能、自定义内容直接填写。
+		active.items.map((item,index)=>el('fieldset',{class:'resume-entry'},[
+			el('legend',{text:'条目 '+(index+1)}), // 在重复字段中明确当前编辑的条目。
+			resumeField('名称',item.title,(value)=>{item.title=value;change();}), // 项目、机构或奖项名称。
+			resumeField('时间 / 角色 / 技术栈',item.meta,(value)=>{item.meta=value;change();}), // 保留多类经历的副信息。
+			resumeField('经历与成果（每行一条）',item.details,(value)=>{item.details=value;change();},{tag:'textarea'}), // 多行内容保持为独立要点。
+			el('div',{class:'toolbar'},[
+				el('button',{class:'mini',text:'上移条目',disabled:index===0,onclick:()=>mutate(()=>moveResumeItem(active.items,index,index-1))}), // 保持条目可自由排序。
+				el('button',{class:'mini',text:'下移条目',disabled:index===active.items.length-1,onclick:()=>mutate(()=>moveResumeItem(active.items,index,index+1))}), // 把重要经历放在前面。
+				el('button',{class:'mini danger',text:'删除条目',onclick:()=>{if(window.confirm('删除这个条目？')) mutate(()=>active.items.splice(index,1));}}), // 只删除当前条目。
+			]),
+		])),
+		el('button',{class:'btn',text:'添加条目',onclick:()=>mutate(()=>active.items.push({title:'',meta:'',details:''}))}), // 新条目从空白字段开始。
+	]:Object.entries(personal_fields).map(([key,label])=>resumeField(label,document_model.personal[key],(value)=>{document_model.personal[key]=value;change();},{tag:key==='notes'||key==='links'?'textarea':'input',key:'resume-personal-'+key})); // 个人信息单独编辑。
+	const frame=el('iframe',{class:'resume-live-frame',title:'实时 A4 预览',sandbox:'allow-scripts',srcdoc:draft.previewHtml??''}); // 预览与编辑区域隔离。
+	const preview=el('div',{class:'resume-live-paper'},[frame]); // 提供随面板宽度缩放的纸面。
+	draft.frame=frame; // 局部替换预览时使用当前 iframe。
+	draft.previewStatus=el('span',{role:'status',text:draft.previewHtml?'':'正在生成预览…'}); // 加载期间保持工作台可用。
+	draft.statusNode=el('span',{class:'resume-save-status',role:'status',text:draft.saveLabel??'已保存'}); // 持续显示当前保存状态。
+	draft.pdfReportNode=draft.pdfReport?el('details',{open:true,class:'resume-original'},[
+		el('summary',{text:draft.pdfReport.hasTextLayer?'PDF 提取文字（请核对顺序）':'PDF 未读到文字层'}), // 提供可核对的实际阅读顺序。
+		el('pre',{text:draft.pdfReport.text}), // PDF 提取结果始终以文本显示。
+	]):null;
+	draft.recovery=el('button',{class:'btn',text:'另存副本',hidden:!draft.saveFailed,onclick:()=>createOrImportResume(()=>postJson('/api/resume/mine',{title:('副本 '+draft.title).slice(0,40),layout:draft.layout,document:draft.document,originalMarkdown:draft.originalMarkdown,source:'copy'}))}); // 写入冲突时保留两份独立草稿。
+	if(typeof ResizeObserver==='function'){ // 按预览面板实际宽度适配 210mm 纸张。
+		draft.resizeObserver?.disconnect(); // 重绘时释放已移除节点的观察。
+		draft.resizeObserver=new ResizeObserver(([entry])=>{
+			const {width,height}=entry.contentRect; // 使用实际可用的纸面视口。
+			const scale=Math.min(1,width/811); // 按页面和滚动条的总宽度计算比例。
+			if(scale<=0) return; // 页面切走后跳过零尺寸。
+			frame.style.zoom=String(scale); // 保持纸面和文字比例。
+			frame.style.height=height/scale+'px'; // 多页在预览框内部滚动。
+		});
+		draft.resizeObserver.observe(preview); // 初始化后跟踪面板宽度。
+	}
+	void refreshResumePaper(draft); // 初次进入工作台即生成预览。
+	return el('div',{class:'resume-studio'+(draft.mobilePreview?' resume-mobile-preview':'')},[
+		el('div',{class:'resume-studio-bar'},[
+			el('button',{class:'btn',text:'返回我的简历',onclick:()=>closeResumeEditor(draft)}), // 退出前保存待写入内容。
+			resumeField('简历名称',draft.title,(value)=>{draft.title=value;change();},{key:'mine-title',maxlength:40}), // 简历名称独立于纸面姓名。
+			draft.statusNode, // 保留可读的状态提示。
+			el('button',{class:'btn',text:'保存',onclick:()=>saveDraft(draft)}), // 保存失败后可主动重试。
+			draft.recovery, // 恢复编辑内容时不覆盖其他窗口。
+			el('button',{class:'btn',text:draft.checking?'检查中…':'检查 PDF 文字',disabled:draft.checking,onclick:async()=>{ // 实际打印并检查 PDF 的文字层。
+				const revision=draft.revision; // 只显示检查对应的编辑版本。
+				draft.checking=true; // 阻止重复打印。
+				draft.pdfReport=null; // 清除旧版本检查结果。
+				render(); // 提示检查正在进行。
+				try{
+					const report=await postJson('/api/resume/export',{document:document_model,layout:draft.layout,title:draft.title,format:'check'}); // 读取 PDF 中真实可提取的文本。
+					if(draft.revision===revision) draft.pdfReport=report; // 内容变化时不再展示过时结果。
+				}catch(error){toast(error.message,true);} // 保留当前编辑。
+				finally{draft.checking=false;if(mineEditing===draft) render();} // 页面已切换时不打断操作。
+			}}),
+			el('button',{class:'btn primary',text:'导出 PDF',onclick:async(event)=>{ // 始终导出当前看到的编辑快照。
+				const button=event.currentTarget; // 锁住当前导出按钮。
+				button.disabled=true; // 防止重复启动打印。
+				button.textContent='导出中…'; // 显示浏览器正在生成 PDF。
+				try{await downloadExport({document:document_model,layout:draft.layout,title:draft.title,format:'pdf',filename:draft.title.trim()||'简历'});}catch(error){toast(error.message,true);} // 导出失败时保留所有内容。
+				finally{button.disabled=false;button.textContent='导出 PDF';} // 允许再次导出。
+			}}),
+		]),
+		draft.pdfReportNode, // 当前版本的实际 PDF 文本。
+		el('div',{class:'resume-mobile-mode',role:'group','aria-label':'简历编辑与预览'},[
+			el('button',{class:'resume-module','aria-pressed':String(!draft.mobilePreview),text:'编辑内容',onclick:()=>{draft.mobilePreview=false;render();}}), // 窄屏下保留切回表单入口。
+			el('button',{class:'resume-module','aria-pressed':String(Boolean(draft.mobilePreview)),text:'A4 预览',onclick:()=>{draft.mobilePreview=true;render();window.scrollTo?.(0,0);}}), // 不必滚过整张表单。
+		]),
+		el('div',{class:'resume-studio-grid'},[
+			el('aside',{class:'resume-form-pane'},[
+				el('div',{class:'toolbar resume-form-tools'},[
+					el('button',{class:'btn',text:'从我的求职档案填充',onclick:()=>chooseProfileFields(draft)}), // 显式选择资料来源。
+					el('button',{class:'btn',text:'添加模块',onclick:()=>mutate(()=>{sections.push({title:'自定义模块',note:'',items:[]});draft.section=sections.length-1;})}), // 支持额外章节。
+				]),
+				renderProfilePicker(draft), // 在写入前审核真实资料。
+				el('nav',{class:'resume-module-nav','aria-label':'简历模块'},[
+					el('button',{class:'resume-module','aria-pressed':draft.section===-1?'true':'false',text:'个人信息',onclick:()=>{draft.section=-1;render();}}), // 从模块返回个人信息。
+					module_buttons, // 其余模块依照文档顺序排列。
+				]),
+				el('div',{class:'resume-fields'},fields), // 当前区域的字段。
+				draft.originalMarkdown?el('details',{class:'resume-original'},[el('summary',{text:'查看导入或迁移前的原文'}),el('pre',{text:draft.originalMarkdown})]):null, // 提供无损核对入口。
+			]),
+			el('section',{class:'resume-preview-pane'},[
+				el('div',{class:'resume-paper-tools'},[
+					el('label',{class:'resume-field'},[
+						el('span',{text:'版式'}), // 换版式只更新渲染配置。
+						el('select',{class:'select','aria-label':'简历版式',onchange:(event)=>{draft.layout=event.target.value;change();}},[
+							...resume_presets.map((item)=>el('option',{value:item.key,text:item.title,selected:draft.layout===item.key})), // 三个主推版式。
+							draft.layout==='sidebar'?el('option',{value:'sidebar',text:'深色抬头（旧档案）',selected:true}):null, // 旧档案沿用深色样式。
+						]),
+					]),
+					[['字号', 'font',10,18,1],['行距','lineHeight',1.2,2,0.05],['页边距 mm','margin',8,26,1]].map(([label,key,min,max,step])=>resumeField(label,document_model.style[key],(value)=>{document_model.style[key]=value;change();},{type:'number',min,max,step})), // 空值恢复当前版式默认配置。
+					el('button',{class:'mini',text:'刷新预览',onclick:()=>{draft.previewRevision=-1;refreshResumePaper(draft);}}), // 支持请求失败后重试。
+				]),
+				draft.previewStatus, // 仅在加载或失败时出现提示。
+				preview, // 白色 A4 是编辑页的主要视觉内容。
+			]),
+		]),
+	]);
+}
+
+
+function applyConfirmedFitSuggestions(document_model,actions){
+	const fields=[ // 只从可以准确定位的正文中寻找原句。
+		[document_model.personal,['target','notes']],
+		...document_model.sections.flatMap((section)=>[[section,['note']],...section.items.map((item)=>[item,['title','meta','details']])]),
+	];
+	for(const action of actions){
+		const matches=fields.flatMap(([record,keys])=>keys.filter((key)=>record[key]?.includes(action.before)).map((key)=>[record,key])); // 定位候选字段。
+		if(matches.length!==1||matches[0][0][matches[0][1]].split(action.before).length!==2){
+			throw new Error('有建议无法唯一定位原句，请取消勾选该项，或复制后手动编辑'); // 避免改到错误的位置。
+		}
+		const [[record,key]]=matches; // 已确定唯一对应的内容字段。
+		record[key]=record[key].replace(action.before,()=>action.after); // 仅在副本中写入确认过的文字。
+	}
+}
+
 function renderResume() {
-  if (!aiStatus) return el('div', { class: 'skeleton' }, [el('i'), el('i'), el('i')]);
-
-  const templates = resumeTemplates ?? [];
-  const picked = templates.find((item) => item.id === activeTemplateId) ?? templates[0] ?? null;
+	if(mineEditing&&resume_tab!=='fit') return renderResumeEditor(mineEditing); // 编辑器独占简历工作区。
+	const navigation=el('div',{class:'resume-view-nav',role:'group','aria-label':'简历页面'},[
+		el('button',{class:'resume-module','aria-pressed':resume_tab!=='fit'?'true':'false',text:'简历工作台',onclick:()=>{resume_tab='mine';render();}}), // 返回简历列表。
+		el('button',{class:'resume-module','aria-pressed':resume_tab==='fit'?'true':'false',text:'岗位匹配',onclick:()=>{resume_tab='fit';render();}}), // 打开可选的 JD 工具。
+	]);
+	if(resume_tab!=='fit') return el('div',{},[navigation,renderResumeLibrary()]); // 工作台首页只展示简历主流程。
+	const resumes=mineState?.resumes??[]; // 让用户从实际可投递的档案中选择。
+	const picked=resumes.find((item)=>item.id===active_resume_id)??resumes[0]??null; // 已删除的选择自动回到第一份。
   const busy = resumeBusy;
-
-  // ── 一、方向简历 ─────────────────────────────────────────
-  const templateRows = templates.map((item) =>
-    el('div', { class: `tpl-row${picked && item.id === picked.id ? ' is-active' : ''}` }, [
-      el('div', { class: 'tpl-name' }, [
-        el('b', { text: item.name }),
-        item.edited ? el('span', { class: 'pill', text: '手改过' }) : null,
-        item.stale ? el('span', { class: 'pill warn', text: '画像已更新' }) : null,
-        // 方向相关性：画像里有多少这个词方向的东西。0 就是「这份模板没料」
-        item.relevance
-          ? el('span', {
-              class: `pill ${item.relevance.hits === 0 ? 'bad' : item.relevance.hits >= 3 ? 'ok' : ''}`,
-              text: `相关 ${item.relevance.hits}/${item.relevance.total}`,
-              title: item.relevance.words?.length ? `命中的词：${item.relevance.words.join('、')}` : '画像里没有这个方向的关键词',
-            })
-          : null,
-      ]),
-      el('div', { class: 'tpl-meta', text: `${item.markdown.length} 字　${item.bullets ?? 0} 条证据` }),
-      el('div', { class: 'spacer' }),
-      el('button', {
-        class: 'mini',
-        text: '预览',
-        onclick: () => {
-          activeTemplateId = item.id;
-          resumeEditing = false;
-          render();
-        },
-      }),
-      el('button', {
-        class: 'mini',
-        text: '编辑',
-        onclick: () => {
-          activeTemplateId = item.id;
-          resumeEditing = true;
-          render();
-        },
-      }),
-      el('button', {
-        class: 'mini',
-        text: '重新生成',
-        title: '按当前画像重排这份简历（会覆盖手改内容）',
-        onclick: async () => {
-          resumeBusy = 'template';
-          render();
-          try {
-            const payload = await postJson('/api/resume/templates', { id: item.id, force: true });
-            resumeTemplates = payload.templates;
-            resumeEditing = false;
-          } catch (error) {
-            toast(error.message, true);
-          }
-          resumeBusy = '';
-          render();
-        },
-      }),
-    ]),
-  );
-
-  const previewPane = picked
-    ? resumeEditing
-      ? el('div', { class: 'tpl-editor' }, [
-          el('textarea', {
-            class: 'tpl-textarea',
-            'aria-label': `${picked.name} 简历内容`,
-            value: picked.markdown,
-            oninput: (event) => {
-              resumeDraft = event.target.value;
-            },
-          }, []),
-          el('div', { class: 'toolbar' }, [
-            el('button', {
-              class: 'btn primary',
-              text: '保存',
-              onclick: async () => {
-                const markdown = (resumeDraft ?? '').trim();
-                if (!markdown) {
-                  toast('内容不能为空', true);
-                  return;
-                }
-                try {
-                  const payload = await postJson('/api/resume/templates', { id: picked.id, markdown });
-                  resumeTemplates = payload.templates;
-                  resumeEditing = false;
-                  toast('已保存');
-                } catch (error) {
-                  toast(error.message, true);
-                }
-                render();
-              },
-            }),
-            el('button', {
-              class: 'btn ghost',
-              text: '取消',
-              onclick: () => {
-                resumeEditing = false;
-                resumeDraft = null;
-                render();
-              },
-            }),
-          ]),
-        ])
-      : el('div', {}, [
-          picked.notice ? el('p', { class: 'phase-line', text: picked.notice }) : null,
-          el('pre', { class: 'resume-preview', text: picked.markdown }),
-        ])
-    : el('p', { class: 'hint-line', text: '还没有模板。点「生成全套」按当前画像生成 6 个方向。' });
-
-  const templatesSection = el('section', { class: 'section' }, [
-    el('div', { class: 'section-head' }, [
-      el('h2', { text: '方向简历' }),
-      el('span', { text: templates.length ? `固定 ${templates.length} 份，不按岗位增殖` : '' }),
-    ]),
-    el('p', { class: 'hint', text: '同一份画像，按方向取舍：后端留下并发/服务端，前端留下界面与工程化。面对具体 JD 不新建简历，只调这一份。' }),
-    el('div', { class: 'toolbar' }, [
-      el('button', {
-        class: 'btn primary',
-        text: busy === 'template' ? '生成中…' : templates.length ? '全部重新生成' : '生成全套',
-        disabled: Boolean(busy) || !aiStatus.profileReady,
-        title: aiStatus.profileReady ? '按当前画像重排（手改过的会保留）' : '还没有画像',
-        onclick: async () => {
-          resumeBusy = 'template';
-          render();
-          try {
-            const payload = await postJson('/api/resume/templates', {});
-            resumeTemplates = payload.templates;
-          } catch (error) {
-            toast(error.message, true);
-          }
-          resumeBusy = '';
-          render();
-        },
-      }),
-      !aiStatus.profileReady ? el('span', { class: 'hint-line', text: '先补画像：终端里跑 jobdesk profile init' }) : null,
-    ]),
-    templateRows.length ? el('div', { class: 'tpl-list' }, templateRows) : null,
-    previewPane,
-  ]);
 
   // ── 二、导入 JD ─────────────────────────────────────────
   const jdSection = el('section', { class: 'section' }, [
@@ -2467,10 +2523,15 @@ function renderResume() {
     el('textarea', {
       class: 'jd-textarea',
       'aria-label': '粘贴岗位 JD',
+	  'data-focus-key':'fit-jd', // 更新诊断状态后恢复焦点与光标。
       placeholder: '把岗位职责与任职要求整段贴进来…',
       value: jdInput,
       oninput: (event) => {
         jdInput = event.target.value;
+		jdResult=null; // 用户改动正文后必须按新内容识别。
+		fitResult=null; // 清除上一条岗位的结果与改写建议。
+		fit_checked.clear(); // 改写选择与诊断结果同生命周期。
+		if(!event.isComposing) render(); // 输入法组字结束后再更新识别入口。
       },
     }, []),
     el('div', { class: 'toolbar' }, [
@@ -2479,11 +2540,12 @@ function renderResume() {
         text: busy === 'import' ? '识别中…' : '识别这段文字',
         disabled: Boolean(busy) || !jdInput.trim(),
         onclick: async () => {
+		  const submitted=jdInput; // 将响应与发起时的正文绑定。
           resumeBusy = 'import';
           render();
           try {
-            const payload = await postJson('/api/jd/import', { text: jdInput });
-            jdResult = payload;
+			const payload=await postJson('/api/jd/import',{text:submitted}); // 解析该次提交快照。
+			if(jdInput===submitted) jdResult=payload; // 编辑期间收到旧内容时不覆盖现值。
             if (!payload.extracted && payload.partialError) toast(`没抽取成功，已保留原文：${payload.partialError}`, true);
             else toast(payload.extracted ? '已识别' : '已保存原文（未抽取字段）');
           } catch (error) {
@@ -2536,30 +2598,37 @@ function renderResume() {
   // ── 三、对比诊断 ─────────────────────────────────────────
   const fitSection = el('section', { class: 'section' }, [
     el('div', { class: 'section-head' }, [
-      el('h2', { text: '这份简历对这条 JD 差在哪' }),
+      el('h2', { text: '对照简历与岗位要求' }),
       el('span', { text: fitResult ? `${fitResult.name} · ${fitResult.model}` : '' }),
     ]),
-    el('p', { class: 'hint', text: '比的是「简历 vs JD」：哪些点已经能打、哪些有素材没写出来、哪些会被面试官抓着问。不生成新简历。' }),
+	  el('p',{class:'hint',text:'选择实际要投递的版本，查看已有优势、缺口和改法。'}), // 说明匹配使用的是实际档案。
     el('div', { class: 'toolbar' }, [
       el('select', {
         class: 'select',
         'aria-label': '用哪份简历诊断',
         onchange: (event) => {
-          activeTemplateId = event.target.value;
+		  active_resume_id=event.target.value; // 记住当前匹配目标。
+		  fitResult=null; // 切换简历时清除上一份结果。
+		  fit_checked.clear(); // 建议选择也随诊断目标重置。
           render();
         },
-      }, templates.map((item) => el('option', { value: item.id, text: item.name, selected: picked && item.id === picked.id }))),
+      }, resumes.map((item) => el('option', { value: item.id, text: item.title, selected: picked && item.id === picked.id }))),
       el('button', {
         class: 'btn primary',
         text: busy === 'fit' ? '诊断中…' : '开始诊断',
-        disabled: Boolean(busy) || !picked || !jdResult,
+        disabled: Boolean(busy) || !picked || !jdResult || !aiStatus?.configured,
         title: !jdResult ? '先在上面导入一条 JD' : '对照当前简历与这条 JD',
         onclick: async () => {
+		  const target=jdResult; // 固定本次诊断输入。
+		  active_resume_id=picked.id; // 回退到首份档案时也记录实际诊断对象。
           resumeBusy = 'fit';
           render();
           try {
-            const payload = await postJson('/api/resume/fit', { id: picked.id, jd: jdResult.jd });
-            fitResult = payload;
+		  const payload=await postJson('/api/resume/fit',{resumeId:picked.id,jd:target.jd}); // 诊断选中简历与提交时的 JD。
+			if(jdResult===target&&active_resume_id===picked.id){
+				fitResult=payload; // 只展示仍匹配当前岗位和简历的诊断。
+				fit_checked.clear(); // 新诊断的建议由用户重新确认。
+			}
           } catch (error) {
             toast(error.message, true);
           }
@@ -2568,17 +2637,26 @@ function renderResume() {
         },
       }),
     ]),
-    fitResult ? renderFitPanel(fitResult.fit) : null,
+	fitResult&&fitResult.id===picked?.id?el('div',{},[
+		renderFitPanel(fitResult.fit), // 保持优势、风险和原句改写的完整结果。
+		fitResult.fit.actions?.map((action,index)=>action.before&&action.after?el('label',{class:'resume-profile-option'},[
+			el('input',{type:'checkbox',checked:fit_checked.has(index),onchange:(event)=>{if(event.target.checked) fit_checked.add(index);else fit_checked.delete(index);}}), // 建议默认均未勾选。
+			el('span',{text:'在副本中应用「'+(action.where||action.before)+'」的建议'}), // 每条建议均可独立确认。
+		]):null),
+		el('button',{class:'btn',text:'复制为岗位定向版',disabled:mineBusy,onclick:()=>createOrImportResume(async()=>{ // 将确认的改动写入独立副本。
+			const result=fitResult; // 固定本次操作使用的诊断结果。
+			const actions=[...fit_checked].map((index)=>result.fit.actions[index]); // 固定已经同意的建议。
+			const value=await api('/api/resume/mine/one?id='+encodeURIComponent(picked.id)); // 读取选中档案的当前内容。
+			if(actions.length&&result.resumeUpdatedAt!==value.updatedAt) throw new Error('简历内容已更新，请重新诊断后再应用建议'); // 校验读取的版本。
+			applyConfirmedFitSuggestions(value.document,actions); // 仅将能精确定位的建议写入副本。
+			const copy=await postJson('/api/resume/mine',{title:('定向 '+value.title).slice(0,40),layout:value.layout,document:value.document,originalMarkdown:value.originalMarkdown,source:'copy'}); // 新档案有独立 ID。
+			resume_tab='mine'; // 创建后进入编辑器。
+			return copy; // 交给统一创建流程更新列表。
+		})}),
+	]):null, // 结果只显示在自己的档案下。
   ]);
 
-  const body = [];
-  if (!aiStatus.configured) body.push(aiSetupHint());
-  else if (!aiStatus.profileReady) {
-    body.push(el('p', { class: 'phase-line', text: '还没有画像：终端里跑 jobdesk profile init，生成出来的模板才会带你的经历。' }));
-  }
-  body.push(renderMineSection(), templatesSection, jdSection, fitSection);
-
-  return el('div', {}, body);
+	return el('div',{},[navigation,aiStatus?.configured?null:aiSetupHint(),jdSection,fitSection]); // AI 配置引导留在需要模型的页面。
 }
 
 /** 「简历 vs JD」诊断面板：适合 / 补强 / 风险 / 改法。 */
@@ -2741,35 +2819,11 @@ async function render() {
     }
   }
 
-  if (current === 'resume' && (!aiStatus || !resumeTemplates)) {
-    appEl.replaceChildren(el('div', { class: 'skeleton' }, [el('i'), el('i'), el('i')]));
-    if (!aiStatus) await loadAiStatus();
-    if (!resumeLayouts) {
-      try {
-        resumeLayouts = await api('/api/resume/layouts');
-      } catch {
-        resumeLayouts = { layouts: [] };
-      }
-    }
-    if (!mineState) {
-      try {
-        mineState = await loadMine();
-      } catch (error) {
-        mineState = { limit: 5, used: 0, resumes: [] };
-        toast('读不到我的简历：' + error.message, true);
-      }
-    }
-    if (!resumeTemplates) {
-      try {
-        const payload = await api('/api/resume/templates');
-        resumeTemplates = payload.templates ?? [];
-        activeTemplateId = resumeTemplates[0]?.id ?? null;
-      } catch (error) {
-        resumeTemplates = [];
-        toast(`读不到简历模板：${error.message}`, true);
-      }
-    }
-  }
+	if(current==='resume'&&!mineState&&!mineError){
+		appEl.replaceChildren(el('div',{class:'skeleton'},[el('i'),el('i'),el('i')])); // 只等待本机简历目录。
+		try{await loadMine();}catch(error){mineError=error.message;} // 保留失败状态供用户重试。
+	}
+	if(current==='resume'&&resume_tab==='fit'&&!aiStatus) await loadAiStatus(); // 只在使用岗位匹配时读取模型配置。
 
   // 用 switch 而不是嵌套三元：视图一多，嵌套三元会很快看不懂
   let view;
@@ -2809,6 +2863,7 @@ async function render() {
 
   appEl.replaceChildren(view);
   renderChrome();
+
 
   if (focusKey) {
     const next = appEl.querySelector?.(`[data-focus-key="${focusKey}"]`) ?? null;
@@ -3101,6 +3156,11 @@ function startConnectionWatch() {
 }
 
 async function boot() {
+	window.addEventListener?.('beforeunload',(event)=>{ // 在自动保存结束前关闭页面时提醒用户。
+		if(!mineEditing||mineEditing.saved===mineEditing.revision) return; // 已保存的文档可直接离开。
+		event.preventDefault(); // 请求浏览器确认离开。
+		event.returnValue=true; // 兼容需要 returnValue 的浏览器。
+	});
   // 刷新后回到原来那一页：地址栏里是什么就渲染什么
   current = viewFromHash() ?? current;
   syncHash(current, { replace: true });

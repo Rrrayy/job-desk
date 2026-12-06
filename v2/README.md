@@ -225,6 +225,22 @@ node bin/jobdesk.mjs mcp        # stdio，JSON-RPC 2.0
 
 非法迁移在**数据层**被拒绝（CLI 与网页走同一个校验），不靠按钮隐藏。
 
+## 简历工作台
+
+打开「简历」先看「我的简历」，最多保存 20 份。可以新建空白简历，使用技术校招、项目优先或紧凑单栏版式，导入 MD、TXT、HTML、DOCX、PDF，也可以复制已有版本。模板缩略图展示虚构示例。使用版式从空白字段开始，有资料要复用时，打开「从我的求职档案填充」并勾选确认。
+
+左侧填写个人信息和各模块，可添加、删除或移动模块和条目。右侧预览 A4，并可调节字号、行距和页边距。编辑自动保存，出现写入冲突时保留当前输入并提示。新版简历的 HTML 预览和 PDF 使用同一个内容与排版模型。列表仍提供 Word、HTML 和 Markdown 导出。
+
+已有简历使用原 ID。打开旧档案时，系统尝试把可识别的 Markdown 转为表单，原文可在编辑页展开核对。第一次保存表单后保留原文。PDF 导入需要文件有可读的文本层。
+
+「岗位匹配」使用所选的已保存简历。配置模型后可对照 JD，勾选核对过的改写建议，再复制成一份独立的投递版本。只有能唯一定位原句的建议可以直接应用到副本。
+
+岗位详情通过 `GET /api/leads/detail?key=...` 读取已记录的 JD，列表只提供 `hasJd`。在工作台选择「检查 PDF 文字」可通过 `format=check` 查看打印结果的文字层。HTTP 服务同时接受两份打印，满载时返回 429。
+
+「选简历并记录投递」会把岗位、已投状态与文档快照作为一批事件追加。已有投递可以在详情补充快照，正文和排版随事件流备份。历史材料可以用投递 ID 和快照 ID 重新导出。已发送的文件如果后来在其他地方改过，台账仍以记录的快照为准。
+
+网页主要接口包括 `/api/resume/mine`、`/api/resume/apply`、`/api/resume/workbench/paper`、`/api/resume/workbench/profile`、`/api/resume/import`、`/api/resume/export` 和 `/api/resume/fit`。
+
 ## 结构
 
 ```
@@ -235,6 +251,17 @@ bin/jobdesk.mjs   唯一写入口（CLI）
 server.mjs        本地 HTTP，只监听 127.0.0.1
 web/              只读视图，不写业务逻辑
 test/             node:test，零依赖
+```
+
+简历相关模块：
+
+```
+core/resume-templates.mjs  12 个方向（内容骨架）+ 章节构造器 + 词边界
+core/resume-samples.mjs    示例画像（缩略图用的确定性骨架内容）
+core/resume-gallery.mjs    方向模板接口的组装（CLI 与旧接口兼容）
+core/resume-layouts.mjs    旧版式渲染与 Markdown 解析
+core/resume-document.mjs   表单模型、原文转换与 A4 排版
+core/resume-store.mjs      本地档案、原文与版本保存
 ```
 
 规则三条：
@@ -257,10 +284,21 @@ test/             node:test，零依赖
 ## 测试
 
 ```bash
-npm test       # node --test --test-isolation=none "test/*.test.mjs"
+npm test       # node --test "test/*.test.mjs"
 ```
 
-15 条，覆盖：状态机完整性、非法迁移、appliedAt 的产生条件与不可覆盖性、事件乱序、缺字段容错、悬空事件、沉默天数、漏斗口径。
+544 条，覆盖：状态机完整性、非法迁移、appliedAt 的产生条件与不可覆盖性、事件乱序、缺字段容错、
+悬空事件、沉默天数、漏斗口径；简历侧另有 12 个方向的结构唯一性（章节顺序 / 结构签名 / terms 重合度）、
+48 个「方向 × 版式」组合的缩略图渲染与确定性、三个模板库端点的状态码与**零写盘**、
+网页层 12 张卡 + 搜索防抖 + 版式 chip + 套用 / 409 + 无 `attachShadow` 降级。
+
+真实浏览器验收：
+
+```bash
+npm start                 # 另开一个终端
+npm run audit:overflow    # 7 个宽度 × 8 个视图扫「撑破容器」
+node build/probes/gen-gallery-page.mjs   # 生成 48 张对照页供人眼确认
+```
 
 ## 路线
 

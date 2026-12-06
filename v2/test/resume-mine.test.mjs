@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { startServer } from '../server.mjs';
+import { MAX_RESUMES } from '../core/resume-store.mjs';
 import { markdownToDocx } from '../core/docx.mjs';
 import { findBrowser } from '../core/pdf-print.mjs';
+import { extractPdfText } from '../core/pdf-text.mjs'; // 验证新版 PDF 保留中文字层。
 
 /**
- * 「我的简历」：最多 5 份，导入 / 编辑 / 导出。
+ * 「我的简历」：最多 MAX_RESUMES 份（R3 从 5 提到 20），导入 / 编辑 / 导出。
  *
  * 这一层的价值在边界：到上限怎么拒绝、导入失败怎么说话、导出是不是真的给出文件。
  */
@@ -34,13 +36,52 @@ async function withServer(run) {
 const post = (base, path, body) =>
   fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
-test('我的简历：初始是空的，上限 5', async () => {
+test('旧简历迁入表单后保留 ID 和原文，旧窗口保存时返回冲突',async()=>{
+	await withServer(async({base})=>{
+		const markdown='# 示例同学\n\n## 自定义研究\n### 原始条目\n- 自定义成果'; // 模拟旧版本保存的数据。
+		const {resume}=await (await post(base,'/api/resume/mine',{title:'迁移用',markdown})).json(); // 通过旧入口创建简历。
+		const route='/api/resume/mine/one?id='+resume.id; // 重新读取同一个档案。
+		const editable=await (await fetch(base+route)).json(); // 获取表单和备查原文。
+		assert.equal(editable.document.sections[0].title,'自定义研究'); // 自定义章节进入表单。
+		editable.document.sections[0].items[0].details='改过的成果'; // 修改可识别条目。
+		const edit={id:resume.id,document:editable.document,expectedUpdatedAt:resume.updatedAt}; // 模拟第一次确认保存。
+		assert.equal((await post(base,'/api/resume/mine/update',edit)).status,200); // 对原 ID 完成迁移。
+		assert.equal((await post(base,'/api/resume/mine/update',edit)).status,409); // 拒绝覆盖已变更的档案。
+		const restored=await (await fetch(base+route)).json(); // 模拟刷新后重新打开。
+		assert.equal(restored.originalMarkdown,markdown); // 原始文字可以逐字核对。
+		assert.match(restored.markdown,/改过的成果/); // 兼容接口匹配当前内容。
+	});
+});
+
+test('结构化预览与 PDF 共用排版，中文长简历能在两页读回',async(t)=>{
+	if(!findBrowser()) return t.skip('需要 Edge 或 Chrome'); // 没有浏览器时报告跳过。
+	await withServer(async({base})=>{
+		const sample={personal:{name:'中文验收简历',target:'后端开发'},sections:[{title:'项目经历',items:[]}]}; // 确定性纸面数据。
+		for(const count of [3,22]){
+			sample.sections[0].items=Array.from({length:count},(_,index)=>({title:'独立项目 '+(index+1),meta:'2026.12',details:'实现事件扫描与状态持久化。\n中文验收要点 '+(index+1)})); // 隔离单页和双页边界。
+			const input={document:sample,layout:'clean'}; // 两种输出使用同一个编辑快照。
+			const preview=await post(base,'/api/resume/export',{...input,format:'html',inline:true}); // 从工作台入口获得预览。
+			assert.match(await preview.text(),/中文验收简历/); // HTML 保留中文。
+			const response=await post(base,'/api/resume/export',{...input,format:'pdf'}); // 用相同数据实际调用本机浏览器打印。
+			assert.equal(response.status,200); // 确认返回真正的导出文件。
+			const pdf=Buffer.from(await response.arrayBuffer()); // 读取二进制并校验页数。
+			const pages=(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)??[]).length; // PDF 页字典不包含页树对象。
+			assert.equal(pages,count===3?1:2); // 防止产生空白页。
+			const extracted=extractPdfText(pdf); // 读取可复制的 PDF 正文。
+			if(!/[\u4e00-\u9fff]/u.test(extracted.text)) return t.skip('本机没有可用的中文 PDF 字体'); // 识别缺失中文字体的执行环境。
+			assert.match(extracted.text,/中文验收简历/); // 中文姓名保持可提取。
+			assert.ok(extracted.text.includes('中文验收要点 '+count)); // 最后一页末尾内容也被打印。
+		}
+	});
+});
+
+test(`我的简历：初始是空的，上限 ${MAX_RESUMES}`, async () => {
   await withServer(async ({ base }) => {
     const res = await fetch(`${base}/api/resume/mine`);
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.equal(data.used, 0);
-    assert.equal(data.limit, 5);
+    assert.equal(data.limit, MAX_RESUMES);
     assert.deepEqual(data.resumes, []);
   });
 });
@@ -65,23 +106,23 @@ test('我的简历：新增 / 改标题 / 改正文 / 删除', async () => {
   });
 });
 
-test('我的简历：到 5 份上限时报 409，并指出该删哪份', async () => {
+test(`我的简历：到 ${MAX_RESUMES} 份上限时报 409，并指出该删哪份`, async () => {
   await withServer(async ({ base }) => {
-    for (let i = 1; i <= 5; i += 1) {
+    for (let i = 1; i <= MAX_RESUMES; i += 1) {
       const res = await post(base, '/api/resume/mine', { title: `第 ${i} 份`, markdown: `# 甲 ${i}` });
       assert.equal(res.status, 200, `第 ${i} 份应该能存进去`);
     }
 
-    const sixth = await post(base, '/api/resume/mine', { title: '第六份', markdown: '# 乙' });
-    assert.equal(sixth.status, 409, '第 6 份必须被拒');
-    const body = await sixth.json();
-    assert.match(body.error, /最多只能存 5 份/);
+    const over = await post(base, '/api/resume/mine', { title: '超出的那份', markdown: '# 乙' });
+    assert.equal(over.status, 409, `第 ${MAX_RESUMES + 1} 份必须被拒`);
+    const body = await over.json();
+    assert.match(body.error, new RegExp(`最多只能存 ${MAX_RESUMES} 份`));
     assert.ok(body.oldest?.title, '要指出哪份最久没改，方便用户删');
 
     // 删一份之后又能加
     const list = await (await fetch(`${base}/api/resume/mine`)).json();
     await post(base, '/api/resume/mine/delete', { id: list.resumes[0].id });
-    const again = await post(base, '/api/resume/mine', { title: '第六份', markdown: '# 乙' });
+    const again = await post(base, '/api/resume/mine', { title: '超出的那份', markdown: '# 乙' });
     assert.equal(again.status, 200);
   });
 });

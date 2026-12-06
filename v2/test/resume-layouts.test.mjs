@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { RESUME_LAYOUTS, findLayout, parseResume, recommendLayout, renderLayout } from '../core/resume-layouts.mjs';
+import { RESUME_LAYOUTS, findLayout, isKnownLayout, parseResume, recommendLayout, renderLayout, renderLayoutParts } from '../core/resume-layouts.mjs';
 import { markdownToHtml } from '../core/resume-export.mjs';
 
 /**
@@ -189,14 +189,14 @@ test('导出闭环：四种版式的 PDF 都能被解析器读回文字（ATS �
 
   // 环境没有中文字体时（某些 CI 镜像），PDF 里的中文会渲染成空白 ——
   // 那是环境问题，不该记成模板的失败。先用一页已知中文探一下。
-  const probe = extractPdfText(htmlToPdf(renderLayout(model, 'clean', { title: 'probe' })));
+	const probe=extractPdfText(await htmlToPdf(renderLayout(model,'clean',{title:'probe'}))); // 等待异步打印。
   if (!/[\u4e00-\u9fa5]/.test(probe.text)) {
     t.diagnostic('本机没有中文字体，PDF 里的中文无法渲染，跳过闭环检查');
     return;
   }
 
   for (const layout of RESUME_LAYOUTS) {
-    const pdf = htmlToPdf(renderLayout(model, layout.key, { title: layout.key }));
+		const pdf=await htmlToPdf(renderLayout(model,layout.key,{title:layout.key})); // 每种布局运行一次真实导出。
     const back = extractPdfText(pdf);
 
     assert.equal(back.hasTextLayer, true, `${layout.key} 的 PDF 没有文字层`);
@@ -204,4 +204,43 @@ test('导出闭环：四种版式的 PDF 都能被解析器读回文字（ATS �
       assert.ok(back.text.includes(keyword), `${layout.key} 读回后缺「${keyword}」，实际：${back.text.slice(0, 60)}`);
     }
   }
+});
+test('renderLayoutParts：拆出的 css/body 拼回必须与 renderLayout 字节相等（防重构走形）', () => {
+  // 模板库的缩略图直接用「<style> + body」这两段塞进 shadow root。
+  // 一旦 renderLayout 的拼法变了而缩略图还按老写法拼，预览就会和导出不一样 ——
+  // 所以这里用「拆开再拼回」把两者的等价关系钉死。
+  const model = parseResume(MD);
+
+  for (const layout of RESUME_LAYOUTS) {
+    const full = renderLayout(model, layout.key, { title: '简历' });
+    const parts = renderLayoutParts(model, layout.key);
+
+    assert.equal(parts.layout.key, layout.key, '拆出来的版式 key 要对');
+    assert.ok(parts.css.length > 100, 'CSS 不能是空的');
+    assert.ok(parts.body.length > 100, 'body 不能是空的');
+    assert.doesNotMatch(parts.body, /<style>/, 'body 里不该混进 <style>');
+    assert.doesNotMatch(parts.css, /<div/, 'CSS 里不该混进 HTML');
+
+    const rebuilt = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>简历</title>
+<style>${parts.css}</style>
+</head>
+<body class="layout-${parts.layout.key}">
+${parts.body}
+</body>
+</html>`;
+    assert.equal(rebuilt, full, `${layout.key} 拼回后与 renderLayout 不一致`);
+  }
+});
+
+test('isKnownLayout：4 个正式 key 与老 key 都算认识，乱写的不算', () => {
+  for (const layout of RESUME_LAYOUTS) assert.equal(isKnownLayout(layout.key), true);
+  for (const legacy of ['apply', 'classic', 'showcase', 'stackoverflow', 'compact']) {
+    assert.equal(isKnownLayout(legacy), true, `老 key ${legacy} 要算认识（正常映射，不该报 fallback）`);
+  }
+  assert.equal(isKnownLayout('乱写的版式'), false);
+  assert.equal(isKnownLayout(''), false);
 });

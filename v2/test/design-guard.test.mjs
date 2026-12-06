@@ -132,3 +132,36 @@ test('看板：列宽稳定、不折行，放不下时整块横向滚动', () =>
   assert.match(colRule, /max-width:\s*\d+px/);
   assert.match(colRule, /flex:\s*1 1 0/);
 });
+
+/* ------------------------- 模板库：缩略图纪律 ------------------------- */
+
+/** 把 CSS 规则压成一行，方便按 `属性: 值` 断言（不必为每种空格写法写正则）。 */
+const squash = (text) => String(text ?? '').replace(/[ \t\r\n]+/g, ' ');
+
+test('缩略图是装饰：aria-hidden + pointer-events: none + 不挂事件', () => {
+  const js = read('app.js');
+  const css = read('styles.css');
+
+  // JS：缩略图容器必须 aria-hidden（读屏用户不该被 12 份简历念一遍），
+  // 并且里面没有任何 onclick —— 点击入口是外面那个 button
+	assert.match(js,/class:'resume-thumb','aria-hidden':'true'/); // 读屏使用可见的编辑按钮。
+	const markup=/function resumePaperThumb[^]*?^}/m.exec(js)?.[0]??''; // 缩略图容器本身是装饰。
+	assert.doesNotMatch(markup,/onclick/); // 点击事件在外层按钮。
+	const thumb_rule=/\.resume-thumb\s*\{([^}]*)\}/.exec(css)?.[1]??''; // 读取真实纸面容器样式。
+	assert.match(thumb_rule,/overflow:\s*hidden/); // 裁切放不下的边缘。
+	const frame_rule=/\.resume-thumb iframe\s*\{([^}]*)\}/.exec(css)?.[1]??''; // 同一个 A4 页面缩小展示。
+	assert.match(frame_rule,/width:\s*794px.*height:\s*1123px/); // 维持 A4 比例。
+	assert.match(frame_rule,/pointer-events:\s*none/); // 不阻挡外层按钮。
+	assert.match(frame_rule,/zoom:/); // 整体缩放真实纸面。
+});
+
+test('模板库不做「卡片堆」审美：无渐变、无 transition: all、卡片不圆角不阴影', () => {
+  const css = read('styles.css');
+  assert.doesNotMatch(css, /transition:\s*all/);
+  assert.doesNotMatch(css, /radial-gradient|linear-gradient/);
+
+  const cardRule = squash(/\.resume-library-card\s*\{([^}]*)\}/.exec(css)?.[1] ?? '');
+  assert.ok(!cardRule.includes('border-radius'), '卡片是纸上的分割线，不是圆角块');
+  assert.ok(!cardRule.includes('box-shadow'), '不用阴影');
+	assert.match(read('app.js'),/loading:'lazy'/); // 档案卡片延迟加载纸面。
+});

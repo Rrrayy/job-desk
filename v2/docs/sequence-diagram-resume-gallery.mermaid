@@ -1,0 +1,88 @@
+%% 简历模板库（Resume Gallery）时序图 —— v3.2 设计稿
+%% 对应 docs/DESIGN-resume-gallery.md §10
+sequenceDiagram
+  autonumber
+  participant U as 用户
+  participant W as web/app.js
+  participant S as server.mjs
+  participant G as core/resume-gallery.mjs
+  participant T as core/resume-templates.mjs
+  participant L as core/resume-layouts.mjs
+  participant M as core/resume-store.mjs
+
+  rect rgb(245, 243, 238)
+  Note over U,M: ① 进入简历页，拉模板库
+  U->>W: 点「简历」
+  W->>S: GET /api/resume/gallery
+  S->>S: readProfileJson / readTemplates（只读）
+  S->>G: buildGallery({directions, layouts, profile, stored, view:'direction', withThumbs:true})
+  loop 12 个方向
+    G->>T: resolveDirection(key)
+    G->>G: sampleMarkdownForDirection(direction)
+    G->>L: parseResume → renderLayoutParts(model, defaultLayout)
+    G->>T: buildTemplate(profile, key) → readiness
+  end
+  G-->>S: {directions[12], thumbs{12}, layouts[4], profileReady}
+  S-->>W: 200 JSON
+  W->>W: 渲染搜索框 + 12 chip + 网格
+  W->>W: 分批注入 shadow root（前 6 立即，其余 rAF）
+  W->>U: 12 张 A4 缩略卡（示例骨架）
+  end
+
+  rect rgb(248, 246, 243)
+  Note over U,M: ② 搜索 / 筛选（纯前端，不打 API）
+  U->>W: 输入「C++」
+  W->>W: 120ms 防抖 → 匹配 label/short/target/searchTags
+  W->>U: 只剩 C++ 卡（或空态 + 清空）
+  U->>W: 点 chip「算法」
+  W->>U: 只显示算法卡
+  end
+
+  rect rgb(245, 243, 238)
+  Note over U,M: ③ 卡内换版式
+  U->>W: 点 sidebar chip
+  W->>S: GET /api/resume/thumb?direction=cpp&layout=sidebar
+  S->>G: buildThumb({direction, layout, mode:'sample'})
+  G->>T: renderDirectionResume(sampleProfile, direction)
+  G->>L: parseResume → renderLayoutParts(model, 'sidebar')
+  G-->>S: {html, meta{estimatePages, headings}}
+  S-->>W: 200 JSON
+  W->>W: 替换该卡 shadow root 内容（其他卡不动）
+  W->>U: 缩略图换成深色侧栏 + 「投递慎用」提醒
+  end
+
+  rect rgb(248, 246, 243)
+  Note over U,M: ④ 用这个模板
+  U->>W: 点「用这个模板」
+  W->>S: POST /api/resume/apply {direction:'cpp', layout:'sidebar'}
+  S->>S: readProfileJson（缺 → 400）
+  S->>G: applyTemplate({profile, directionKey, layout})
+  G->>T: renderDirectionResume(profile, direction)
+  T-->>G: {markdown, notice}
+  G->>L: findLayout(layout)（非法回落 clean + warning）
+  G-->>S: {markdown, title, layout, warnings}
+  S->>M: addResume(dataDir, {title, markdown, layout, source:'template'})
+  alt 已到 5 份
+    M-->>S: ResumeLimitError{limit, oldest}
+    S-->>W: 409 {error, limit, oldest}
+    W->>U: 红字 + 定位「我的简历」并高亮该删的
+  else 成功
+    M-->>S: resume
+    S-->>W: 200 {resume, used, limit, warnings}
+    W->>W: mineState=loadMine(); mineEditing={id,title,markdown,layout}
+    W->>U: 展开编辑器（focus 标题），warnings 以提示条显示
+  end
+  end
+
+  rect rgb(245, 243, 238)
+  Note over U,M: ⑤ 预览我的内容（可选）
+  U->>W: 点「预览我的内容」
+  W->>S: GET /api/resume/thumb?direction=cpp&layout=sidebar&mode=profile
+  alt 没有画像
+    S-->>W: 400 还没有画像（不回退 sample）
+    W->>U: 提示先补画像
+  else 有画像
+    S-->>W: 200 {html, meta}
+    W->>U: 大图面板（iframe srcdoc）
+  end
+  end

@@ -9,10 +9,15 @@
  * 不能让用户以为「导出中…」然后拿到一个空文件。
  */
 
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+
+const run_browser=promisify(execFile); // 等待浏览器打印时允许服务继续处理其他请求。
 
 /** 常见浏览器路径（Windows 优先，其它平台按命令名找）。 */
 const CANDIDATES = [
@@ -48,7 +53,7 @@ export function findBrowser() {
  * @param {{ browser?: string, timeoutMs?: number }} [opts]
  * @returns {Buffer}
  */
-export function htmlToPdf(html, { browser = null, timeoutMs = 60000 } = {}) {
+export async function htmlToPdf(html, { browser = null, timeoutMs = 30000, signal } = {}) {
   const exe = browser ?? findBrowser();
   if (!exe) {
     throw new Error(
@@ -56,31 +61,46 @@ export function htmlToPdf(html, { browser = null, timeoutMs = 60000 } = {}) {
     );
   }
 
-  const dir = mkdtempSync(join(tmpdir(), 'jobdesk-pdf-'));
+	const dir=await mkdtemp(join(tmpdir(),'jobdesk-pdf-')); // 每个任务独立保存临时文件。
   const htmlPath = join(dir, 'resume.html');
   const pdfPath = join(dir, 'resume.pdf');
 
   try {
-    writeFileSync(htmlPath, html, 'utf8');
-    const url = `file:///${htmlPath.replace(/\\/g, '/')}`;
+		await writeFile(htmlPath,html,'utf8'); // 写入同源的排版文档。
+		const url=pathToFileURL(htmlPath).href; // 正确编码本机路径。
 
-    execFileSync(
-      exe,
-      [
-        '--headless=new',
-        '--disable-gpu',
-        '--no-first-run',
-        '--no-pdf-header-footer',
-        `--user-data-dir=${join(dir, 'profile')}`,
-        `--print-to-pdf=${pdfPath}`,
-        '--virtual-time-budget=5000',
-        url,
-      ],
-      { stdio: 'ignore', timeout: timeoutMs, windowsHide: true },
-    );
+    try {
+		await run_browser(
+        exe,
+        [
+          '--headless=new',
+          '--disable-gpu',
+          '--no-first-run',
+          '--no-pdf-header-footer',
+          `--user-data-dir=${join(dir, 'profile')}`,
+          `--print-to-pdf=${pdfPath}`,
+          '--virtual-time-budget=5000',
+          url,
+        ],
+        // stderr 必须接住：`stdio: 'ignore'` 时浏览器失败只剩一句「Command failed」，
+        // 真实原因（退出码 / 被谁杀的 / profile 建不起来）全丢 —— 这个 flake 就是被这个坑住的。
+			{timeout:timeoutMs,windowsHide:true,signal}, // 响应超时及客户端取消。
+      );
+    } catch (error) {
+      const detail = String(error?.stderr ?? '')
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .slice(-3)
+        .join(' ')
+        .slice(0, 300);
+      const reason = error?.signal
+        ? `被信号 ${error.signal} 终止（可能超时或被杀进程）`
+        : `退出码 ${error?.status ?? '未知'}`;
+      throw new Error(`浏览器打印失败（${reason}）${detail ? `：${detail}` : ''}`);
+    }
 
-    if (!existsSync(pdfPath)) throw new Error('浏览器没有产出 PDF（可能是页面加载失败）');
-    const buffer = readFileSync(pdfPath);
+		const buffer=await readFile(pdfPath).catch(()=>{throw new Error('浏览器没有产出 PDF（可能是页面加载失败）');}); // 读取完整的打印产物。
     if (buffer.subarray(0, 5).toString('latin1') !== '%PDF-') {
       throw new Error('浏览器产出的不是有效 PDF');
     }
@@ -88,7 +108,7 @@ export function htmlToPdf(html, { browser = null, timeoutMs = 60000 } = {}) {
   } finally {
     // 临时目录里有浏览器 profile（几十 MB），必须清掉
     try {
-      rmSync(dir, { recursive: true, force: true });
+		await rm(dir,{recursive:true,force:true,maxRetries:2,retryDelay:100}); // 释放浏览器临时目录。
     } catch {
       /* Windows 上可能还被占用，留着也无妨：在系统临时目录里 */
     }

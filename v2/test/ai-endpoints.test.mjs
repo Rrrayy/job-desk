@@ -31,6 +31,7 @@ const LEAD = {
 
 /** 起一个假模型服务，返回 baseUrl。 */
 async function startMockAi({ failReview = false } = {}) {
+	const fit_inputs=[]; // 收集模型收到的简历内容用于检查版本选择。
   const reply = {
     analyze: {
       summary: '方向对口，但学历门槛卡住了，先别投',
@@ -79,8 +80,10 @@ async function startMockAi({ failReview = false } = {}) {
     });
     req.on('end', () => {
       let system = '';
+	  let messages=[]; // 记录确实发给模型的消息。
       try {
-        system = String(JSON.parse(body)?.messages?.[0]?.content ?? '');
+		messages=JSON.parse(body)?.messages??[]; // 从 HTTP 请求读入实际上下文。
+		system=String(messages[0]?.content??''); // 根据系统提示区分调用。
       } catch {
         /* ignore */
       }
@@ -95,6 +98,7 @@ async function startMockAi({ failReview = false } = {}) {
             : system.includes('硬门槛')
               ? 'analyze'
               : 'score';
+	  if(kind==='fit') fit_inputs.push(messages.map((message)=>message.content).join('\n')); // 只记录参与匹配的正文请求。
       if (failReview && kind === 'reviewer') {
         res.writeHead(500, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: '评审服务暂时不可用' }));
@@ -107,7 +111,7 @@ async function startMockAi({ failReview = false } = {}) {
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
-  return { baseUrl: `http://127.0.0.1:${port}/v1`, close: () => new Promise((r) => server.close(r)) };
+	return {baseUrl:`http://127.0.0.1:${port}/v1`,fit_inputs,close:()=>new Promise((resolve)=>server.close(resolve))}; // 返回假模型地址和收到的匹配请求。
 }
 
 /** 起我们的服务，数据目录预置一条岗位 + 画像。 */
@@ -416,6 +420,24 @@ test('简历诊断：返回适合 / 补强 / 风险 / 改法', async () => {
     assert.ok(payload.fit.actions.length);
     assert.ok(payload.jdChars > 0);
   });
+});
+
+test('同一个岗位诊断可选择两份不同的已保存简历',async()=>{
+	await withServer(async({base,mock})=>{
+		const jd='岗位职责：负责后端服务开发。任职要求：熟悉 C++，2027 届本科及以上。'; // 固定同一个岗位。
+		for(const title of ['第一份投递标记','第二份投递标记']){
+			const {resume}=await (await post(base,'/api/resume/mine',{title,document:{personal:{name:title}}})).json(); // 创建内容不同的两份草稿。
+			const response=await post(base,'/api/resume/fit',{resumeId:resume.id,jd}); // 真实接口按档案 ID 诊断。
+			assert.equal(response.status,200); // 两份均可独立匹配。
+			const fit=await response.json(); // 检查返回结果指向提交的版本。
+			assert.equal(fit.id,resume.id); // 结果对应正确档案。
+			assert.equal(fit.resumeUpdatedAt,resume.updatedAt); // 复制建议可以验证来源版本。
+		}
+		assert.match(mock.fit_inputs[0],/第一份投递标记/); // 第一份正文确实送入模型。
+		assert.doesNotMatch(mock.fit_inputs[0],/第二份投递标记/); // 第一份正文不混入第二份。
+		assert.match(mock.fit_inputs[1],/第二份投递标记/); // 更换档案后切换模型输入。
+		assert.doesNotMatch(mock.fit_inputs[1],/第一份投递标记/); // 第二次诊断独立于第一次。
+	});
 });
 
 test('简历诊断：JD 太短 400；模板不存在 404；没配模型 400', async () => {

@@ -9,6 +9,9 @@
  * 元素有 children / className / textContent / 事件 / classList，足够查结构。
  */
 
+/** 最近一次 focus 的元素（测试要断言「套用模板后光标落在标题上」）。 */
+export const focusLog = [];
+
 class El {
   constructor(tag) {
     this.tagName = String(tag).toUpperCase();
@@ -69,6 +72,36 @@ class El {
     this._text = String(value ?? '');
   }
 
+  /**
+   * 极简 innerHTML：只记住字符串，不解析成节点。
+   *
+   * 缩略图注水就是往 shadow root 里写 `html`，测试只需要断言「内容被换掉了」，
+   * 不需要真的建出几千个节点。
+   */
+  get innerHTML() {
+    return this._innerHTML ?? '';
+  }
+
+  set innerHTML(value) {
+    this._innerHTML = String(value ?? '');
+    this.children = [];
+    this._text = '';
+  }
+
+  /**
+   * 极简 attachShadow：返回一个能接收 innerHTML 的节点。
+   *
+   * 真实浏览器里 shadow root 是隔离 CSS 的关键（缩略图内的 `body{}` / `@page{}`
+   * 不能污染主页面）；这里只要形状对得上，够 app.js 走同一条分支即可。
+   */
+  attachShadow() {
+    if (!this.shadowRoot) {
+      this.shadowRoot = new El('#shadow-root');
+      this.shadowRoot.parentNode = this;
+    }
+    return this.shadowRoot;
+  }
+
 /**
    * 追加子节点。
    *
@@ -122,6 +155,10 @@ class El {
     this.attributes.set(name, String(value));
     if (name === 'class') this.className = String(value);
     if (name === 'id') this.id = String(value);
+    // 布尔属性要与浏览器同义：真机上 `disabled="true"` 就是「点不了」，
+    // shim 里只记录 attribute 而不改属性，会让「按钮被禁用」这类断言测了个寂寞。
+    if (name === 'disabled') this.disabled = String(value) !== 'false';
+    if (name === 'checked') this.checked = String(value) !== 'false';
     if (name.startsWith('data-')) this.dataset[name.slice(5)] = String(value);
   }
 
@@ -190,7 +227,9 @@ class El {
     return null;
   }
 
-  focus() {}
+  focus() {
+    focusLog.push(this);
+  }
 
   reportValidity() {
     return true;
@@ -224,6 +263,32 @@ class El {
 }
 
 /** 装一个假 document，返回 { document, window } 以及拿元素的入口。 */
+/**
+ * 最小 IntersectionObserver：`observe()` 时**同步**回调「可见」。
+ *
+ * 缩略图注水依赖它做分批，但正确性不许依赖它 —— 所以这里同步回调，
+ * 让测试里的「分批」和「全量」走的是同一套断言。
+ */
+class IntersectionObserverStub {
+  constructor(callback) {
+    this.callback = callback;
+    this.targets = new Set();
+  }
+
+  observe(target) {
+    this.targets.add(target);
+    this.callback([{ target, isIntersecting: true }], this);
+  }
+
+  unobserve(target) {
+    this.targets.delete(target);
+  }
+
+  disconnect() {
+    this.targets.clear();
+  }
+}
+
 /** 在假 DOM 里按 id 找节点（深度优先）。浏览器里就是这行为，不能只会凭空造节点。 */
 function findById(node, id) {
   if (!node) return null;
@@ -301,6 +366,9 @@ export function installDom() {
       },
     },
     localStorage: { getItem: () => null, setItem: () => {} },
+    // 缩略图分批注水用；没有时 app.js 会退化为全量注入（正确性不依赖它）
+    IntersectionObserver: IntersectionObserverStub,
+    requestIdleCallback: (handler) => setTimeout(() => handler({ timeRemaining: () => 8 }), 0),
   };
   return {
     document,
@@ -315,8 +383,23 @@ export function installDom() {
   };
 }
 
+/**
+ * 删掉 attachShadow，模拟旧 WebView / 极简嵌入环境。
+ *
+ * 返回恢复函数：prototype 上的方法删掉会影响同一个进程里的后续测试，
+ * 所以谁删谁负责恢复。
+ */
+export function removeAttachShadow() {
+  const saved = El.prototype.attachShadow;
+  delete El.prototype.attachShadow;
+  return () => {
+    El.prototype.attachShadow = saved;
+  };
+}
+
 /** 把假 DOM 装到全局，返回清理函数。 */
-export function useDom() {
+export function useDom({ withIntersectionObserver = true } = {}) {
+  focusLog.length = 0;
   const { document, window, ids, location, fireWindow } = installDom();
   const saved = {
     document: globalThis.document,
@@ -324,6 +407,7 @@ export function useDom() {
     location: globalThis.location,
     history: globalThis.history,
     addEventListener: globalThis.addEventListener,
+    IntersectionObserver: globalThis.IntersectionObserver,
   };
   globalThis.document = document;
   globalThis.window = window;
@@ -331,12 +415,15 @@ export function useDom() {
   globalThis.history = window.history;
   // app.js 用 globalThis.addEventListener 注册 hashchange；Node 里没有，补一个
   globalThis.addEventListener = window.addEventListener;
+  // 用 globalThis 而不是 window.X：app.js 里是 `typeof globalThis.IntersectionObserver`
+  globalThis.IntersectionObserver = withIntersectionObserver ? IntersectionObserverStub : undefined;
 
   return {
     document,
     window,
     location,
     ids,
+    focusLog,
     root: () => document.getElementById('app'),
     /** 派发 window 级事件（hashchange / online…）。 */
     fireWindow,
@@ -346,6 +433,7 @@ export function useDom() {
       globalThis.location = saved.location;
       globalThis.history = saved.history;
       globalThis.addEventListener = saved.addEventListener;
+      globalThis.IntersectionObserver = saved.IntersectionObserver;
     },
   };
 }

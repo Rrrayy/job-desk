@@ -102,9 +102,7 @@ export function parseBoard(payload, company, { now = new Date(), allLocations = 
         channel,
         kind: toKind(job?.employmentType),
         postedAt: typeof job?.publishedAt === 'string' ? job.publishedAt : null,
-        // JD 不在这里存：Ashby 每条都有完整 HTML，一家公司就十几 MB。
-        // 需要时用 jobdesk jd 手贴，或以后做按需抓取。
-        jd: '',
+		jd:typeof job.descriptionPlain==='string'?job.descriptionPlain.trim().slice(0,12000):'', // 只保留入选岗位的纯文本，复用已下载的数据。
       }),
     );
   }

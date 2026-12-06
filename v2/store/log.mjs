@@ -19,7 +19,7 @@ import { dirname } from 'node:path';
  * 我加待办时忘了加，结果 4 条 todo 全被当成坏行丢掉，命令却显示「已记下」。
  * 这种「写成功、读不到」最误导人，所以 readEvents 会把暂不认识的类型单独计数。
  */
-export const EVENT_TYPES = new Set(['capture', 'transition', 'note', 'schedule', 'todo', 'todoDone', 'todoDrop', 'todoEdit']);
+export const EVENT_TYPES = new Set(['capture', 'transition', 'note', 'schedule', 'todo', 'todoDone', 'todoDrop', 'todoEdit', 'resumeSnapshot']);
 
 /** 事件是否合法（类型在白名单内、有 at）。 */
 export function isKnownEvent(value) {
