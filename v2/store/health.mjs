@@ -26,7 +26,7 @@ function file(dataDir) {
  * @param {Array<object>} report scanAll 的 report
  * @param {{ at?: string }} opts
  */
-export function appendHealth(dataDir, report, { at = new Date().toISOString() } = {}) {
+export function appendHealth(dataDir, report, { at = new Date().toISOString(), scanned, added } = {}) {
   if (!Array.isArray(report) || !report.length) return;
 
   const target = file(dataDir);
@@ -34,6 +34,8 @@ export function appendHealth(dataDir, report, { at = new Date().toISOString() } 
 
   const record = {
     at,
+	scanned, // 保留本轮去重后的抓取数量。
+	added, // 保留本轮新增岗位数量。
     sources: report.map((item) => ({
       id: item.id,
       label: item.label,
@@ -43,6 +45,7 @@ export function appendHealth(dataDir, report, { at = new Date().toISOString() } 
       ms: item.ms ?? 0,
       error: item.error ?? null,
       warning: item.warning ?? null,
+	  partial:item.partial===true, // 区分完整成功和部分成功。
     })),
   };
 

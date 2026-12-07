@@ -41,10 +41,60 @@ export const PROFILE_TEMPLATE = {
   },
 };
 
+const template_value=/^【[^】]+】$/; // 兼容 CLI 模板以及旧档案中的自定义占位词。
+
+function withoutPlaceholders(value){
+	if(typeof value==='string') return template_value.test(value.trim())?'':value; // 清空占位文案，保留句子中的括号。
+	if(Array.isArray(value)) return value.map(withoutPlaceholders).filter((item)=>item!==''); // 移除占位数组项。
+	if(value&&typeof value==='object') return Object.fromEntries(Object.entries(value).map(([key,entry])=>[key,withoutPlaceholders(entry)])); // 保留原有结构和其他资料。
+	return value; // 非文本数据保持原类型。
+}
+
+const contact_keys=Object.keys(PROFILE_TEMPLATE.contact); // 共用已有档案的联系方式结构。
+
+export function editableProfile(profile){
+	const source=withoutPlaceholders(profile??{}); // 既有用户资料可以直接继续编辑。
+	const contact=Object.fromEntries(contact_keys.map((key)=>[key,source.contact?.[key]??(key==='links'?[]:'')])); // 只返回此编辑器管理的字段。
+	contact.name=source.name||contact.name; // 兼容旧档案的顶层姓名。
+	const projects=(source.projects??[]).flatMap((item,index)=>item?.name||item?.stack?.length||item?.bullets?.length?[{index,name:item.name??'',stack:item.stack??[],bullets:item.bullets??[]}]:[]); // 保留原项目位置，清除空占位项目。
+	return {contact,headline:source.headline??'',skills:source.skills??[],projects}; // 默认空表单。
+}
+
+export function applyProfileEdits(previous,value){
+	const text=(input,limit)=>{ // 服务端校验每个单项。
+		if(typeof input!=='string'||input.length>limit) throw new Error('求职档案有字段超长或格式无效'); // 防止静默截断资料。
+		return template_value.test(input.trim())?'':input.trim(); // 表单资料不混入模板占位。
+	};
+	const list=(input,limit)=>{ // 技能、链接和要点按有序文本数组保存。
+		if(!Array.isArray(input)||input.length>100) throw new Error('每组资料最多填写 100 条'); // 限制单组输入量。
+		return input.map((entry)=>text(entry,limit)).filter(Boolean); // 忽略空行并保留顺序。
+	};
+	if(!value?.contact||!Array.isArray(value.projects)||value.projects.length>50) throw new Error('请填写有效的求职档案，最多 50 个项目'); // 校验表单结构。
+	const source=withoutPlaceholders(previous??{}); // 现有实习、奖项和其他 CLI 配置继续保留。
+	const contact={...source.contact,...Object.fromEntries(contact_keys.map((key)=>[key,key==='links'?list(value.contact[key],500):text(value.contact[key],250)]))}; // 仅覆盖受管理的字段。
+	const headline=text(value.headline,250); // 求职方向可为空。
+	const skills=list(value.skills,150); // 每项技能单独保存。
+	const projects=value.projects.map((item)=>{ // 逐项维护经历。
+		const name=text(item?.name,250); // 项目名称用于简历条目。
+		const stack=list(item?.stack,150); // 技术栈供现有匹配复用。
+		const bullets=list(item?.bullets,2000); // 保留完整要点。
+		if(!name&&(stack.length||bullets.length)) throw new Error('请给已填写内容的项目补上名称'); // 避免内容进入无名条目。
+		return {...(Number.isInteger(item?.index)?source.projects?.[item.index]:null),name,stack,bullets}; // 保存既有项目的其他元数据。
+	}).filter((item)=>item.name); // 空行不产生项目。
+	const constraints={...source.constraints}; // 旧求职偏好继续保留。
+	if(contact.graduation!==(source.contact?.graduation??'')){ // 用户修改毕业年月时同步岗位届别过滤。
+		const date=contact.graduation.match(/^(20\d{2})-(0[1-9]|1[0-2])$/); // YYYY-MM 是表单指定格式。
+		if(contact.graduation&&!date) throw new Error('毕业年月请填写为 YYYY-MM'); // 保留旧格式，只有新输入需要校验。
+		constraints.graduationYear=date?Number(date[1]):0; // 清空日期时移除届别过滤。
+		constraints.graduationMonth=date?Number(date[2]):0; // 招聘阶段使用实际月份。
+	}
+	return {...source,...(Object.hasOwn(source,'name')?{name:contact.name}:{}),contact,headline,skills,projects,constraints}; // 写回现有 CLI 与网页共用的数据结构。
+}
+
 /** 判断画像还是不是模板（用来在打分时提醒，而不是让人拿着假数据算分）。 */
 export function isTemplate(profile) {
-  const text = JSON.stringify(profile ?? {});
-  return text.includes('【');
+	if(typeof profile==='string') return template_value.test(profile.trim()); // 支持原有模板及用户自定义的占位词。
+	return Boolean(profile&&typeof profile==='object'&&Object.values(profile).some(isTemplate)); // 逐字段检查数组与对象。
 }
 
 /**

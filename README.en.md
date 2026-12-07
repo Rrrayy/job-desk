@@ -16,7 +16,7 @@ cd job-desk/v2
 npm start
 ```
 
-Open [http://127.0.0.1:5178](http://127.0.0.1:5178). On Windows, you can build the portable edition with `npm run build:portable` and open it through `求职工作台.cmd`.
+Open [http://127.0.0.1:5178](http://127.0.0.1:5178). On Windows, download the portable ZIP from [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest), extract it, and run `求职工作台.cmd`.
 
 ## Workflow
 
@@ -31,6 +31,10 @@ Open [http://127.0.0.1:5178](http://127.0.0.1:5178). On Windows, you can build t
 </table>
 
 [Application snapshot demo](docs/screenshots/application.png) · [Today view](docs/screenshots/today.png)
+
+## Version 3.4
+
+Job details keep role-specific resume drafts and application snapshots together. The home page offers resume import and templates, and the editor can save reusable profile details. The job pool shows the latest scan result for each source and lets you add missing descriptions. The resume library supports search, archiving, and recovery from the trash.
 
 ## Version 3.2
 

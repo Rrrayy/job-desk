@@ -119,11 +119,20 @@ test(`我的简历：到 ${MAX_RESUMES} 份上限时报 409，并指出该删哪
     assert.match(body.error, new RegExp(`最多只能存 ${MAX_RESUMES} 份`));
     assert.ok(body.oldest?.title, '要指出哪份最久没改，方便用户删');
 
-    // 删一份之后又能加
+    // 归档一份后可新增，满额时恢复会明确提示。
     const list = await (await fetch(`${base}/api/resume/mine`)).json();
-    await post(base, '/api/resume/mine/delete', { id: list.resumes[0].id });
+	const id=list.resumes[0].id; // 选择一份旧简历腾出在用名额。
+	const archived=await (await post(base,'/api/resume/mine/archive',{id})).json(); // 保留旧稿内容。
+	assert.equal(archived.used,MAX_RESUMES-1); // 归档不占在用名额。
+	assert.equal(archived.archived[0].id,id); // 可随时到归档查看。
     const again = await post(base, '/api/resume/mine', { title: '超出的那份', markdown: '# 乙' });
     assert.equal(again.status, 200);
+	assert.equal((await post(base,'/api/resume/mine/unarchive',{id})).status,409); // 满额时先腾位置。
+	const trashed=await (await post(base,'/api/resume/mine/delete',{id})).json(); // 归档也可以移入回收站。
+	assert.equal(trashed.trash[0].id,id); // 原归档记录仍可恢复。
+	const restored=await (await post(base,'/api/resume/mine/restore',{id})).json(); // 满额不影响恢复到归档。
+	assert.equal(restored.archived[0].id,id); // 恢复到删除前的位置。
+	assert.equal(restored.used,MAX_RESUMES); // 在用计数保持原值。
   });
 });
 

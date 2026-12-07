@@ -29,7 +29,7 @@ import { createBundle, inspectBundle, restoreBundle } from '../core/bundle.mjs';
 import { buildDigest } from '../core/digest.mjs';
 import { describeHealth, readHealth, summarizeHealth } from '../store/health.mjs';
 import { appendEvent, newId, readEvents } from '../store/log.mjs';
-import { commitScan, readLeads, saveJd, sortLeads } from '../store/leads.mjs';
+import { commitScan, readJdMap, readLeads, saveJd, sortLeads } from '../store/leads.mjs';
 import { readGone, readLongRunning } from '../store/lifecycle.mjs';
 import { foldTodos, openTodos, parseTodo, shiftDay, todoDigest } from '../core/todo.mjs';
 import { channelAdvice, nextWindow, phaseFocus, recruitPhase } from '../core/timeline.mjs';
@@ -1427,7 +1427,7 @@ async function cmdScore({ positional, flags }) {
   const jdInline = flags.jd && existsSync(String(flags.jd)) ? readFileSync(String(flags.jd), 'utf8') : '';
   // 传过就留下：先 score 再 resume 时不用再贴一遍
   if (jdInline) saveJd(DATA_DIR, lead.key, jdInline);
-  const jd = jdInline || readJdMap()[lead.key] || '';
+  const jd=jdInline||readJdMap(DATA_DIR)[lead.key]||''; // 复用网页补充的正文。
 
   console.log(dim(`问模型中…（${lead.company} · ${lead.title}）\n`));
   if (profileJson && isTemplate(profileJson)) {
@@ -1520,14 +1520,6 @@ function cmdProfile({ positional }) {
   }
 }
 
-function jdFile() {
-  return join(DATA_DIR, 'leads', 'jd.json');
-}
-
-function readJdMap() {
-  return readJsonLoose(jdFile(), {});
-}
-
 function cmdJd({ positional }) {
   const arg = positional[0];
   const path = positional[1];
@@ -1547,9 +1539,7 @@ function cmdJd({ positional }) {
     process.exit(1);
   }
   const text = readFileSync(path, 'utf8');
-  const map = readJdMap();
-  map[lead.key] = text.slice(0, 20000);
-  writeJsonSafe(jdFile(), map);
+	saveJd(DATA_DIR,lead.key,text); // 和网页共用手工正文存储。
   console.log(green(`已保存 JD（${text.length} 字）：${lead.company} · ${lead.title}`));
   console.log(dim(`  下一步：jobdesk match ${arg}`));
 }
@@ -1574,7 +1564,7 @@ function cmdMatch({ positional, flags }) {
     process.exit(1);
   }
 
-  let jd = readJdMap()[lead.key] ?? '';
+  let jd=readJdMap(DATA_DIR)[lead.key]??''; // 优先读手工补充的正文。
   if (flags.jd) {
     if (!existsSync(String(flags.jd))) {
       console.error(red(`读不到文件：${flags.jd}`));
@@ -1697,7 +1687,7 @@ function cmdResume({ positional, flags }) {
     process.exit(1);
   }
 
-  let jd = readJdMap()[lead.key] ?? '';
+  let jd=readJdMap(DATA_DIR)[lead.key]??''; // 优先读手工补充的正文。
   if (flags.jd) {
     if (!existsSync(String(flags.jd))) {
       console.error(red(`读不到文件：${flags.jd}`));

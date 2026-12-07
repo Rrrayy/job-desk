@@ -1035,19 +1035,20 @@ test('岗位分析：独立评审的意见要显示出来（没依据 / 越界 /
   assert.match(text, /JD 里被漏掉的要求/);
   assert.match(text, /熟悉 Redis/);
 });
-test('首次使用：三步引导只在真·空数据时出现', async () => {
+test('首次使用：空首页可直接导入简历、用模板创建或浏览岗位', async () => {
   const { root, dom } = await loadApp({
     view: 'today',
-    state: { events: [], today: { due: [], follow: [], silence: [] }, todoDigest: { today: [], overdue: [], upcoming: [] }, stats: {}, settings: {} },
+    state: { events: 0, apps: [], todos: [], today: { due: [], follow: [], silence: [] }, todoDigest: { today: [], overdue: [], upcoming: [] }, stats: {}, settings: {} },
     leads: { generatedAt: '2026-12-04T00:00:00Z', total: 0, leads: [] },
     ai: { configured: false, model: '', hasKey: false, profileReady: false, presets: [] },
   });
 
   const text = root.textContent;
   assert.match(text, /第一次用/, '空数据要显示引导');
-  assert.match(text, /抓一批岗位/);
-  assert.match(text, /填一份画像/);
-  assert.match(text, /记下第一条投递/);
+	assert.match(text,/导入已有简历/); // 首页直接提供文件入口。
+	assert.match(text,/用模板创建/); // 用户可从模板起步。
+	assert.match(text,/浏览岗位/); // 找岗位同样是有效起点。
+	assert.doesNotMatch(text,/profile.json|填一份画像/); // 引导无需命令行。
   dom.cleanup();
 });
 
@@ -1060,5 +1061,17 @@ test('首次使用：已有数据时不打扰', async () => {
 
   assert.doesNotMatch(root.textContent, /第一次用/, '有数据就不该出现引导');
   dom.cleanup();
+});
+
+test('首次使用：只保存过简历也不再展示启用引导',async()=>{
+	const {root,dom}=await loadApp({ // 用户可以先做简历，之后才找岗位。
+		view:'today',
+		state:{events:0,apps:[],todos:[],today:{due:[],follow:[],silence:[]}},
+		leads:{total:0,leads:[]},
+		ai:{configured:false,profileReady:false},
+		mine:{used:1,limit:20,resumes:[{id:'r_first',title:'已有简历'}]},
+	});
+	assert.doesNotMatch(root.textContent,/第一次用/); // 新手引导由真实的首次状态决定。
+	dom.cleanup(); // 结束独立模拟页面。
 });
 /* ------------------------- 模板库（简历页） ------------------------- */

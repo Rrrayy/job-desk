@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { appendEvent, newId, readEvents } from '../store/log.mjs';
-import { commitScan, readLeads, saveJd, sortLeads } from '../store/leads.mjs';
+import { commitScan, readJdMap, readLeads, saveJd, sortLeads } from '../store/leads.mjs';
 import { scanAll } from '../sources/registry.mjs';
 import { canTransition, checkInvariants, fold, LABEL, nextStates } from '../core/model.mjs';
 import { daysBetween, followUpScript, funnel, todayView } from '../core/views.mjs';
@@ -62,9 +62,6 @@ function profile(dataDir) {
   return readJsonSafe(join(dataDir, 'profile.json'), null);
 }
 
-function jdMap(dataDir) {
-  return readJsonSafe(join(dataDir, 'leads', 'jd.json'), {});
-}
 
 /**
  * 解析这次要用的 JD，并且**如果是从参数里临时传的，顺手存下来**。
@@ -77,7 +74,7 @@ function resolveJd(ctx, lead, inline) {
     saveJd(ctx.dataDir, lead.key, text);
     return text;
   }
-  return jdMap(ctx.dataDir)[lead.key] ?? '';
+	return readJdMap(ctx.dataDir)[lead.key]??lead.jd??''; // 和网页使用同一条职位描述。
 }
 
 /* ------------------------------ 工具实现 ------------------------------ */

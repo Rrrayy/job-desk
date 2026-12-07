@@ -122,6 +122,7 @@ export function foldDetailed(events) {
         channel: String(ev.data.channel ?? ''),
         // 来源 id（meituan / moka / greenhouse…）。没有它就回答不了「哪个源值得刷」。
         sourceId: String(ev.data.sourceId ?? ''),
+		...(ev.data.leadKey?{leadKey:String(ev.data.leadKey)}:{}), // 按岗位唯一键区分同名岗位。
         kind: String(ev.data.kind ?? ''),
         status: 'inbox',
         createdAt: ev.at,
@@ -139,7 +140,7 @@ export function foldDetailed(events) {
 
 		if(ev.type==='resumeSnapshot'&&ev.data?.id){
 			app.resumeSnapshots??=[]; // 旧投递在没有快照时保持原结构。
-			app.resumeSnapshots.push({id:ev.data.id,title:ev.data.title,at:ev.at}); // 补传文档不重置招聘方的沉默计时。
+			app.resumeSnapshots.push({id:ev.data.id,title:ev.data.title,at:ev.at,...(ev.data.resumeId?{resumeId:ev.data.resumeId,revision:ev.data.revision}:{})}); // 保留对应的草稿版本供核对。
 			continue; // 具体文档由单独接口按需读取。
 		}
 
@@ -148,6 +149,7 @@ export function foldDetailed(events) {
     if (ev.type === 'transition') {
       if (!canTransition(app.status, ev.to)) continue; // 非法迁移：忽略，不写坏状态
       app.status = ev.to;
+	  if(!app.leadKey&&ev.data?.leadKey) app.leadKey=String(ev.data.leadKey); // 旧收藏转投递时沿用原记录并补齐岗位键。
       // 唯一产生 appliedAt 的地方：进 applied 的那一刻。
       if (ev.to === 'applied' && !app.appliedAt) app.appliedAt = ev.at;
       if (ev.to === 'interviewing') app.rounds += 1;

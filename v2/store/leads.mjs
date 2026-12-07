@@ -9,7 +9,8 @@
  * 每天几千条机器数据混进投递事件里，这条时间线就没人看得懂了。
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { cohortYear, dedupeLeads } from '../sources/common.mjs';
 import { classifyDirection } from '../core/direction.mjs';
@@ -106,17 +107,30 @@ function withNormalized(lead, jdMap = {}) {
 export function saveJd(dataDir, key, text) {
   const body = String(text ?? '').trim();
   if (!key || !body) return false;
-  const file = join(dataDir, 'leads', 'jd.json');
-  const map = readJson(file, {});
-  if (map[key] === body) return false;
-  map[key] = body.slice(0, 20000);
-  writeJson(file, map);
+	const file=join(dataDir,DIR,'jd-manual.json'); // 手工资料优先，后续扫描不会覆盖。
+	const map=existsSync(file)?JSON.parse(readFileSync(file,'utf8').replace(/^\uFEFF/,'')):{}; // 写入时保护已有资料。
+	if(!map||typeof map!=='object'||Array.isArray(map)) throw new Error('本地职位描述文件无法读取'); // 不用空数据覆盖坏文件。
+	const stored=body.slice(0,20000); // 与现有整条正文的容量一致。
+	if(Object.hasOwn(map,key)&&map[key]===stored) return false; // 重复提交不会产生新写入。
+	const temporary=file+'.'+randomUUID()+'.tmp'; // 在同一目录安全替换。
+	try{
+		writeJson(temporary,{...map,[key]:stored}); // 写完整的手工正文映射。
+		renameSync(temporary,file); // 一次落盘，避免读到半个文件。
+	}finally{rmSync(temporary,{force:true});} // 清除失败时的暂存文件。
   return true;
+}
+
+export function readManualJd(dataDir){
+	return readJson(join(dataDir,DIR,'jd-manual.json'),{})??{}; // 旧安装没有手工文件时仍可读取扫描正文。
+}
+
+export function readJdMap(dataDir){
+	return {...readJson(join(dataDir,DIR,'jd.json'),{}),...readManualJd(dataDir)}; // 网页、CLI 和 MCP 同时采用手工正文。
 }
 
 /** 读一条岗位已保存的 JD。 */
 export function readJd(dataDir, key) {
-  return String(readJson(join(dataDir, 'leads', 'jd.json'), {})[key] ?? '');
+	return String(readJdMap(dataDir)[key]??''); // 保留原有单条读取入口。
 }
 
 /**
@@ -146,9 +160,12 @@ export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), 
     return false;
   });
 
-  // 有 report 但无成功源（无效 --only 或全源失败），拒绝写盘，避免破坏已有池子。
+  // 所有源失败时只记录诊断，岗位池及下线状态原样保留。
   if (report.length > 0 && successfulIds.size === 0) {
-    throw new Error('本轮没有任何成功的数据源；保留现有岗位池，不覆盖。请检查 --only 源名或网络连接。');
+		appendHealth(dataDir,report,{at:now,scanned:0,added:0}); // 失败结果在刷新后仍可查阅。
+		const error=new Error('本轮没有任何成功的数据源，已保留现有岗位。'); // 继续让 CLI 和 MCP 识别失败。
+		error.code='SCAN_ALL_FAILED'; // 网页读取持久化报告展示原因。
+		throw error;
   }
 
   // 这一轮自己的去重结果要先算出来：rawLeads 里有跨源重复（同一岗位在多个平台发布），
@@ -161,7 +178,8 @@ export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), 
   const jdFile = join(dataDir, 'leads', 'jd.json');
   const jdMap = readJson(jdFile, {});
 
-  const leads = dedupeLeads([...kept, ...roundLeads]).map((lead) => withNormalized(lead, jdMap));
+	const effective_jd={...jdMap,...readManualJd(dataDir)}; // 方向识别也可使用手工资料。
+	const leads=dedupeLeads([...kept,...roundLeads]).map((lead)=>withNormalized(lead,effective_jd)); // 沿用扫描归类流程。
 
   const seen = readSeen(dataDir);
 
@@ -199,7 +217,7 @@ export function commitScan(dataDir, rawLeads, { now = new Date().toISOString(), 
 
   // 健康历史在这里记，而不是让三个调用方（CLI / 服务端 / MCP）各自记得记一次。
   // 「每轮扫描都要留痕」这件事，最可靠的实现是放进「每轮扫描都必然经过的那个函数」。
-  appendHealth(dataDir, report, { at: now });
+  appendHealth(dataDir,report,{at:now,scanned:roundLeads.length,added}); // 记录与页面一致的本轮总数。
 
   // 生命周期：记「第一次/最后一次见到」，用来算下线与久挂
   const lifecycle = trackLifecycle(dataDir, leads, { now, scannedSourceIds: [...successfulIds] });
