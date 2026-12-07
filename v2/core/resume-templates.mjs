@@ -439,7 +439,7 @@ function matchesTerm(text, word) {
 }
 
 /** 统计一段文本里命中多少个方向关键词。 */
-function scoreText(text, words) {
+export function scoreText(text, words) {
   // 注意：不能写成 `sum + 1 : 0` —— 那样不命中时会把累加值清零，
   // 结果是「只有最后一个关键词命中才算分」。这个 bug 让所有方向都判成 0 个项目。
   return words.reduce((sum, word) => sum + (matchesTerm(text, word) ? 1 : 0), 0);

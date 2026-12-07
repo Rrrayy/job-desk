@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { useDom } from './dom-shim.mjs';
 import { documentFromMarkdown, normalizeDocument } from '../core/resume-document.mjs';
+import { listRoleTemplates, roleTemplateDocument } from '../core/resume-role-templates.mjs'; // 模拟公开模板目录与创建响应。
 
 /**
  * 网页渲染层的测试。
@@ -90,8 +91,11 @@ async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [
       throw new TypeError('Failed to fetch');
     }
 
+	if(path==='/api/resume/workbench/templates'){
+		return {ok:true,status:200,json:async()=>({templates:listRoleTemplates()})}; // 模拟公开目录。
+	}
 	if(path==='/api/resume/apply'){
-		return {ok:true,status:200,json:async()=>({resume:{id:'r_new',title:'未命名简历',document:normalizeDocument(),layout:'modern'},used:1,limit:20})}; // 模拟空白套版。
+		return {ok:true,status:200,json:async()=>({resume:{id:'r_new',title:'未命名简历',document:roleTemplateDocument(JSON.parse(init.body).direction),layout:'modern'},used:1,limit:20})}; // 模拟空白套版。
 	}
 	if(path==='/api/resume/export'){
 		return {ok:true,status:200,text:async()=>'<html><body>A4</body></html>'}; // 模拟服务端生成的同源排版。
@@ -650,18 +654,23 @@ test('简历首页可离线使用，岗位匹配页才显示模型引导',async(
 	dom.cleanup(); // 恢复全局 DOM。
 });
 
-test('无画像也能挑选三个版式并打开空白文档',async()=>{
+test('无画像也能浏览十二个岗位模板并按技术别名套用',async()=>{
 	const {root,dom,calls}=await loadApp({view:'resume',ai:{configured:false,profileReady:false}}); // 无真实资料的新用户。
 	root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='选模板')[0].click(); // 打开版式页。
 	await new Promise((resolve)=>setTimeout(resolve,30)); // 等待页面重绘。
-	assert.equal(root.byClass('resume-library-card').length,3); // 三个起始版式各显示一次。
+	assert.equal(root.byClass('resume-library-card').length,12); // 完整岗位目录。
 	assert.match(root.textContent,/虚构示例/); // 说明缩略图的数据来源。
-	const [first,project]=root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='使用此版式'); // 取得版式按钮。
-	assert.equal(first.getAttribute('disabled'),null); // 空白套版无需画像。
-	project.click(); // 用项目优先版创建简历。
+	const [search]=root.findAll((node)=>node.getAttribute('aria-label')==='搜索岗位模板'); // 找到搜索字段。
+	search.value='Golang'; // 输入常用岗位别名。
+	search.fire('input'); // 触发局部结果刷新。
+	assert.equal(root.byClass('resume-library-card').length,1); // 搜索结果只剩 Go。
+	const [apply]=root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='使用模板'); // 取得套用按钮。
+	assert.equal(apply.getAttribute('disabled'),null); // 套版无需画像。
+	apply.click(); // 用 Go 方向创建简历。
 	await new Promise((resolve)=>setTimeout(resolve,50)); // 等待创建并进入工作台。
 	const request=calls.find((call)=>call.url==='/api/resume/apply'); // 读取浏览器实际发送的请求。
-	assert.deepEqual(JSON.parse(request.init.body),{layout:'modern',preset:'project'}); // 只提交版式。
+	assert.deepEqual(JSON.parse(request.init.body),{direction:'go'}); // 只提交岗位身份。
+	assert.match(root.textContent,/工程实践/); // 草稿呈现对应岗位模块。
 	assert.ok(root.byClass('resume-studio').length); // 独立表单编辑器已打开。
 	assert.equal(calls.some((call)=>call.url.includes('/workbench/profile')),false); // 用户未选择填充时不读取档案。
 	dom.cleanup(); // 恢复全局 DOM。

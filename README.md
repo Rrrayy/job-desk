@@ -4,7 +4,7 @@
 
 **把散落的岗位、简历和投递记录，放进一个本地工作台。**
 
-[![Version](https://img.shields.io/badge/version-3.2.1-235346)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.3.0-235346)](CHANGELOG.md)
 [![CI](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml/badge.svg)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -22,7 +22,7 @@
 | 模块 | 可以做什么 |
 | --- | --- |
 | **岗位池** | 扫描 11 个招聘源，查看来源、原岗位链接与已收录的 JD。支持去重、岗位下线状态、城市、届别和方向筛选。 |
-| **简历工作台** | 空白新建、使用版式、复制已有版本或导入文件。按模块编辑、自动保存、实时预览 A4，导出 PDF、Word、HTML 或 Markdown。 |
+| **简历工作台** | 空白新建、使用 12 个技术岗位模板、复制已有版本或导入文件。按模块编辑、自动保存、实时预览 A4，导出 PDF、Word、HTML 或 Markdown。 |
 | **岗位匹配** | 用已保存的简历对照 JD，查看优势、缺口、风险与改写建议。核对建议后可生成独立的定向副本。 |
 | **投递台账** | 用看板跟进状态，日历安排面试和待办。给投递绑定简历快照，日后可重新下载当时的版本。 |
 | **日常复盘** | 查看沉默岗位、跟进事项和漏斗。支持本地一键备份、CLI 导出及 MCP 调用。 |
@@ -66,6 +66,12 @@ node bin/jobdesk.mjs serve --port 5180
 [查看投递简历快照演示](docs/screenshots/application.png) · [查看今天页演示](docs/screenshots/today.png)
 
 > 演示使用虚构岗位和简历。模板只使用示例资料，点「从我的求职档案填充」后，可以逐项核对、选中自己的资料。
+
+## 3.3 有哪些变化
+
+- 模板库新增 12 个技术岗位方向，支持分类、别名搜索和完整 A4 范例预览。
+- 套用模板时创建岗位专属的空白栏目。用户可按需填入自己的求职档案。
+- 从岗位详情进入简历匹配时，可查看推荐模板。
 
 ## 3.2 有哪些变化
 

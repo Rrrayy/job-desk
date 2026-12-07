@@ -1721,6 +1721,20 @@ dialog menu {
 .resume-thumb-button { display:block; appearance:none; border:0; padding:0; background:none; cursor:pointer; width:100%; } /* 纸面缩略区整体打开编辑。 */
 .resume-thumb { position:relative; height:305px; display:grid; place-items:center; background:var(--paper-deep); overflow:hidden; } /* 为真实纸面预留足够高度。 */
 .resume-thumb iframe { display:block; width:794px; height:1123px; border:0; box-shadow:0 8px 28px #172d2630; zoom:.25; pointer-events:none; background:white; } /* 按 A4 比例缩小首张纸。 */
+.resume-role-filters { display:flex; align-items:start; gap:12px; flex-wrap:wrap; margin-bottom:8px; } /* 将搜索和分类放在结果上方。 */
+.resume-role-filters .text-input { width:min(100%,270px); } /* 窄屏允许搜索框占满一行。 */
+.resume-role-filters .resume-module-nav { margin:0; } /* 对齐筛选与搜索。 */
+.resume-role-cards { grid-template-columns:repeat(4,minmax(0,1fr)); margin-top:10px; } /* 桌面每行比较四个岗位。 */
+.resume-role-cards .resume-thumb { height:260px; } /* 卡片保持一致的纸面取景。 */
+.resume-role-sections { min-height:2.8em; } /* 为模块名称预留两行。 */
+.resume-role-hint { margin:0; overflow-wrap:anywhere; } /* 提示随当前模块显示。 */
+.resume-template-preview { width:min(880px,calc(100% - 24px)); max-width:none; padding:12px; } /* 打开接近完整宽度的范例。 */
+.resume-template-preview-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; } /* 操作保留在纸面之外。 */
+.resume-template-viewport { height:min(74dvh,850px); display:flex; justify-content:center; overflow:hidden; background:var(--paper-deep); } /* 给范例保留稳定视口。 */
+.resume-template-preview-frame { width:811px; flex:none; max-width:none; border:0; } /* 范例按同一 A4 规格渲染。 */
+@media(max-width:1080px){.resume-role-cards { grid-template-columns:repeat(3,minmax(0,1fr)); }} /* 较窄桌面展示三列。 */
+@media(max-width:800px){.resume-role-cards { grid-template-columns:repeat(2,minmax(0,1fr)); }} /* 平板展示两列。 */
+@media(max-width:540px){.resume-role-cards { grid-template-columns:minmax(0,1fr); }} /* 手机保留完整卡片操作。 */
 .resume-empty { padding:36px 20px; border:1px dashed var(--rule-strong); color:var(--ink-2); } /* 让空列表和已存在的卡片区别清楚。 */
 .resume-empty h3 { margin-bottom:6px; color:var(--ink); } /* 强调开始动作。 */
 .resume-import { position:relative; overflow:hidden; } /* 文件输入覆盖整个按钮区域。 */

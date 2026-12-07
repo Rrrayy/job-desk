@@ -20,9 +20,12 @@ export function normalizeDocument(value={}){
 	const sections=Array.isArray(input.sections)?input.sections:headings.map((title)=>({title})); // 区分空白草稿和主动删空的草稿。
 	return { // 返回可独立持久化的文档。
 		version:1, // 标记文档格式版本。
+		...(input.direction?{direction:clean(input.direction)}:{}), // 岗位身份是编辑器元数据。
 		personal, // 保存个人信息。
 		sections:sections.map((section)=>({ // 保留模块顺序及自定义名称。
 			title:clean(section?.title), // 保留模块标题。
+			...(section?.kind?{kind:clean(section.kind)}:{}), // 改名或排序后仍能找到对应资料。
+			...(section?.hint?{hint:clean(section.hint)}:{}), // 提示随文档保存且只在表单显示。
 			note:clean(section?.note), // 保留模块说明。
 			items:(Array.isArray(section?.items)?section.items:[]).map((item)=>({ // 保留同一模块内的经历顺序。
 				title:clean(item?.title), // 保存机构、项目或条目名称。
@@ -80,11 +83,11 @@ export function documentFromProfile(profile){
 	return normalizeDocument({ // 返回供用户审核的内容。
 		personal:{name:profile.name||contact.name,target:profile.headline,email:contact.email,phone:contact.phone,city:contact.city,links:(contact.links??[]).join('\n')}, // 提取页首可用字段。
 		sections:[ // 同时保留各模块的名字与顺序。
-			{title:headings[0],items:[entry(contact.school,[contact.major,contact.degree,contact.graduation].filter(Boolean).join(' · '),[])]}, // 提取教育资料。
-			{title:headings[1],items:(profile.projects??[]).map((item)=>entry(item.name,(item.stack??[]).join(' · '),item.bullets??[]))}, // 保留已有项目及成果。
-			{title:headings[2],items:(profile.internships??[]).map((item)=>entry([item.org,item.role].filter(Boolean).join(' · '),item.period,item.bullets??[]))}, // 提取实习内容。
-			{title:headings[3],note:(profile.skills??[]).join('、')}, // 提取技能。
-			{title:headings[4],items:(profile.awards??[]).map((item)=>entry(item.title,item.when,[item.detail]))}, // 提取奖项。
+			{kind:'education',title:headings[0],items:[entry(contact.school,[contact.major,contact.degree,contact.graduation].filter(Boolean).join(' · '),[])]}, // 提取教育资料。
+			{kind:'projects',title:headings[1],items:(profile.projects??[]).map((item)=>entry(item.name,(item.stack??[]).join(' · '),item.bullets??[]))}, // 保留已有项目及成果。
+			{kind:'internships',title:headings[2],items:(profile.internships??[]).map((item)=>entry([item.org,item.role].filter(Boolean).join(' · '),item.period,item.bullets??[]))}, // 提取实习内容。
+			{kind:'skills',title:headings[3],note:(profile.skills??[]).join('、')}, // 提取技能。
+			{kind:'awards',title:headings[4],items:(profile.awards??[]).map((item)=>entry(item.title,item.when,[item.detail]))}, // 提取奖项。
 		],
 	});
 }

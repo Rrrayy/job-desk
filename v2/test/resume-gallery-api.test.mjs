@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { startServer } from '../server.mjs';
+import { recommendRoleTemplate } from '../core/resume-role-templates.mjs'; // 检查岗位推荐的边界。
 import { MAX_RESUMES } from '../core/resume-store.mjs';
 import { RESUME_DIRECTIONS } from '../core/resume-templates.mjs';
 import { RESUME_LAYOUTS } from '../core/resume-layouts.mjs';
@@ -244,6 +245,47 @@ test('两个 GET 端点零写盘（调用前后目录快照一致）', async () 
     },
     { profile: PROFILE, resumes: 1 },
   );
+});
+
+test('岗位模板目录公开，十二份范例与套用后的模块顺序一致',async()=>{
+	await withServer(async({base})=>{
+		const {templates}=await (await fetch(base+'/api/resume/workbench/templates')).json(); // 读取公开卡片。
+		assert.equal(templates.length,12); // 现有技术方向全部可见。
+		const projects=new Set(); // 确认每个岗位都有自己的范例项目。
+		for(const template of templates){
+			const sample=await (await fetch(base+'/api/resume/workbench/paper?layout=clean&direction='+template.id)).text(); // 固定外观比较内容差异。
+			const headings=[...sample.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g)].map((match)=>match[1]); // 提取完整范例的模块。
+			assert.deepEqual(headings,template.sections); // 卡片说明和纸面一致。
+			projects.add(sample.match(/<h3>([^<]+)<\/h3>/g).find((title)=>!/示例大学|示例科技/.test(title))); // 取范例专属项目名。
+			const response=await post(base,'/api/resume/apply',{direction:template.id}); // 从同一模板创建实际草稿。
+			assert.equal(response.status,200); // 无画像也可套用每个方向。
+			const {resume}=await response.json(); // 读取真实存储结果。
+			assert.equal(resume.document.direction,template.id); // 保留岗位元数据。
+			assert.equal(resume.markdown,''); // 新草稿无范例文字。
+			assert.deepEqual(resume.document.sections.map(({title})=>title),headings); // 保留岗位章节结构。
+			assert.ok(resume.document.sections.every((section)=>section.hint&&!section.items.length&&!section.note)); // 提示独立于空白正文。
+		}
+		assert.equal(projects.size,12); // 十二个不同项目。
+		assert.equal((await fetch(base+'/api/resume/workbench/paper?direction=invalid')).status,404); // 未知岗位明确失败。
+	});
+});
+
+test('岗位推荐区分明确方向与歧义岗位',()=>{
+	assert.equal(recommendRoleTemplate('C++ 后端开发','backend'),'cpp'); // 明确的 C++ 岗位。
+	assert.equal(recommendRoleTemplate('Go 语言开发实习','backend'),'go'); // 本地化名称可细分。
+	assert.equal(recommendRoleTemplate('AI Agent 应用开发','llm'),'agent'); // 在大模型方向内识别 Agent。
+	assert.equal(recommendRoleTemplate('Java / Go 开发','backend'),null); // 多语言需求由用户选择。
+	assert.equal(recommendRoleTemplate('产品经理','product'),null); // 首期目录外的岗位不强配。
+});
+
+test('档案填充按岗位优先排列真实项目，保留低相关项目',async()=>{
+	const profile={name:'档案示例',contact:{email:'demo@example.com'},skills:['SQL'],projects:[{name:'界面练习',stack:['CSS']},{name:'C++ 队列',stack:['C++','epoll'],bullets:['用固定工作负载测试吞吐']} ]}; // 模拟两个相关度不同的项目。
+	await withServer(async({base})=>{
+		const response=await fetch(base+'/api/resume/workbench/profile?direction=cpp'); // 只有用户主动填充才调用。
+		assert.equal(response.status,200); // 档案可用于确认。
+		const {sections}=await response.json(); // 读取未写入草稿的项目。
+		assert.deepEqual(sections.find((section)=>section.kind==='projects').items.map(({title})=>title),['C++ 队列','界面练习']); // 只重新排序，保留项目。
+	},{profile});
 });
 
 test('套用只存空白文档，有画像时也不自动带入个人信息', async () => {
