@@ -18,6 +18,8 @@ npm start
 
 Open [http://127.0.0.1:5178](http://127.0.0.1:5178). On Windows, download the portable ZIP from [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest), extract it, and run `求职工作台.cmd`.
 
+On Ubuntu 24.04 x86_64, use the official Node.js 22+ distribution to run `cd v2 && npm run build:ubuntu`. Install the resulting `.deb` from `v2/release/ubuntu` with `sudo apt install ./path-to-package.deb`. Launch Job Desk from the applications menu or run `jobdesk`. PDF export can use an installed copy of Google Chrome. Upgrades and removal preserve user data in `${XDG_DATA_HOME:-$HOME/.local/share}/jobdesk`.
+
 ## Workflow
 
 - **Find roles.** Scan 11 sources, including Chinese university recruiting portals and Greenhouse and Ashby boards. Filter by city, cohort, discipline, or available job description.

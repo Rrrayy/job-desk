@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+umask 077
+
+# Installed files are shared. Each user keeps a separate data directory.
+export JOBDESK_DATA="${JOBDESK_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/jobdesk}"
+
+# Opening from an application menu supplies no CLI arguments.
+if [ "$#" -eq 0 ]; then
+	set -- open
+fi
+
+# Keep the shell from intercepting arguments or signals.
+exec /usr/lib/jobdesk/node /usr/lib/jobdesk/bin/jobdesk.mjs "$@"

@@ -50,6 +50,10 @@ node bin/jobdesk.mjs serve --port 5180
 
 **Windows 便携版**。从 [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest) 下载 ZIP，解压后双击 `求职工作台.cmd`。更新旧版时先在设置里导出数据包，再退出旧版服务并在新版导入。源码也可在 `v2` 运行 `npm run build:portable` 自行打包。
 
+**Ubuntu 24.04 x86_64**。在 Ubuntu 上用官方 Node.js 22+ 发行包执行 `cd v2 && npm run build:ubuntu`。使用 `sudo apt install ./release/ubuntu/jobdesk_*_amd64.deb` 安装生成的包（目录里有多个版本时，指定要安装的文件名）。程序自带 Node.js，安装后从应用菜单打开 Job Desk，或在终端运行 `jobdesk`。PDF 导出可用本机 Google Chrome，中文字体由软件包推荐安装。
+
+Ubuntu 版默认数据目录为 `${XDG_DATA_HOME:-$HOME/.local/share}/jobdesk`。升级前退出旧版服务，安装新包后数据仍在原目录。跨系统迁移可在设置中导出和导入数据包。卸载软件包会保留个人数据。
+
 ## 从发现岗位到记录投递
 
 1. **找岗位**。在岗位池点「重新抓取」，按方向、届别、城市筛选。「最近一次抓取」可查看各来源抓到多少条、哪些来源失败。缺少职位描述时，可打开招聘原页后复制保存；「有 JD 正文」会包含手工补充的岗位。

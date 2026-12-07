@@ -45,7 +45,7 @@ const CONTENT_RULES = [
   { pattern: /\bsk-[A-Za-z0-9_-]{20,}\b/, why: '极像模型 API key' },
   { pattern: /"(apiKey|api_key|apiSecret)"\s*:\s*"[^"]{8,}"/, why: '配置里写了密钥字段' },
   { pattern: /\b(?:\+?86)?1[3-9]\d{9}\b/, why: '11 位手机号' },
-  { pattern: /[\w.+-]+@(?!example\.(com|org)|test\.|x\.)[\w-]+\.[A-Za-z]{2,}/, why: '真实邮箱' },
+  { pattern: /[\w.+-]+@(?!example\.(com|org)|test\.|x\.)(?:[\w-]+\.)+[A-Za-z]{2,}/, why: '真实邮箱' },
   /**
    * 简历/画像里的「学校」字段：只允许虚构名。
    *
@@ -101,6 +101,7 @@ for (const file of listFiles()) {
     let match;
     while ((match = pattern.exec(text)) !== null) {
       const hit = match[0];
+	  if(/^(?:v2\/)?scripts\/build-ubuntu\.sh$/.test(path)&&/^Rrrayy[@]users\.noreply\.github\.com$/.test(hit)) continue; // Debian 元数据使用仓库维护者公开的 GitHub 代用地址。
       if (ALLOW.some((allowed) => allowed.test(hit))) continue;
       if (ALLOW_SCHOOL.has(hit)) continue;
       if (rule.ignore?.test(hit)) continue;

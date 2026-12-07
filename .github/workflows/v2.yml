@@ -27,6 +27,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ubuntu-package:
+    name: Ubuntu 24.04 package
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: v2
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Install package test tools and Chinese fonts
+        run: sudo apt-get update -qq && sudo apt-get install -y desktop-file-utils fonts-noto-cjk
+      - name: Build and verify installation, upgrade, PDF and data recovery
+        run: |
+          google-chrome --version
+          version=$(node -p 'require("./package.json").version')
+          npm run build:ubuntu -- "$version~smoke1"
+          npm run build:ubuntu
+          bash scripts/ubuntu/test-install.sh "release/ubuntu/jobdesk_${version}~smoke1_amd64.deb" "release/ubuntu/jobdesk_${version}_amd64.deb"
+          rm -- "release/ubuntu/jobdesk_${version}~smoke1_amd64.deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jobdesk-ubuntu-amd64
+          path: v2/release/ubuntu/*.deb
+          if-no-files-found: error
+
   verify:
     name: v2 (node ${{ matrix.node }})
     runs-on: ubuntu-latest

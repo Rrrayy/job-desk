@@ -17,6 +17,7 @@
     "audit:overflow": "node scripts/audit-overflow.mjs",
     "build:exe": "node scripts/build-exe.mjs",
     "build:portable": "node scripts/build-portable.mjs",
+    "build:ubuntu": "bash scripts/build-ubuntu.sh",
     "verify": "npm run audit:secrets && npm test && npm run audit:mcp",
     "demo": "node bin/jobdesk.mjs demo",
     "daily": "node bin/jobdesk.mjs daily"

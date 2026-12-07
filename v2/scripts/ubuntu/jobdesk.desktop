@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Job Desk
+Name[zh_CN]=Job Desk 求职工作台
+Comment=Prepare resumes and track job applications
+Comment[zh_CN]=准备简历并管理投递
+Exec=/usr/bin/jobdesk
+Icon=jobdesk
+Terminal=false
+Categories=Office;
