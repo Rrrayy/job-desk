@@ -270,6 +270,24 @@ test('岗位模板目录公开，十二份范例与套用后的模块顺序一�
 	});
 });
 
+test('显式使用示例创建可编辑稿，空白套用仍不带范例正文',async()=>{
+	await withServer(async({base})=>{
+		const example=await post(base,'/api/resume/apply',{direction:'java',includeSample:true}); // 确认套用范例内容。
+		assert.equal(example.status,200); // 使用范例无需求职档案。
+		const {resume}=await example.json(); // 验证实际创建的文件。
+		assert.equal(resume.document.sampleDraft,true); // 编辑器可辨认示例来源。
+		assert.match(resume.markdown,/订单库存服务/); // 范例项目是可编辑的正文。
+		assert.match(resume.title,/示例简历/); // 列表可区别虚构稿件。
+		const blank=await (await post(base,'/api/resume/apply',{direction:'java',includeSample:false})).json(); // 用相同模板从空白开始。
+		assert.equal(blank.resume.markdown,''); // 不带入范例身份或经历。
+		assert.equal(blank.resume.document.sampleDraft,undefined); // 空白稿无需虚构提示。
+		const removed=await post(base,'/api/resume/mine/delete',{id:resume.id}); // 删除示例稿验证结果。
+		assert.equal(removed.status,200); // 可以移除已创建的示例稿。
+		const list=await (await fetch(base+'/api/resume/mine')).json(); // 重新查询列表。
+		assert.deepEqual(list.resumes.map(({id})=>id),[blank.resume.id]); // 只删除确认的稿件。
+	});
+});
+
 test('岗位推荐区分明确方向与歧义岗位',()=>{
 	assert.equal(recommendRoleTemplate('C++ 后端开发','backend'),'cpp'); // 明确的 C++ 岗位。
 	assert.equal(recommendRoleTemplate('Go 语言开发实习','backend'),'go'); // 本地化名称可细分。

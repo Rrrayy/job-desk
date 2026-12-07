@@ -4,7 +4,7 @@
 
 **把散落的岗位、简历和投递记录，放进一个本地工作台。**
 
-[![Version](https://img.shields.io/badge/version-3.3.0-235346)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.3.1-235346)](CHANGELOG.md)
 [![CI](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml/badge.svg)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -70,7 +70,8 @@ node bin/jobdesk.mjs serve --port 5180
 ## 3.3 有哪些变化
 
 - 模板库新增 12 个技术岗位方向，支持分类、别名搜索和完整 A4 范例预览。
-- 套用模板时创建岗位专属的空白栏目。用户可按需填入自己的求职档案。
+- 在模板卡片或预览中选择「使用示例创建」，即可编辑虚构的个人资料与经历。选择「从空白开始」可按岗位栏目填写自己的内容。
+- 在「我的简历」卡片或编辑器顶部可以删除草稿，已保存的投递快照仍可查看。
 - 从岗位详情进入简历匹配时，可查看推荐模板。
 
 ## 3.2 有哪些变化

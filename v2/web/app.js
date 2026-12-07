@@ -2152,6 +2152,7 @@ function saveLabel(draft,text){
 }
 
 function saveDraft(draft){
+	if(draft.deleting) return Promise.resolve(false); // 删除确认后停止自动保存。
 	if(draft.saving) return draft.saving; // 同一份草稿只允许一个保存请求在途。
 	if(draft.saved===draft.revision) return Promise.resolve(true); // 当前版本已经写入。
 	clearTimeout(draft.saveTimer); // 避免手动和自动保存重复触发。
@@ -2256,6 +2257,7 @@ function changeResumeDraft(draft){
 }
 
 async function closeResumeEditor(draft){
+	if(draft.deleting) return; // 等待删除操作处理当前草稿。
 	while(draft.saved!==draft.revision){
 		if(!await saveDraft(draft)) return; // 保持页面打开，允许修正和重试。
 	}
@@ -2264,6 +2266,35 @@ async function closeResumeEditor(draft){
 	resume_tab='mine'; // 回到工作台首页。
 	try{await loadMine();}catch(error){mineError=error.message;} // 读取失败时仍能展示操作入口。
 	render(); // 更新列表和最后编辑时间。
+}
+
+async function deleteResume(item,button){
+	if(button.disabled||!window.confirm('删除「'+item.title+'」？已保存的投递快照仍可查看。')) return; // 确认具体要删除的草稿。
+	button.disabled=true; // 避免重复提交。
+	const draft=mineEditing?.id===item.id?mineEditing:null; // 编辑器内删除要协调自动保存。
+	if(draft){
+		draft.deleting=true; // 阻止产生新的保存请求。
+		clearTimeout(draft.saveTimer); // 取消待执行的自动保存。
+		await draft.saving; // 等已经发出的写入结束。
+	}
+	try{
+		const result=await postJson('/api/resume/mine/delete',{id:item.id}); // 删除明确选中的本地档案。
+		if(mineState) mineState={...mineState,used:result.used,limit:result.limit,resumes:mineState.resumes.filter((entry)=>entry.id!==item.id)}; // 删除成功立即更新列表。
+		if(draft&&mineEditing===draft){
+			disposeResumePreview(draft); // 释放被删除稿件的预览。
+			mineEditing=null; // 回到我的简历。
+			resume_tab='mine'; // 回到档案列表。
+		}
+		render(); // 刷新操作入口和数量。
+		toast('已删除「'+result.removed.title+'」'); // 明确反馈删除结果。
+	}catch(error){
+		button.disabled=false; // 失败后可重试。
+		if(draft){
+			draft.deleting=false; // 删除失败时允许继续编辑。
+			if(draft.saved!==draft.revision) void saveDraft(draft); // 恢复尚未落盘的内容。
+		}
+		toast(error.message,true); // 保留原稿并提示错误。
+	}
 }
 
 function resumePaperThumb(url){
@@ -2277,7 +2308,11 @@ function openRoleTemplatePreview(item,url,apply,disabled){
 	const close=el('button',{class:'btn',type:'button',autofocus:true,text:'关闭预览',onclick:()=>dialog.close()}); // 可直接用键盘关闭。
 	dialog.append(el('div',{class:'resume-template-preview-head'},[
 		el('div',{},[el('h2',{text:item.title}),el('p',{text:'虚构范例'})]), // 标明纸面内容的来源。
-		el('div',{class:'toolbar'},[close,el('button',{class:'btn primary',text:'使用模板',disabled,onclick:()=>{dialog.close();apply();}})]), // 预览后直接套用。
+		el('div',{class:'toolbar'},[
+			close,
+			el('button',{class:'btn',text:'从空白开始',disabled,onclick:()=>{dialog.close();apply(false);}}), // 只套用栏目。
+			el('button',{class:'btn primary',text:'使用示例创建',disabled,onclick:()=>{dialog.close();apply(true);}}), // 复制范例供用户修改。
+		]),
 	]),viewport); // 在弹窗内滚动查看完整纸面。
 	const observer=new ResizeObserver(([entry])=>{
 		const scale=Math.min(1,entry.contentRect.width/811); // 保留纸张和滚动条的空间。
@@ -2323,7 +2358,7 @@ function renderRoleTemplateLibrary(disabled){
 		status.textContent=matches.length+' 个岗位模板'; // 汇报当前结果数量。
 		cards.replaceChildren(...matches.map((item)=>{
 			const url='/api/resume/workbench/paper?direction='+encodeURIComponent(item.id); // 缩略和大图使用同一份范例。
-			const apply=()=>createOrImportResume(()=>postJson('/api/resume/apply',{direction:item.id})); // 只用岗位 ID 创建草稿。
+			const apply=(includeSample)=>createOrImportResume(()=>postJson('/api/resume/apply',{direction:item.id,includeSample})); // 用明确的创建方式提交。
 			const preview=()=>openRoleTemplatePreview(item,url,apply,disabled); // 保留卡片与弹窗的相同行为。
 			return el('article',{class:'resume-library-card'},[
 				el('button',{class:'resume-thumb-button','aria-label':'查看 '+item.title+' 范例',onclick:preview},[resumePaperThumb(url)]), // 纸面也可打开范例。
@@ -2333,7 +2368,8 @@ function renderRoleTemplateLibrary(disabled){
 					el('p',{class:'resume-role-sections',text:item.sections.join(' → ')}), // 扫一眼就能比较不同岗位结构。
 					el('div',{class:'toolbar'},[
 						el('button',{class:'btn',text:'预览','aria-label':'预览 '+item.title,onclick:preview}), // 鼠标、触屏和键盘都能打开。
-						el('button',{class:'btn primary',text:'使用模板','aria-label':'使用 '+item.title+' 模板',disabled,onclick:apply}), // 进入空白岗位草稿。
+						el('button',{class:'btn',text:'从空白开始','aria-label':item.title+'：从空白开始',disabled,onclick:()=>apply(false)}), // 进入空白岗位草稿。
+						el('button',{class:'btn primary',text:'使用示例创建','aria-label':item.title+'：使用示例创建',disabled,onclick:()=>apply(true)}), // 打开含范例正文的草稿。
 					]),
 				]),
 			]);
@@ -2372,11 +2408,8 @@ function renderResumeLibrary(){
 						event.target.value=''; // 允许再次选择同一格式。
 						if(format) try{await downloadExport({id:item.id,format,filename:item.title});}catch(error){toast(error.message,true);} // 下载失败留在列表。
 					}},['','pdf','docx','html','md'].map((format)=>el('option',{value:format,text:format?format.toUpperCase():'导出'}))),
-					el('button',{class:'mini danger',text:'删除',onclick:async()=>{ // 删除前清楚提示目标名称。
-						if(!window.confirm('删除「'+item.title+'」？')) return; // 用户取消时保留档案。
-						try{await postJson('/api/resume/mine/delete',{id:item.id});await loadMine();render();}catch(error){toast(error.message,true);} // 刷新档案列表。
-					}}),
 				]),
+				el('button',{class:'btn resume-delete',text:'删除简历',onclick:(event)=>deleteResume(item,event.currentTarget)}), // 列表操作单独显示。
 			]),
 		]);
 	});
@@ -2567,6 +2600,7 @@ function renderResumeEditor(draft){
 			resumeField('简历名称',draft.title,(value)=>{draft.title=value;change();},{key:'mine-title',maxlength:40}), // 简历名称独立于纸面姓名。
 			draft.statusNode, // 保留可读的状态提示。
 			el('button',{class:'btn',text:'保存',onclick:()=>saveDraft(draft)}), // 保存失败后可主动重试。
+			el('button',{class:'btn resume-delete',text:'删除简历',disabled:draft.deleting,onclick:(event)=>deleteResume(draft,event.currentTarget)}), // 编辑时可直接删除当前稿件。
 			draft.recovery, // 恢复编辑内容时不覆盖其他窗口。
 			el('button',{class:'btn',text:draft.checking?'检查中…':'检查 PDF 文字',disabled:draft.checking,onclick:async()=>{ // 实际打印并检查 PDF 的文字层。
 				const revision=draft.revision; // 只显示检查对应的编辑版本。
@@ -2587,6 +2621,7 @@ function renderResumeEditor(draft){
 				finally{button.disabled=false;button.textContent='导出 PDF';} // 允许再次导出。
 			}}),
 		]),
+		document_model.sampleDraft?el('p',{class:'resume-sample-notice',text:'此稿来自虚构示例。投递前请替换姓名、联系方式和所有经历。'}):null, // 提示只在编辑器显示。
 		draft.pdfReportNode, // 当前版本的实际 PDF 文本。
 		el('div',{class:'resume-mobile-mode',role:'group','aria-label':'简历编辑与预览'},[
 			el('button',{class:'resume-module','aria-pressed':String(!draft.mobilePreview),text:'编辑内容',onclick:()=>{draft.mobilePreview=false;render();}}), // 窄屏下保留切回表单入口。

@@ -664,12 +664,12 @@ test('无画像也能浏览十二个岗位模板并按技术别名套用',async(
 	search.value='Golang'; // 输入常用岗位别名。
 	search.fire('input'); // 触发局部结果刷新。
 	assert.equal(root.byClass('resume-library-card').length,1); // 搜索结果只剩 Go。
-	const [apply]=root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='使用模板'); // 取得套用按钮。
+	const [apply]=root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='从空白开始'); // 选择仅套用结构。
 	assert.equal(apply.getAttribute('disabled'),null); // 套版无需画像。
 	apply.click(); // 用 Go 方向创建简历。
 	await new Promise((resolve)=>setTimeout(resolve,50)); // 等待创建并进入工作台。
 	const request=calls.find((call)=>call.url==='/api/resume/apply'); // 读取浏览器实际发送的请求。
-	assert.deepEqual(JSON.parse(request.init.body),{direction:'go'}); // 只提交岗位身份。
+	assert.deepEqual(JSON.parse(request.init.body),{direction:'go',includeSample:false}); // 明确从空白创建。
 	assert.match(root.textContent,/工程实践/); // 草稿呈现对应岗位模块。
 	assert.ok(root.byClass('resume-studio').length); // 独立表单编辑器已打开。
 	assert.equal(calls.some((call)=>call.url.includes('/workbench/profile')),false); // 用户未选择填充时不读取档案。

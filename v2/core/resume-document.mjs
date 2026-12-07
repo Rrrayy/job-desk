@@ -21,6 +21,7 @@ export function normalizeDocument(value={}){
 	return { // 返回可独立持久化的文档。
 		version:1, // 标记文档格式版本。
 		...(input.direction?{direction:clean(input.direction)}:{}), // 岗位身份是编辑器元数据。
+		...(input.sampleDraft===true?{sampleDraft:true}:{}), // 提醒用户替换虚构内容，不输出到成品。
 		personal, // 保存个人信息。
 		sections:sections.map((section)=>({ // 保留模块顺序及自定义名称。
 			title:clean(section?.title), // 保留模块标题。

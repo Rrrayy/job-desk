@@ -1728,6 +1728,9 @@ dialog menu {
 .resume-role-cards .resume-thumb { height:260px; } /* 卡片保持一致的纸面取景。 */
 .resume-role-sections { min-height:2.8em; } /* 为模块名称预留两行。 */
 .resume-role-hint { margin:0; overflow-wrap:anywhere; } /* 提示随当前模块显示。 */
+.resume-delete.btn { color:var(--bad); border-color:currentColor; justify-self:start; } /* 用明确的独立按钮标出删除。 */
+.resume-delete.btn:hover { background:var(--bad-soft); } /* 悬停时突出操作目标。 */
+.resume-sample-notice { padding:8px 12px; margin:0 0 12px; border:1px solid var(--rule); background:var(--paper-sunk); } /* 范例来源在编辑时持续可见。 */
 .resume-template-preview { width:min(880px,calc(100% - 24px)); max-width:none; padding:12px; } /* 打开接近完整宽度的范例。 */
 .resume-template-preview-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; } /* 操作保留在纸面之外。 */
 .resume-template-viewport { height:min(74dvh,850px); display:flex; justify-content:center; overflow:hidden; background:var(--paper-deep); } /* 给范例保留稳定视口。 */

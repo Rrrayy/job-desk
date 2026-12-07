@@ -927,12 +927,15 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf 
 		try{
 			const direction=body.direction?findDirection(body.direction):null; // 兼容旧链接中的岗位方向。
 			if(body.direction&&!direction) throw new Error('找不到这个简历方向'); // 拒绝无效的方向值。
+			const include_sample=body.includeSample===true; // 只在用户显式选择时复制范例正文。
+			if(include_sample&&!direction) throw new Error('请先选择岗位模板'); // 范例必须来自已知模板。
 			if(body.layout&&!isKnownLayout(body.layout)) throw new Error('找不到这个简历版式'); // 校验模板参数。
 			const layout=findLayout(body.layout??direction?.defaultLayout??'clean').key; // 将旧版式名转换为当前 ID。
-			const document=direction?roleTemplateDocument(direction.key):normalizeDocument(); // 套用岗位结构和空白字段。
+			const document=direction?roleTemplateDocument(direction.key,{sample:include_sample}):normalizeDocument(); // 使用岗位范例或相同的空白结构。
+			if(include_sample) document.sampleDraft=true; // 只标记由范例创建的稿件。
 			if(!direction&&body.preset==='project') document.sections.unshift(document.sections.splice(1,1)[0]); // 兼容旧版式入口。
-			const title=direction?direction.label.replace(/模板$/,'')+'简历':'未命名简历'; // 默认名称显示目标方向。
-			const resume=addResume(dataDir,{title:body.title??title,document,layout,source:'template'}); // 只保存版式和空白文档。
+			const title=direction?direction.label.replace(/模板$/,'')+(include_sample?'示例简历':'简历'):'未命名简历'; // 列表中能区分范例与空白稿件。
+			const resume=addResume(dataDir,{title:body.title??title,document,layout,source:'template'}); // 保存独立的可编辑草稿。
 			json(res,200,{resume,used:readMine(dataDir).resumes.length,limit:MAX_RESUMES,warnings:[]}); // 返回新的编辑目标。
         } catch (error) {
           if (error?.name === 'ResumeLimitError') {
