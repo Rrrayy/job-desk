@@ -2029,14 +2029,17 @@ function renderSettings() {
     type: 'file',
     accept: '.zip',
     style: 'display:none',
+	disabled:aiBusy, // 检查或恢复中不接收第二份数据包。
     onchange: async (event) => {
       const file = event.target.files?.[0];
-      if (!file) return;
+	  if(!file||aiBusy) return; // 文件选择取消时无动作。
+	  event.target.value=''; // 同一数据包仍可以重试。
+	  if(file.size>32*1024*1024) return toast('网页数据包不能超过 32 MB。更大的数据包请使用命令行处理。',true); // 避免先上传才被拒绝。
       aiBusy = true;
       render();
       try {
-        const data = await fileToBase64(file);
-        const info = await postJson('/api/bundle/inspect', { data });
+		const upload={method:'POST',headers:{'content-type':'application/zip'},body:file}; // 直接上传原始 ZIP。
+		const info=await api('/api/bundle/inspect',upload); // 保留服务端的明确错误。
         const ok = await confirmDialog(
           `这个包是 ${String(info.manifest.exportedAt).slice(0, 10)} 导出的，` +
             `${info.manifest.fileCount} 个文件。导入会覆盖同名数据（旧的会另存成 .bak）。继续吗？`,
@@ -2046,7 +2049,7 @@ function renderSettings() {
           render();
           return;
         }
-        const result = await postJson('/api/bundle/restore', { data });
+		const result=await api('/api/bundle/restore',upload); // 用户确认后发送同一份文件。
         toast(`已导入 ${result.restored} 个文件${result.backedUp ? `，${result.backedUp} 个旧文件已备份` : ''}`);
         // 数据换了，整页重新取
         state = await api('/api/state');
@@ -2072,7 +2075,7 @@ function renderSettings() {
           render();
           try {
             const res = await fetch('/api/bundle');
-            if (!res.ok) throw new Error('导出失败');
+			if(!res.ok) throw new Error((await res.json().catch(()=>({}))).error??'导出失败'); // 显示实际原因。
             const blob = await res.blob();
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
@@ -2160,10 +2163,12 @@ function resumeImportControl(label,{disabled=false,home=false}={}){
 	const file_input=el('input',{type:'file',accept:'.md,.markdown,.txt,.html,.htm,.docx,.pdf',disabled:disabled||import_loading,'aria-label':home?label:'导入简历文件',onchange:async(event)=>{ // 文件选择器保持原生行为。
 		const file=event.target.files?.[0]; // 只读取用户明确选中的简历。
 		if(!file||import_loading) return; // 取消和重复选择无需处理。
+		event.target.value=''; // 允许选择同一文件重试。
+		if(file.size>12*1024*1024) return toast('简历文件不能超过 12 MB，请压缩后重试',true); // 在编码上传前告知上限。
 		import_loading=true; // 切换页面前锁住并行导入。
 		if(home){resume_tab='mine';switchView('resume');} // 首页上传直接进入简历核对页。
 		else render(); // 工作台内刷新解析状态。
-		try{pending_import=await postJson('/api/resume/import',{name:file.name,data:await fileToBase64(file)});}catch(error){toast(error.message,true);} // 只解析，等待用户确认。
+		try{pending_import=await postJson('/api/resume/import',{name:file.name,data:await fileToBase64(file)});}catch(error){toast(error instanceof TypeError&&error.status===undefined?'无法连接本机工作台，请确认服务已启动后重试':error.message,true);} // 保留接口的具体解析错误。
 		finally{import_loading=false;render();} // 成功展示核对面板，失败时可重试。
 	}});
 	return el('label',{class:'btn resume-import'+(disabled?' is-disabled':'')},[import_loading?'正在读取简历…':label,file_input]); // 共享首页和工作台导入流程。
@@ -2947,6 +2952,7 @@ function renderResume() {
           onchange: async (event) => {
             const file = event.target.files?.[0];
             if (!file) return;
+          if(file.size>8*1024*1024) return toast('岗位截图不能超过 8 MB，请压缩后重试',true); // 在读入和 Base64 编码前提示文件上限。
             resumeBusy = 'import';
             render();
             try {

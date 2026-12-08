@@ -46,8 +46,6 @@ export function atomicSwap(staging, target, backup, deps = {}) {
       moved = true; // 从这一刻起 target 不存在，失败必须靠 backup 恢复
     }
     rename(staging, target);
-    remove(backup, { recursive: true, force: true });
-    return { ok: true };
   } catch (error) {
     // 只有「旧目录真的被挪走」时才需要恢复。
     // 否则旧目录还在原地，乱删反而会毁掉唯一可用的版本（这个坑踩过）。
@@ -61,4 +59,10 @@ export function atomicSwap(staging, target, backup, deps = {}) {
     }
     return { ok: false, error, moved };
   }
+	try{
+		remove(backup,{recursive:true,force:true}); // 新版本已就位，旧文件被占用时保留待清理的备份。
+	}catch{
+		return {ok:true,backupRetained:true}; // 清理可能已删除部分旧文件，回滚会破坏可用版本。
+	}
+	return {ok:true}; // 正式目录已切换。
 }

@@ -71,6 +71,15 @@ test('结构化预览与 PDF 共用排版，中文长简历能在两页读回',a
 			if(!/[\u4e00-\u9fff]/u.test(extracted.text)) return t.skip('本机没有可用的中文 PDF 字体'); // 识别缺失中文字体的执行环境。
 			assert.match(extracted.text,/中文验收简历/); // 中文姓名保持可提取。
 			assert.ok(extracted.text.includes('中文验收要点 '+count)); // 最后一页末尾内容也被打印。
+			if(count===3){
+				const eof=pdf.lastIndexOf('%%EOF'); // 在文件结尾前加入合法 PDF 注释，不移动既有对象。
+				assert.ok(eof>0); // 保证保留原有交叉引用。
+				const comments=Buffer.from(('% '+'.'.repeat(76)+'\n').repeat(9200)); // 模拟约 700 KB 的真实上传体积。
+				const upload=Buffer.concat([pdf.subarray(0,eof),comments,pdf.subarray(eof)]); // 使用可提取文字的有效 PDF。
+				const imported=await post(base,'/api/resume/import',{name:'大文件简历.pdf',data:upload.toString('base64')}); // 超过旧请求限制仍可导入。
+				assert.equal(imported.status,200); // 返回核对内容。
+				assert.match((await imported.json()).markdown,/中文验收简历/); // 正文确实读出。
+			}
 		}
 	});
 });
@@ -175,6 +184,35 @@ test('导入：空文件 / 没有内容 都给出人话', async () => {
     const zero = await post(base, '/api/resume/import', { name: 'b.md', data: '====' });
     assert.equal(zero.status, 400);
   });
+});
+
+test('简历导入超限返回可读 413，普通接口仍使用小请求额度',async()=>{
+	await withServer(async({base})=>{
+		const route='/api/resume/import'; // 使用浏览器同一入口。
+		for(const size of [12*1024*1024+1,13*1024*1024]){
+			const response=await post(base,route,{name:'超限.pdf',data:Buffer.alloc(size).toString('base64')}); // 分别触发文件上限和请求体上限。
+			assert.equal(response.status,413); // 连接仍能收到错误响应。
+			assert.match((await response.json()).error,/不能超过 12 MB/); // 页面可显示具体原因。
+		}
+		const ordinary=await post(base,'/api/profile/editor',{value:{notes:'A'.repeat(300*1024)}}); // 与简历无关的接口仍使用通用小请求上限。
+		assert.equal(ordinary.status,413); // 保留普通请求的上限。
+		assert.equal((await fetch(base+'/api/ping')).status,200); // 拒绝大文件后服务仍可用。
+	});
+});
+
+test('大篇幅 Markdown 简历可完成导入、确认保存和读取',async()=>{
+	await withServer(async({base})=>{
+		const markdown='# 长简历\n\n## 项目经历\n'+('完成高并发服务优化与故障恢复，提升系统稳定性。\n'.repeat(7000)); // 正文超过旧请求体上限。
+		assert.ok(Buffer.byteLength(markdown)>256*1024); // 保证命中之前无法保存的体量。
+		const imported=await post(base,'/api/resume/import',{name:'long.md',data:Buffer.from(markdown).toString('base64')}); // 按用户实际入口上传 Markdown。
+		assert.equal(imported.status,200); // 导入进入核对环节。
+		const value=await imported.json(); // 拿到表单保存所需的结构化正文。
+		const saved=await post(base,'/api/resume/mine',{title:'长简历',layout:'clean',document:value.document,originalMarkdown:value.markdown,source:'imported',importedFrom:value.format}); // 模拟核对后点击保存。
+		assert.equal(saved.status,200); // 大请求不能再被通用上限拦截。
+		const resume=await (await fetch(base+'/api/resume/mine/one?id='+encodeURIComponent((await saved.json()).resume.id))).json(); // 通过正常读取入口检查持久化结果。
+		assert.equal(resume.originalMarkdown,value.markdown); // 导入原文完整保留。
+		assert.match(resume.markdown,/提升系统稳定性/); // 结构化简历正文也完整保存。
+	});
 });
 
 test('导出：md / html / docx 返回真实文件，带下载头', async () => {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,6 +97,33 @@ test('e2e：apply 从岗位池投出去，投递日期由状态迁移产生', ()
   } finally {
     cleanup();
   }
+});
+
+test('e2e：网页已投的岗位再用 CLI apply 不会生成第二条记录',()=>{
+	const {dir,cleanup}=tempData();
+	try{
+		const source=join(dir,'leads.json'); // 使用 CLI 正常导入岗位池。
+		writeFileSync(source,JSON.stringify([{公司:'示例网页公司',岗位:'后端实习',城市:'上海',链接:'https://example.com/web-job'}]),'utf8'); // 准备一个唯一岗位。
+		assert.equal(run(['import',source],{JOBDESK_DATA:dir}).code,0); // 让网页与 CLI 共用真实岗位键。
+		const lead=JSON.parse(readFileSync(join(dir,'leads','latest.json'),'utf8')).leads[0]; // 读取岗位池生成的唯一键。
+		const at=new Date().toISOString(); // 用网页接口相同的事件格式模拟已完成的投递。
+		const web_events=[
+			{at,type:'capture',appId:'web_apply_1',data:{company:lead.company,title:lead.title,city:lead.city,salary:lead.salary,url:lead.url,channel:lead.channel,kind:lead.kind,sourceId:lead.sourceId,leadKey:lead.key}},
+			{at,type:'transition',appId:'web_apply_1',from:'inbox',to:'applied'},
+		];
+		appendFileSync(join(dir,'events.jsonl'),web_events.map((event)=>JSON.stringify(event)+'\n').join(''),'utf8'); // 注入网页已经写入的正式投递事件。
+		for(let attempt=0;attempt<2;attempt++){
+			const applied=run(['apply','1'],{JOBDESK_DATA:dir}); // 重复执行 CLI 也必须复用该记录。
+			assert.equal(applied.code,0,applied.out);
+			assert.match(applied.out,/已经记为已投/); // 明确告知已有记录。
+			assert.match(applied.out,/web_apply_1/); // 返回网页创建的同一 ID。
+		}
+		const events=readFileSync(join(dir,'events.jsonl'),'utf8').trim().split(/\r?\n/).map((line)=>JSON.parse(line)); // 检查事件日志没有增长出重复投递。
+		assert.equal(events.filter((event)=>event.type==='capture').length,1); // 同一岗位仅一条 capture。
+		assert.equal(events.filter((event)=>event.type==='transition'&&event.to==='applied').length,1); // 同一岗位仅一次投递迁移。
+	}finally{
+		cleanup();
+	}
 });
 
 test('e2e：check 在干净数据上退出 0，事件文件坏了也能读', () => {

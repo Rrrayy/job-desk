@@ -393,6 +393,15 @@ test('JD 导入（截图）：把 data URL 交给模型并解析结果', async (
   });
 });
 
+test('JD 导入：721 KB 截图不受通用 256 KB 请求上限影响',async()=>{
+	await withServer(async({base})=>{
+		const image=Buffer.alloc(721*1024); // 模拟用户选择的较大 PNG 内容。
+		const response=await post(base,'/api/jd/import',{image:`data:image/png;base64,${image.toString('base64')}`}); // 覆盖实际 Base64 JSON 请求体。
+		assert.equal(response.status,200,await response.clone().text()); // 图片应进入多模态识别流程。
+		assert.equal((await response.json()).extracted,true); // 假模型返回结构化岗位字段。
+	});
+});
+
 test('JD 导入：既没 text 也没 image 时 400', async () => {
   await withServer(async ({ base }) => {
     const res = await post(base, '/api/jd/import', {});

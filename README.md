@@ -4,7 +4,7 @@
 
 **把散落的岗位、简历和投递记录，放进一个本地工作台。**
 
-[![Version](https://img.shields.io/badge/version-3.4.0-235346)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.4.1-235346)](CHANGELOG.md)
 [![CI](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml/badge.svg)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)

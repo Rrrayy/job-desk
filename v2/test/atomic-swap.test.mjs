@@ -44,6 +44,25 @@ test('正常替换：新内容生效，备份被清掉', () => {
   }
 });
 
+test('旧版备份清理中途失败时仍保留可用的新版本',()=>{
+	const {target,staging,backup,cleanup}=fixture(); // 隔离正式目录与两个临时位置。
+	try{
+		write(target,'version.txt','old'); // 模拟正在使用的旧版。
+		write(staging,'version.txt','new'); // 模拟已通过冒烟的新版本。
+		const result=atomicSwap(staging,target,backup,{rm:(path,options)=>{
+			if(path===backup&&existsSync(backup)){
+				rmSync(join(backup,'version.txt')); // 模拟递归删除在失败前已删除部分文件。
+				throw Object.assign(new Error('文件仍被占用'),{code:'EPERM'}); // 模拟余下文件无法删除。
+			}
+			rmSync(path,options); // 其他清理沿用真实文件系统。
+		}});
+		assert.deepEqual(result,{ok:true,backupRetained:true}); // 新版本已经成功切换。
+		assert.equal(readFileSync(join(target,'version.txt'),'utf8'),'new'); // 正式目录仍保有新版。
+	}finally{
+		cleanup(); // 清理测试目录。
+	}
+});
+
 test('暂存目录不存在：直接失败，正式目录一动不动', () => {
   const { target, staging, backup, cleanup } = fixture();
   try {

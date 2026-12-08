@@ -35,7 +35,7 @@ import { extractPdfText } from './core/pdf-text.mjs'; // 检查正式打印结�
 import { findLayout, isKnownLayout, RESUME_LAYOUTS } from './core/resume-layouts.mjs'; // 复用版式清单与别名。
 import { createBundle, inspectBundle, restoreBundle } from './core/bundle.mjs';
 import { applyProfileEdits, editableProfile, isTemplate, profileToText } from './core/profile.mjs';
-import { fold, canTransition, LABEL, STATES, nextStates, checkInvariants } from './core/model.mjs';
+import { fold, canTransition, matchLeadApplication, LABEL, STATES, nextStates, checkInvariants } from './core/model.mjs';
 import { snapshot } from './core/views.mjs';
 import { buildDigest } from './core/digest.mjs';
 import { describeHealth, readHealth, summarizeHealth } from './store/health.mjs';
@@ -163,22 +163,57 @@ function binary(res, status, buffer, { mime, filename }) {
   res.end(buffer);
 }
 
-function readBody(req) {
+const resume_file_limit=12*1024*1024; // 简历原文件上限。
+const resume_request_limit=4*Math.ceil(resume_file_limit/3)+8*1024; // Base64 正文加文件名与 JSON 开销。
+const resume_save_request_limit=64*1024*1024; // 结构化文档与保留原文会同时进入保存请求。
+const jd_image_file_limit=8*1024*1024; // 岗位截图原文件上限。
+const jd_image_request_limit=4*Math.ceil(jd_image_file_limit/3)+64*1024; // Base64 图片与 JSON 开销。
+const bundle_file_limit=32*1024*1024; // 网页数据包允许上传的 ZIP 大小。
+const bundle_json_limit=4*Math.ceil(bundle_file_limit/3)+8*1024; // 兼容仍使用 Base64 JSON 的客户端。
+const bundle_options={maxBytes:128*1024*1024}; // 限制网页备份实际解压后的内存用量。
+const bundle_limit_message='网页数据包上限为 32 MB，解压后最多 128 MB。更大的数据包请使用命令行处理。'; // 导入和导出都说明限制。
+
+class BodyLimitError extends Error {}
+
+function readBody(req,limit=256*1024,{binaryBody=false}={}) {
   return new Promise((resolvePromise, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > 256 * 1024) {
-        reject(new Error('请求体过大'));
-        req.destroy();
+      if (size > limit) {
+		if(chunks.length) chunks.length=0; // 超限后释放已缓冲的内容，继续排空请求。
+		reject(new BodyLimitError('请求体过大')); // 保持连接可返回明确的 HTTP 错误。
         return;
       }
       chunks.push(chunk);
     });
-    req.on('end', () => resolvePromise(Buffer.concat(chunks).toString('utf8')));
+	req.on('end',()=>{ // 原始 ZIP 无需转为 UTF-8。
+		const body=Buffer.concat(chunks); // 仅合并未超限的内容。
+		resolvePromise(binaryBody?body:body.toString('utf8')); // 普通 JSON 保持原来的返回值。
+	});
     req.on('error', reject);
   });
+}
+
+async function readBundleUpload(req,res){
+	const type=String(req.headers['content-type']??'').split(';')[0].trim().toLowerCase(); // 新网页传 ZIP，旧网页仍可传 JSON。
+	let buffer; // 两种传输格式共用解压与文件大小检查。
+	if(['application/zip','application/octet-stream'].includes(type)){
+		buffer=await readBody(req,bundle_file_limit,{binaryBody:true}).catch((error)=>{
+			if(!(error instanceof BodyLimitError)) throw error; // 连接故障沿用通用处理。
+			json(res,413,{error:bundle_limit_message}); // 直接告知网页 ZIP 上限。
+			return null; // 超限不进入后续解析。
+		});
+		if(!buffer) return null; // 响应已发送。
+	}else{
+		const body=await readJsonBody(req,res,bundle_json_limit,bundle_limit_message); // 保留 Ubuntu 验证脚本和旧客户端的协议。
+		if(!body) return null; // JSON 请求已报错。
+		buffer=Buffer.from(String(body.data??''),'base64'); // 校验解码后的文件。
+	}
+	if(buffer.length>bundle_file_limit){json(res,413,{error:bundle_limit_message});return null;} // 防止 JSON 额外空间绕过文件上限。
+	if(!buffer.length){json(res,400,{error:'请选择有效的 ZIP 数据包'});return null;} // 提示空文件。
+	return buffer; // 原始 ZIP 可直接检查或恢复。
 }
 
 /**
@@ -278,16 +313,6 @@ function resumeSnapshot(data_dir,resume_id){
 	return {id:newId('rs'),title:resume.title,markdown:resume.markdown,document:resume.document,layout:resume.layout,resumeId:resume.id,revision:resume.updatedAt,jobTarget:resume.jobTarget}; // 将内容、排版和岗位一起冻结。
 }
 
-function matchLeadApplication(apps,lead,leads){
-	const exact=apps.find((app)=>app.leadKey===lead.key); // 优先使用已记录的岗位键。
-	if(exact) return exact; // 新记录无需旧字段推断。
-	const same_job=(item)=>['company','title','city'].every((field)=>String(item[field]??'').trim().toLowerCase()===String(lead[field]??'').trim().toLowerCase()); // 区分同名岗位的城市。
-	const same_legacy_job=(item)=>same_job(item)&&String(item.url??'').trim()===String(lead.url??'').trim(); // 缺链接的记录也须三项完全相同。
-	if(leads.filter(same_legacy_job).length!==1) return null; // 有歧义时不合并旧记录。
-	const candidates=apps.filter((app)=>!app.leadKey&&same_legacy_job(app)&&(app.appliedAt||['inbox','shortlisted'].includes(app.status))); // 只回认仍可继续或已实际投递的旧记录。
-	return candidates.length===1?candidates[0]:null; // 多条历史记录不猜测应合并哪份。
-}
-
 function hasResumeSnapshot(app,resume_id,revision){
 	return revision!==undefined&&Boolean(app?.resumeSnapshots?.some((item)=>item.resumeId===String(resume_id)&&item.revision===revision)); // 同一草稿的同一版本只保存一次。
 }
@@ -331,8 +356,13 @@ function profileText(dataDir) {
  * 三个新接口都是「读 body → 解析 → 回结果」，把这段抽出来，
  * 免得每个接口重复一遍 try/catch 还各自漏一种情况。
  */
-async function readJsonBody(req, res) {
-  const raw = await readBody(req);
+async function readJsonBody(req,res,limit,limit_message){
+	let raw; // 超限时先返回易懂的提示，再结束当前接口。
+	try{raw=await readBody(req,limit);}catch(error){
+		if(!(error instanceof BodyLimitError)||!limit_message) throw error; // 其他请求使用通用错误处理。
+		json(res,413,{error:limit_message}); // 简历上传提供文件大小上限。
+		return null; // 不进入解析。
+	}
   if (!raw) {
     json(res, 400, { error: '请求体为空' });
     return null;
@@ -1078,7 +1108,7 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
 		}
 
       if (req.method === 'POST' && url.pathname === '/api/jd/import') {
-        const body = await readJsonBody(req, res);
+        const body=await readJsonBody(req,res,jd_image_request_limit,'岗位截图不能超过 8 MB，请压缩后重试'); // 截图编码后会比原图大约三分之一。
         if (!body) return;
 
         // ① 直接贴文字：不需要模型也能存下来（只是不做字段抽取）
@@ -1123,6 +1153,10 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
 
         // ② 截图：必须有多模态模型
         if (typeof body.image === 'string' && body.image.startsWith('data:image/')) {
+          const image_match=/^data:image\/[^;,]+;base64,([A-Za-z0-9+/]*={0,2})$/.exec(body.image); // 只接受浏览器生成的图片 Base64 数据 URL。
+          if(!image_match) return json(res,400,{error:'岗位截图格式无效，请重新选择图片'}); // 避免把无效内容交给模型。
+          const image_buffer=Buffer.from(image_match[1],'base64'); // 按实际解码大小检查文件上限。
+          if(image_buffer.length>jd_image_file_limit) return json(res,413,{error:'岗位截图不能超过 8 MB，请压缩后重试'}); // 明确报告图片本身超限。
           const config = loadAiConfig(dataDir);
           if (!config) {
             json(res, 400, { error: '识别截图需要模型：终端里跑 jobdesk ai --preset qwen-vl --key sk-xxx' });
@@ -1170,7 +1204,7 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
       }
 
       if (req.method === 'POST' && url.pathname === '/api/resume/mine') {
-        const body = await readJsonBody(req, res);
+        const body = await readJsonBody(req,res,resume_save_request_limit,'简历内容过大，请减少内容后重试'); // 导入后的结构化内容允许超过通用小请求上限。
         if (!body) return;
         try {
 			const job_target=body.leadKey?findJobTarget(dataDir,body.leadKey):null; // 保存定向副本时校验岗位引用。
@@ -1198,7 +1232,7 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
       }
 
       if (req.method === 'POST' && url.pathname === '/api/resume/mine/update') {
-        const body = await readJsonBody(req, res);
+        const body = await readJsonBody(req,res,resume_save_request_limit,'简历内容过大，请减少内容后重试'); // 编辑大篇幅导入简历时使用与新建相同上限。
         if (!body) return;
         if (!body.id) {
           json(res, 400, { error: '缺少简历 id' });
@@ -1235,7 +1269,8 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
       }
 
       if (req.method === 'POST' && url.pathname === '/api/resume/import') {
-        const body = await readJsonBody(req, res);
+		const limit_message='简历文件不能超过 12 MB，请压缩后重试'; // 上传体和文件超限使用一致提示。
+		const body=await readJsonBody(req,res,resume_request_limit,limit_message); // 只有简历导入使用文件上传额度。
         if (!body) return;
 
         const name = String(body.name ?? '');
@@ -1245,10 +1280,9 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
           return;
         }
         try {
-          // base64 体积上限 12MB：再大就不是简历了
           const buffer = Buffer.from(base64, 'base64');
-          if (buffer.length > 12 * 1024 * 1024) {
-            json(res, 400, { error: '文件太大了（超过 12MB）' });
+		  if(buffer.length>resume_file_limit){ // 再校验解码后的原文件大小。
+			json(res,413,{error:limit_message}); // 保留统一的文件超限响应。
             return;
           }
           const result = importToMarkdown({ name, buffer });
@@ -1312,43 +1346,45 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
       if (req.method === 'GET' && url.pathname === '/api/bundle') {
         try {
           const withKey = url.searchParams.get('withKey') === '1';
-          const { buffer, manifest } = createBundle(dataDir, { withKey });
+		  const {buffer}=createBundle(dataDir,{withKey,...bundle_options}); // 网页导出和导入使用同一额度。
+		  if(buffer.length>bundle_file_limit) return json(res,413,{error:bundle_limit_message}); // 避免提供无法在网页导回的包。
           binary(res, 200, buffer, {
             mime: 'application/zip',
             filename: `jobdesk-bundle-${new Date().toISOString().slice(0, 10)}.zip`,
           });
-          // 把清单塞进响应头，前端不用解压也能显示内容
-          void manifest;
         } catch (error) {
-          json(res, 400, { error: String(error?.message ?? error) });
+		  const oversized=error.code==='ERR_BUFFER_TOO_LARGE'; // 大型数据也可通过 CLI 迁移。
+		  json(res,oversized?413:400,{error:oversized?bundle_limit_message:String(error?.message??error)});
         }
         return;
       }
 
       if (req.method === 'POST' && url.pathname === '/api/bundle/inspect') {
-        const body = await readJsonBody(req, res);
-        if (!body) return;
+		const buffer=await readBundleUpload(req,res); // 和正式恢复共用上传校验。
+		if(!buffer) return; // 错误已反馈。
         try {
-          const { manifest } = inspectBundle(Buffer.from(String(body.data ?? ''), 'base64'));
+		  const {manifest}=inspectBundle(buffer,bundle_options); // 校验 ZIP 与解压体积。
           json(res, 200, { manifest });
         } catch (error) {
-          json(res, 400, { error: String(error?.message ?? error) });
+		  const oversized=error.code==='ERR_BUFFER_TOO_LARGE'; // 两个入口给出一致的超限提示。
+		  json(res,oversized?413:400,{error:oversized?bundle_limit_message:String(error?.message??error)});
         }
         return;
       }
 
       if (req.method === 'POST' && url.pathname === '/api/bundle/restore') {
-        const body = await readJsonBody(req, res);
-        if (!body) return;
+		const buffer=await readBundleUpload(req,res); // 支持网页上传同一个原始 ZIP。
+		if(!buffer) return; // 错误已反馈。
         try {
-          const result = restoreBundle(Buffer.from(String(body.data ?? ''), 'base64'), dataDir);
+		  const result=restoreBundle(buffer,dataDir,bundle_options); // 写盘前使用相同的解压限制。
           json(res, 200, {
             restored: result.restored,
             backedUp: result.backedUp.length,
             exportedAt: result.manifest.exportedAt,
           });
         } catch (error) {
-          json(res, 400, { error: String(error?.message ?? error) });
+		  const oversized=error.code==='ERR_BUFFER_TOO_LARGE'; // 报告文件过大或恢复失败。
+		  json(res,oversized?413:400,{error:oversized?bundle_limit_message:String(error?.message??error)});
         }
         return;
       }
@@ -1485,7 +1521,7 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
 
       json(res, 404, { error: '没有这个路径' });
     } catch (error) {
-      json(res, 500, { error: String(error?.message ?? error) });
+	  json(res,error instanceof BodyLimitError?413:500,{error:String(error?.message??error)}); // 普通接口仍保留原请求体上限。
     }
   });
 

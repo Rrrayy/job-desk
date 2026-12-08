@@ -28,7 +28,7 @@ import { createBackup, listBackups, restoreBackup, verifyBackup } from '../store
 import { createBundle, inspectBundle, restoreBundle } from '../core/bundle.mjs';
 import { buildDigest } from '../core/digest.mjs';
 import { describeHealth, readHealth, summarizeHealth } from '../store/health.mjs';
-import { appendEvent, newId, readEvents } from '../store/log.mjs';
+import { appendEvent, appendEvents, newId, readEvents } from '../store/log.mjs';
 import { commitScan, readJdMap, readLeads, saveJd, sortLeads } from '../store/leads.mjs';
 import { readGone, readLongRunning } from '../store/lifecycle.mjs';
 import { foldTodos, openTodos, parseTodo, shiftDay, todoDigest } from '../core/todo.mjs';
@@ -38,7 +38,7 @@ import { scanAll } from '../sources/registry.mjs';
 import { parseImport } from '../sources/import.mjs';
 import { AiError, PRESETS, chat, loadAiConfig, saveAiConfig } from '../core/ai.mjs';
 import { buildScoreMessages, parseScore } from '../core/score.mjs';
-import { APPLIED_GATE, LABEL, STATES, canTransition, checkInvariants, fold, foldDetailed, nextStates } from '../core/model.mjs';
+import { APPLIED_GATE, LABEL, STATES, canTransition, checkInvariants, fold, foldDetailed, matchLeadApplication, nextStates } from '../core/model.mjs';
 import { daysBetween, followUpScript, funnel, snapshot, todayView } from '../core/views.mjs';
 
 const DATA_DIR = process.env.JOBDESK_DATA ?? resolve(process.cwd(), 'data');
@@ -1746,19 +1746,29 @@ function cmdApply({ positional, flags }) {
     process.exit(1);
   }
 
-  const appId = newId();
-  appendEvent(LOG_FILE, {
-    type: 'capture',
-    appId,
-    data: { company: lead.company, title: lead.title, city: lead.city, url: lead.url, channel: lead.channel, kind: lead.kind, sourceId: lead.sourceId },
-  }, nowIso());
-  appendEvent(LOG_FILE, { type: 'transition', appId, from: 'inbox', to: 'applied' }, nowIso());
+  const {apps}=loadState(); // 与网页共享同一投递事件流。
+  const {leads}=readLeads(DATA_DIR); // 旧记录回认需要检查岗位池身份是否唯一。
+  const existing=matchLeadApplication(apps,lead,leads); // 已存在的网页或 CLI 投递应沿用原记录。
+  if(existing?.appliedAt){
+	console.log(green('已经记为已投：')+`${bold(lead.company)} · ${lead.title}`); // 重复操作不再追加投递记录。
+	console.log(dim(`  沿用 id = ${existing.id}   投递日期 = ${existing.appliedAt.slice(0,10)}`)); // 告知用户实际保留的记录。
+	return; // 保持已有投递、简历与备注完整。
+  }
+  if(existing&&!canTransition(existing.status,'applied')){
+	console.error(red(`这条岗位当前状态为「${LABEL[existing.status]??existing.status}」，不能记为已投`)); // 遵守与网页相同的状态机。
+	process.exit(1);
+  }
+  const appId=existing?.id??newId(); // 收藏记录和旧收件箱记录都沿用原 ID。
+  const at=nowIso(); // 本次操作的关联事件使用同一时间。
+  const records=existing?[]:[{at,type:'capture',appId,data:{company:lead.company,title:lead.title,city:lead.city,url:lead.url,channel:lead.channel,kind:lead.kind,sourceId:lead.sourceId,leadKey:lead.key}}]; // 新投递固定岗位键，后续入口可精确去重。
+  records.push({at,type:'transition',appId,from:existing?.status??'inbox',to:'applied',...(existing&&!existing.leadKey?{data:{leadKey:lead.key}}:{})}); // 已有记录只做合法状态迁移。
   if (flags.resume) {
-    appendEvent(LOG_FILE, { type: 'note', appId, data: { text: `简历：${flags.resume}` } }, nowIso());
+    records.push({at,type:'note',appId,data:{text:`简历：${flags.resume}`}}); // 备注仍归属本次投递。
   }
   if (flags.note) {
-    appendEvent(LOG_FILE, { type: 'note', appId, data: { text: String(flags.note) } }, nowIso());
+    records.push({at,type:'note',appId,data:{text:String(flags.note)}}); // 保留用户附加备注。
   }
+  appendEvents(LOG_FILE,records); // 关联事件一次追加，避免只写入 capture 或 transition。
 
   console.log(green('已记为已投：') + `${bold(lead.company)} · ${lead.title}`);
   console.log(dim(`  id = ${appId}   投递日期 = 今天（由状态迁移产生）`));

@@ -83,7 +83,7 @@ export function writeZip(entries, { store = false } = {}) {
 }
 
 /** zip Buffer → { name: Buffer } */
-export function readZip(buffer) {
+export function readZip(buffer,{maxBytes=Infinity}={}) {
   let eocd = -1;
   for (let i = buffer.length - 22; i >= 0 && i > buffer.length - 66000; i -= 1) {
     if (buffer.readUInt32LE(i) === 0x06054b50) {
@@ -95,11 +95,15 @@ export function readZip(buffer) {
 
   const count = buffer.readUInt16LE(eocd + 10);
   let pointer = buffer.readUInt32LE(eocd + 16);
-  const out = {};
+	const out=Object.create(null); // ZIP 文件名不应触发对象原型 setter。
+	let expanded=0; // 统计实际解压结果。
 
   for (let i = 0; i < count; i += 1) {
+		if(pointer<0||pointer+46>buffer.length) throw new Error('zip 中央目录损坏'); // 目录字段必须完整可读。
     if (buffer.readUInt32LE(pointer) !== 0x02014b50) throw new Error('zip 中央目录损坏');
     const method = buffer.readUInt16LE(pointer + 10);
+		if(method!==0&&method!==8) throw new Error(`zip 压缩方式不支持：${method}`); // 只处理明确支持的 store 与 deflate。
+		const expected_crc=buffer.readUInt32LE(pointer+16); // 中央目录记录原文件 CRC。
     const compressedSize = buffer.readUInt32LE(pointer + 20);
     const nameLen = buffer.readUInt16LE(pointer + 28);
     const extraLen = buffer.readUInt16LE(pointer + 30);
@@ -107,11 +111,22 @@ export function readZip(buffer) {
     const localOffset = buffer.readUInt32LE(pointer + 42);
     const name = buffer.subarray(pointer + 46, pointer + 46 + nameLen).toString('utf8');
 
+		if(pointer+46+nameLen+extraLen+commentLen>buffer.length) throw new Error('zip 中央目录损坏'); // 文件名、扩展和注释不能越界。
+		if(Object.hasOwn(out,name)) throw new Error(`zip 中有重复文件：${name}`); // 拒绝同名条目被后者静默覆盖。
+		if(localOffset<0||localOffset+30>buffer.length) throw new Error('zip 本地文件头损坏'); // 本地文件头必须完整。
     const localNameLen = buffer.readUInt16LE(localOffset + 26);
     const localExtraLen = buffer.readUInt16LE(localOffset + 28);
+		if(localOffset+30+localNameLen+localExtraLen+compressedSize>buffer.length) throw new Error('zip 文件内容不完整'); // 声明的数据范围必须落在文件内。
+		const localName=buffer.subarray(localOffset+30,localOffset+30+localNameLen).toString('utf8'); // 核对本地头和中央目录的文件名。
+		if(localName!==name) throw new Error('zip 本地文件名与中央目录不一致'); // 避免两个目录对同一内容给出不同路径。
     const dataStart = localOffset + 30 + localNameLen + localExtraLen;
     const raw = buffer.subarray(dataStart, dataStart + compressedSize);
-    out[name] = method === 0 ? Buffer.from(raw) : inflateRawSync(raw);
+	const remaining=maxBytes-expanded; // 每个条目共用同一份解压额度。
+	const content=method===0?Buffer.from(raw):inflateRawSync(raw,Number.isFinite(remaining)?{maxOutputLength:Math.max(1,remaining)}:undefined); // 解压时即执行限制。
+	expanded+=content.length; // 使用实际大小，兼容不同压缩比。
+	if(expanded>maxBytes) throw Object.assign(new Error('数据包解压后超过大小限制'),{code:'ERR_BUFFER_TOO_LARGE'}); // 空条目可以正好处于上限。
+	if(crc32(content)!==expected_crc) throw new Error(`zip 文件校验失败：${name}`); // 内容与归档声明不符时拒绝导入。
+	out[name]=content; // 保存本条解压结果。
 
     pointer += 46 + nameLen + extraLen + commentLen;
   }

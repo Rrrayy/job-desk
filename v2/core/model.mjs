@@ -59,6 +59,17 @@ export function canTransition(from, to) {
   return (EDGES[from] ?? []).includes(to);
 }
 
+/** 查找岗位池中已经关联的投递，旧记录只在身份唯一时回认。 */
+export function matchLeadApplication(apps,lead,leads){
+	const exact=apps.find((app)=>app.leadKey===lead.key); // 有岗位键的记录直接精确关联。
+	if(exact) return exact; // 新记录无需推断旧字段。
+	const same_job=(item)=>['company','title','city'].every((field)=>String(item[field]??'').trim().toLowerCase()===String(lead[field]??'').trim().toLowerCase()); // 旧记录至少公司、岗位和城市都相同。
+	const same_legacy_job=(item)=>same_job(item)&&String(item.url??'').trim()===String(lead.url??'').trim(); // 有链接时也要求链接一致。
+	if(leads.filter(same_legacy_job).length!==1) return null; // 岗位池里有重名项时不猜测。
+	const candidates=apps.filter((app)=>!app.leadKey&&same_legacy_job(app)&&(app.appliedAt||['inbox','shortlisted'].includes(app.status))); // 只复用仍可继续或已经投递的旧记录。
+	return candidates.length===1?candidates[0]:null; // 多条历史记录保持独立。
+}
+
 /** 下一步能去哪（UI 用它生成按钮，不用手写）。 */
 export function nextStates(from) {
   return EDGES[from] ?? [];

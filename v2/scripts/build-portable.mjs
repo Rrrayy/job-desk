@@ -141,6 +141,7 @@ if (!swapped.ok) {
   process.exit(1);
 }
 console.log('done');
+if(swapped.backupRetained) console.log(`  旧版文件仍被占用，备份保留在 ${backup}。`); // 明确报告延后清理。
 
 console.log(`\n  ${OUT}`);
 console.log('  桌面快捷方式这样设（三个都要对）：');
