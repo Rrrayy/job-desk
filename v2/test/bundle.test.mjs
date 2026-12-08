@@ -171,30 +171,24 @@ test('数据包：导入时不覆盖不留后路 —— 同名文件先备份成
   }
 });
 
-test('数据包：暂存准备或写入失败时保留原目录全部文件',async()=>{
-	const src=mkdtempSync(join(tmpdir(),'jobdesk-bundle-rollback-src-')); // 包只在临时目录准备。
-	const dst=mkdtempSync(join(tmpdir(),'jobdesk-bundle-rollback-dst-')); // 验证目标是独立数据目录。
-	const listener=net.createServer(); // Unix 平台用 socket 模拟不能复制的现有文件。
+test("数据包：暂存写入发生路径冲突时保留原数据",()=>{
+	const src=mkdtempSync(join(tmpdir(),"jobdesk-rollback-src-")); // 存放有效的数据包源文件。
+	const dst=mkdtempSync(join(tmpdir(),"jobdesk-rollback-dst-")); // 隔离目标数据。
 	try{
-		writeFileSync(join(src,'events.jsonl'),'bundle events','utf8'); // 本应恢复进去的内容。
-		const {buffer}=createBundle(src); // 先创建有效包，再替换为会触发写入失败的长路径。
-		writeFileSync(join(dst,'events.jsonl'),'original events','utf8'); // 原数据必须保持原状。
-		let failing_bundle=buffer; // 默认通过有效包触发本机文件系统失败。
-		if(process.platform==='win32'){
-			const content=Buffer.from('staged content'); // 暂存目录最终需要写入的数据。
-			const manifest={format:1,app:'job-desk',exportedAt:'2026-12-07T00:00:00.000Z',fileCount:1,totalBytes:content.length,files:[{path:'data/invalid<name.txt',bytes:content.length}]}; // Windows 不允许文件名包含尖括号。
-			failing_bundle=writeZip({'manifest.json':JSON.stringify(manifest),'data/invalid<name.txt':content}); // ZIP 合法，落盘时会因文件名失败。
-		}else{
-			await new Promise((resolve,reject)=>listener.once('error',reject).listen(join(dst,'unreadable.sock'),resolve)); // 创建不能作为普通文件复制的 socket。
-		}
-		assert.throws(()=>restoreBundle(failing_bundle,dst)); // 暂存阶段失败必须中止整个恢复。
-		assert.equal(readFileSync(join(dst,'events.jsonl'),'utf8'),'original events'); // 原数据不可部分覆盖。
-		assert.equal(existsSync(join(dst,'events.jsonl.bak')),false); // 未提交时也不改动备份。
-		assert.equal(existsSync(join(dst,'events.jsonl.new')),false); // 新包文件只在暂存目录存在。
+		writeFileSync(join(src,"events.jsonl"),"bundle events"); // 第一份文件可正常写入暂存副本。
+		writeFileSync(join(src,"z-conflict"),"replacement"); // 第二份文件与目标中的目录冲突。
+		const {buffer,manifest}=createBundle(src); // 使用正式导出入口。
+		assert.equal(manifest.files[0].path,"data/events.jsonl"); // 保证先尝试覆盖原投递。
+		writeFileSync(join(dst,"events.jsonl"),"original events"); // 已有投递必须保持原样。
+		mkdirSync(join(dst,"z-conflict")); // 模拟含有用户资料的目录。
+		writeFileSync(join(dst,"z-conflict","keep.txt"),"keep me"); // 检查目录里的资料也被保留。
+		assert.throws(()=>restoreBundle(buffer,dst),/恢复路径与现有目录或链接冲突/); // 在暂存阶段中止。
+		assert.equal(readFileSync(join(dst,"events.jsonl"),"utf8"),"original events"); // 原投递完整保留。
+		assert.equal(readFileSync(join(dst,"z-conflict","keep.txt"),"utf8"),"keep me"); // 冲突目录未被删除。
+		assert.equal(existsSync(join(dst,"events.jsonl.bak")),false); // 暂存备份未写入原目录。
 	}finally{
-		if(process.platform!=='win32') await new Promise((resolve)=>listener.close(resolve)); // 释放 Unix socket 文件。
-		rmSync(src,{recursive:true,force:true}); // 清理包来源目录。
-		rmSync(dst,{recursive:true,force:true}); // 清理保留原状的目标目录。
+		rmSync(src,{recursive:true,force:true}); // 清理来源夹具。
+		rmSync(dst,{recursive:true,force:true}); // 清理目标夹具。
 	}
 });
 

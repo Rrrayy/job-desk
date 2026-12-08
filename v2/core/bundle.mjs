@@ -181,15 +181,13 @@ export function restoreBundle(buffer, dataDir, options) {
 			let directory=stage; // Resolve each parent without following symlinks.
 			for(const segment of segments.slice(0,-1)){
 				directory=join(directory,segment); // Move down one safe path segment.
-				if(existsSync(directory)||(()=>{try{lstatSync(directory);return true;}catch{return false;}})()){
-					if(lstatSync(directory).isSymbolicLink()||!lstatSync(directory).isDirectory()) rmSync(directory,{recursive:true,force:true}); // Replace conflicting staged files or links.
-				}
+				const parent_stat=lstatSync(directory,{throwIfNoEntry:false}); // 检查暂存副本中的现有路径。
+				if(parent_stat&&!parent_stat.isDirectory()) throw new Error(`恢复路径与现有文件冲突：${item.path}`); // 保留已有文件和链接。
 				mkdirSync(directory,{recursive:true}); // Create the checked destination parent.
 			}
 			const file=join(directory,segments.at(-1)); // Final staged destination.
-			if(existsSync(file)||(()=>{try{lstatSync(file);return true;}catch{return false;}})()){
-				if(lstatSync(file).isSymbolicLink()||!lstatSync(file).isFile()) rmSync(file,{recursive:true,force:true}); // Never follow a pre-existing link.
-			}
+			const file_stat=lstatSync(file,{throwIfNoEntry:false}); // 检查已有条目类型且避免跟随链接。
+			if(file_stat&&!file_stat.isFile()) throw new Error(`恢复路径与现有目录或链接冲突：${item.path}`); // 防止覆盖目录内的其他资料。
 			if(existsSync(file)){
 				const backup_file=file+'.bak'; // Keep the prior contents next to the replaced file.
 				rmSync(backup_file,{recursive:true,force:true}); // Match the established replacement semantics.

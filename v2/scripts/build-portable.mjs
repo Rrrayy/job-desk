@@ -19,6 +19,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto'; // 给仍被占用的旧版留独立备份路径。
 import { copyFileSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { atomicSwap } from './atomic-swap.mjs';
 import { dirname, join, resolve } from 'node:path';
@@ -123,7 +124,7 @@ try {
 
 // ── 6. 冒烟通过，原子替换正式目录 ────────────────────────────
 process.stdout.write('  替换正式目录 … ');
-const backup = join(ROOT, 'release', 'portable.bak');
+const backup=join(ROOT,'release',`portable.rollback-${randomUUID()}`); // 下次构建可以继续使用独立的备份位置。
 const swapped = atomicSwap(STAGING, OUT, backup);
 if (!swapped.ok) {
   console.log('失败');
