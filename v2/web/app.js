@@ -347,7 +347,7 @@ function renderToday() {
   }
 
   // ③ 两边都空：分两种说法，别让「没有待办」显得像坏了
-  if (!derivedTotal && !mineTotal) {
+  if (!derivedTotal && !mineTotal && !mine.upcoming.length) {
     wrap.append(renderTodayEmpty());
     return wrap;
   }
@@ -360,12 +360,14 @@ function renderToday() {
   // ⑤ 未来几天的待办提一句，省得非要去日历翻
   if (mine.upcoming.length) {
     const next = mine.upcoming[0];
+    const app=(state.apps??[]).find((item)=>item.id===next.appId);
     wrap.append(
       el('p', {
         class: 'hint-line',
-        text: `接下来：${next.date.slice(5)} ${next.title}${mine.upcoming.length > 1 ? `（还有 ${mine.upcoming.length - 1} 条）` : ''}`,
+        text: `接下来：${next.date.slice(5)} ${next.title}${app?` · ${app.company}｜${app.title}`:''}${mine.upcoming.length > 1 ? `（还有 ${mine.upcoming.length - 1} 条）` : ''}`,
       }),
     );
+    if(app) wrap.append(el('button',{class:'btn ghost',text:'查看关联投递',onclick:()=>openAppDetail(app.id)}));
   }
 
   return wrap;
@@ -413,12 +415,14 @@ function renderTodayEmpty() {
 }
 /** 一条自己的待办：标题 + 日期标签 + 完成按钮。 */
 function todoRow(todo, whenText, tone) {
+  const app=(state.apps??[]).find((item)=>item.id===todo.appId); // 关联待办显示所属投递。
   return el('div', { class: 'row' }, [
     el('div', { class: 'who' }, [
       el('b', { text: todo.title }),
-      el('span', { text: metaLine([whenText, todo.note]) }),
+      el('span', { text: metaLine([whenText,app?`${app.company} · ${app.title}`:'',todo.note]) }),
     ]),
     el('div', { class: 'spacer' }),
+    app?el('button',{class:'mini',text:'查看投递',onclick:()=>openAppDetail(app.id)}):null,
     el('button', { class: 'mini', text: '完成', onclick: () => todoDone(todo.id) }),
   ]);
 }
@@ -544,7 +548,7 @@ function renderCalendar() {
               el('span', { text: metaLine([item.time, item.note]) }),
             ]),
             el('div', { class: 'spacer' }),
-            clickable ? el('span', { class: 'row-open', text: '查看' }) : null,
+            clickable ? el('button', { class: 'mini row-open', text: '查看', onclick:(event)=>{event.stopPropagation?.();openAppDetail(item.appId);} }) : null,
             item.todoId ? el('button', { class: 'mini', text: '完成', onclick: (event) => { event.stopPropagation?.(); todoDone(item.todoId); } }) : null,
             item.todoId ? el('button', { class: 'mini danger', text: '删', onclick: (event) => { event.stopPropagation?.(); todoDrop(item.todoId); } }) : null,
           ]);
@@ -581,7 +585,7 @@ function collectCalendarItems() {
 
   for (const todo of state.todos ?? []) {
     if (todo.doneAt || todo.droppedAt) continue;
-    push(todo.date, { kind: '待办', tone: 'info', title: todo.title, time: todo.time, note: todo.note, todoId: todo.id });
+    push(todo.date, { kind: '待办', tone: 'info', title: todo.title, time: todo.time, note: todo.note, todoId: todo.id, appId:todo.appId });
   }
 
   for (const app of state.apps ?? []) {
@@ -619,10 +623,18 @@ function shiftMonth(delta) {
   render();
 }
 
-function openTodoDialog(date) {
+function openTodoDialog(date, appId = '') {
   const form = document.getElementById('todo-form');
   form.reset();
   form.elements.date.value = date || todayISO();
+  const appSelect=form.elements.appId; // 日历事项可选关联到一条投递。
+  const apps=state.apps??[];
+  appSelect.replaceChildren(
+    el('option',{value:'',text:apps.length?'不关联投递':'暂无可关联的投递'}),
+    ...apps.map((app)=>el('option',{value:app.id,text:`${app.company}｜${app.title}`})),
+  );
+  appSelect.disabled=apps.length===0;
+  appSelect.value=appId;
   todoDialog.showModal();
 }
 
@@ -672,6 +684,33 @@ function renderAppDetail(app) {
   row('最后活动', app.lastEventAt ? dayOfLocal(app.lastEventAt) : '');
   if (app.rounds) row('面到', `第 ${app.rounds} 轮`);
   if (app.due) row('下一个时间点', app.due);
+	const scheduleDate=el('input',{type:'date',value:app.due??'','aria-label':'面试或截止日期',required:true}); // 当前日期用于面试或笔试截止提醒。
+	const scheduleButton=el('button',{class:'btn primary',text:app.due?'更新时间':'安排时间',onclick:async()=>{
+		if(!scheduleDate.value){scheduleDate.focus();return;} // 日期为空时不提交。
+		if(scheduleDate.value===app.due){toast('日期没有变化');return;} // 相同日期不重复写入事件。
+		scheduleButton.disabled=true;
+		try{
+			state=await postJson('/api/events',{type:'schedule',appId:app.id,data:{at:scheduleDate.value,what:'面试 / 笔试截止'}});
+			const updated=(state.apps??[]).find((item)=>item.id===app.id);
+			if(updated&&detailAppId===app.id&&detailDialog.open) detailBody.replaceChildren(renderAppDetail(updated));
+			toast('下一个时间已安排');
+		}catch(error){
+			scheduleButton.disabled=false;
+			toast(error.message,true);
+		}
+	}});
+	const schedule=el('div',{class:'detail-block'},[
+		el('h3',{text:'下一次时间'}),
+		el('p',{class:'hint-line',text:'保存后会出现在日历和今天页提醒。'}),
+		el('div',{class:'toolbar'},[
+			el('label',{},[el('span',{text:'面试 / 笔试截止日期'}),scheduleDate]),
+			scheduleButton,
+			el('button',{class:'btn ghost',text:'添加关联待办',onclick:()=>{
+				detailDialog.close();
+				openTodoDialog(app.due||todayISO(),app.id);
+			}}),
+		]),
+	]);
 	const attachments=el('div',{class:'detail-block'},[
 		el('h3',{text:'投递时使用的简历'}),
 		(app.resumeSnapshots??[]).map((item)=>el('div',{class:'toolbar'},[
@@ -761,6 +800,7 @@ function renderAppDetail(app) {
       ]),
     ]),
     el('div', { class: 'detail-rows' }, rows),
+    schedule,
     notes.length ? el('div', { class: 'detail-block' }, [el('h3', { text: '备注' }), ...notes]) : null,
 	attachments, // 从看板、日历打开都能找回实际投递材料。
     history.length ? el('div', { class: 'detail-block' }, [el('h3', { text: '轨迹' }), ...history]) : null,
@@ -3287,44 +3327,43 @@ async function move(id, to) {
  * 为什么要有：视图只存在内存里的话，按 Ctrl+R 就会掉回「今天」——
  * 用户正在看岗位池，刷新一下回到首页，等于每次刷新都在丢上下文。
  *
- * 做法是最朴素的那种：`#/jobs` 这样的 hash 就是当前视图。
- * 顺带得到两个好处：地址可以存书签，浏览器前进/后退也能用。
+ * 使用 `/jobs` 这样的路径标记当前视图，同时兼容旧版 `#/jobs` 书签。
+ * 服务端会把已知页面路径交给同一份应用入口，刷新后仍能进入该视图。
  */
 const VIEW_KEYS = ['today', 'board', 'calendar', 'jobs', 'resume', 'funnel', 'daily', 'settings'];
 
-/** 从地址里读出视图；不认识就返回 null（交给默认值）。 */
-function viewFromHash() {
-  let raw = '';
-  try {
-    raw = String(globalThis.location?.hash ?? '');
-  } catch {
-    return null;
-  }
-  const key = raw.replace(/^#\/?/, '').trim();
-  return VIEW_KEYS.includes(key) ? key : null;
+/** 从地址栏读视图；优先旧 hash，再读新路径。未知地址交给默认视图。 */
+function viewFromLocation(){
+	try{
+		const hash=String(globalThis.location?.hash??'').replace(/^#\/?/,'').trim(); // 兼容升级前保存的 hash 链接。
+		if(VIEW_KEYS.includes(hash)) return hash;
+		const path=String(globalThis.location?.pathname??'/').replace(/^\//,'').trim(); // 新链接用根路径后的视图名。
+		return VIEW_KEYS.includes(path)?path:null;
+	}catch{
+		return null;
+	}
 }
 
-/** 把当前视图写回地址栏。replace=true 用于初始化，不制造历史记录。 */
-function syncHash(view, { replace = false } = {}) {
-  const next = `#/${view}`;
-  try {
-    if (globalThis.location?.hash === next) return;
-    if (typeof globalThis.history?.pushState !== 'function') {
-      // 没有 history（测试环境）：退化成直接改 hash
-      if (globalThis.location) globalThis.location.hash = next;
-      return;
-    }
-    if (replace) globalThis.history.replaceState(null, '', next);
-    else globalThis.history.pushState(null, '', next);
-  } catch {
-    /* 地址栏被限制时不该影响使用 */
-  }
+/** 将当前视图同步到清晰路径；初始化时替换历史，导航时保留后退记录。 */
+function syncLocation(view,{replace=false}={}){
+	const next='/'+view; // 与服务端白名单页面入口一一对应。
+	try{
+		if(globalThis.location?.pathname===next&&!globalThis.location?.hash) return; // 已是标准地址时不制造历史。
+		if(typeof globalThis.history?.pushState!=='function'){
+			if(globalThis.location) globalThis.location.pathname=next; // 简化测试环境的降级处理。
+			return;
+		}
+		if(replace) globalThis.history.replaceState(null,'',next); // 旧 hash 或根地址改为规范路径，不多添一条历史。
+		else globalThis.history.pushState(null,'',next); // 用户导航可使用浏览器后退。
+	}catch{
+		/* 地址栏被限制时不影响页面操作 */
+	}
 }
 
 function switchView(view) {
   if (!VIEW_KEYS.includes(view)) return;
   current = view;
-  syncHash(view);
+	syncLocation(view);
   render();
 }
 
@@ -3333,15 +3372,21 @@ tabsEl.addEventListener('click', (event) => {
   if (item) switchView(item.dataset.view);
 });
 
-// 浏览器前进/后退（或手动改 hash）时，视图跟着走
+// 浏览器前进/后退时按路径切换，旧 hash 链接会立即规范化。
 try {
-  globalThis.addEventListener?.('hashchange', () => {
-    const next = viewFromHash();
+	globalThis.addEventListener?.('popstate',()=>{
+		const next=viewFromLocation();
     if (next && next !== current) {
       current = next;
       render();
     }
   });
+	globalThis.addEventListener?.('hashchange',()=>{
+		const hash=String(globalThis.location?.hash??'').replace(/^#\/?/,'').trim(); // 只接管旧版视图 hash。
+		if(!VIEW_KEYS.includes(hash)) return; // 页面内锚点（例如跳到主内容）保持浏览器原生行为。
+		syncLocation(hash,{replace:true}); // 旧视图书签改写为新路径。
+		if(hash!==current){current=hash;render();}
+	});
 } catch {
   /* 没有 window 事件就跳过 */
 }
@@ -3550,8 +3595,8 @@ async function boot() {
 		event.returnValue=true; // 兼容需要 returnValue 的浏览器。
 	});
   // 刷新后回到原来那一页：地址栏里是什么就渲染什么
-  current = viewFromHash() ?? current;
-  syncHash(current, { replace: true });
+	current=viewFromLocation()??current;
+	syncLocation(current,{replace:true});
 
   try {
     state = await api('/api/state');

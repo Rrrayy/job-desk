@@ -2,6 +2,8 @@
 
 **求职管线：把投递当事件流管。** 零依赖、零构建、一条命令启动。
 
+当前发行版为 **v3.4.2**，提供 Windows x64 便携版和 Ubuntu 24.04 安装包。下载与变更说明见 [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest)。
+
 ```bash
 node bin/jobdesk.mjs demo      # 灌一批演示数据（进 demo-data/，不碰真实库）
 node bin/jobdesk.mjs serve     # 打开 http://127.0.0.1:5178
@@ -224,6 +226,10 @@ node bin/jobdesk.mjs mcp        # stdio，JSON-RPC 2.0
 ```
 
 非法迁移在**数据层**被拒绝（CLI 与网页走同一个校验），不靠按钮隐藏。
+
+## 日历与跟进
+
+日历可以记录改简历、面试准备等待办，并可选关联到某条投递。投递详情可安排面试或笔试截止日期，日历显示投递、排期和关联待办；今天页会提醒临近事项，并可直接回到对应投递。无效日期和不存在的投递关联会被服务端拒绝。
 
 ## 简历工作台
 

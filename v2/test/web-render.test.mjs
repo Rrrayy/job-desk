@@ -77,9 +77,9 @@ function todayLocalDate() {
   return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-');
 }
 
-async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null, ai = null, resume = null, review = null, templates = null, jdImport = null, fit = null, hash = '', mine = null, mineOne = null } = {}) {
+async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null, ai = null, resume = null, review = null, templates = null, jdImport = null, fit = null, hash = '', path = '/', mine = null, mineOne = null } = {}) {
   const dom = useDom();
-  // 模拟「带着地址栏打开页面」：刷新后要能回到这一页
+  dom.location.pathname=path; // 模拟直接打开带路径的页面。
   if (hash) dom.location.hash = hash;
   const calls = [];
   globalThis.fetch = async (url, init) => {
@@ -272,6 +272,18 @@ test('今天页：自己记的待办要出现在待办区', async () => {
   dom.cleanup();
 });
 
+test('今天页：只有未来关联待办时也显示日期、岗位和详情入口',async()=>{
+	const date=new Date();
+	date.setDate(date.getDate()+2);
+	const day=[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+	const app={id:'a_upcoming',company:'示例公司',title:'测试实习',city:'南京',salary:'',channel:'',url:'',status:'applied',appliedAt:noonTodayISO(),lastEventAt:noonTodayISO(),due:'',rounds:0,notes:[]};
+	const {root,dom}=await loadApp({state:{apps:[app],history:{},todos:[],today:{due:[],follow:[],silence:[]},todoDigest:{today:[],overdue:[],upcoming:[{id:'t_upcoming',title:'一面准备',date:day,time:'14:00',note:'',appId:app.id}]}}});
+	assert.match(root.textContent,/接下来/);
+	assert.match(root.textContent,/示例公司｜测试实习/,'未来待办要指出关联岗位');
+	assert.ok(root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='查看关联投递').length,'要能直接打开关联投递');
+	dom.cleanup();
+});
+
 test('任何页面都不许出现 [object —— 数组被当字符串印出来了', async () => {
   // 这是一个通用断言：把 el() 的嵌套数组、append 传数组这类错误一次性兜住。
   // 它真的发生过：日历格子里印着 "[object HTMLSpanElement], [object HTMLSpanElement]"
@@ -431,6 +443,40 @@ test('看板卡片上直接能看到薪资（不用点开）', async () => {
   dom.cleanup();
 });
 
+test('投递详情：可保存面试或笔试截止日期',async()=>{
+	const {root,dom,calls}=await loadApp({
+		view:'board',
+		state:{apps:[{id:'a_schedule',company:'示例公司',title:'后端实习',city:'南京',salary:'',channel:'',url:'',status:'applied',appliedAt:noonTodayISO(),lastEventAt:noonTodayISO(),due:'',rounds:0,notes:[]}],history:{}},
+	});
+	root.byClass('card')[0].click();
+	await new Promise((resolve)=>setTimeout(resolve,10));
+	const detail=dom.document.getElementById('detail-body');
+	const date=detail.findAll((node)=>node.tagName==='INPUT'&&node.getAttribute('type')==='date')[0];
+	assert.ok(date,'详情应提供面试或截止日期输入框');
+	date.value='2026-12-18';
+	const save=detail.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='安排时间')[0];
+	save.click();
+	await new Promise((resolve)=>setTimeout(resolve,10));
+	const request=calls.find((call)=>call.url==='/api/events'&&JSON.parse(call.init.body).type==='schedule');
+	assert.ok(request,'保存时应提交日程事件');
+	assert.equal(JSON.parse(request.init.body).appId,'a_schedule');
+	assert.equal(JSON.parse(request.init.body).data.at,'2026-12-18');
+	dom.cleanup();
+});
+
+test('投递详情：添加关联待办时预选当前岗位',async()=>{
+	const app={id:'a_followup',company:'示例公司',title:'后端实习',city:'南京',salary:'',channel:'',url:'',status:'applied',appliedAt:noonTodayISO(),lastEventAt:noonTodayISO(),due:'2026-12-18',rounds:0,notes:[]};
+	const {root,dom}=await loadApp({view:'board',state:{apps:[app],history:{}}});
+	root.byClass('card')[0].click();
+	await new Promise((resolve)=>setTimeout(resolve,10));
+	const detail=dom.document.getElementById('detail-body');
+	detail.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='添加关联待办')[0].click();
+	const form=dom.document.getElementById('todo-form');
+	assert.equal(form.elements.date.value,'2026-12-18','待办沿用这条投递的下一次时间');
+	assert.equal(form.elements.appId.value,'a_followup','待办自动关联当前投递');
+	dom.cleanup();
+});
+
 test('日历下面板：投递那一行能点开详情（薪资和链接都能看到）', async () => {
   const { root, dom } = await loadApp({
     view: 'calendar',
@@ -462,7 +508,7 @@ test('日历下面板：投递那一行能点开详情（薪资和链接都能�
   dom.cleanup();
 });
 
-test('日历下面板：待办行不可点开详情（它没有详情面板），但完成按钮可用', async () => {
+test('日历下面板：未关联投递的待办没有详情入口，但完成按钮可用', async () => {
   const { root, dom } = await loadApp({
     view: 'calendar',
     state: {
@@ -477,6 +523,26 @@ test('日历下面板：待办行不可点开详情（它没有详情面板）�
   assert.equal(row.byClass('row-open').length, 0, '待办行不该有「详情」入口');
   assert.ok(row.findAll((node) => node.textContent === '完成').length > 0);
   dom.cleanup();
+});
+
+test('日历待办：可关联投递并从行项目打开该投递',async()=>{
+	const app={id:'a_linked',company:'示例公司',title:'服务端实习',city:'南京',salary:'',channel:'',url:'',status:'applied',appliedAt:noonTodayISO(),lastEventAt:noonTodayISO(),due:'',rounds:0,notes:[]};
+	const {root,dom}=await loadApp({view:'calendar',state:{apps:[app],history:{a_linked:[]},todos:[{id:'t_linked',title:'一面准备',date:todayLocalDate(),time:'14:00',note:'带项目介绍',appId:'a_linked',doneAt:'',droppedAt:''}]}});
+	const form=dom.document.getElementById('todo-form');
+	const calendarButton=root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='＋ 记一件事')[0];
+	calendarButton.click();
+	assert.equal(form.elements.appId.value,'','新建日历事项默认不关联投递');
+	assert.ok(form.elements.appId.children.some((option)=>option.textContent.includes('示例公司')),'选择器应列出已有投递');
+	dom.document.getElementById('todo-cancel').click();
+	const panel=root.byClass('cal-day-panel')[0];
+	const task=panel.byClass('row').find((node)=>node.textContent.includes('一面准备'));
+	assert.ok(task,'关联事项显示在日历当天面板');
+	const open=task.byClass('row-open')[0];
+	assert.ok(open,'关联事项提供可键盘操作的详情按钮');
+	open.click();
+	await new Promise((resolve)=>setTimeout(resolve,10));
+	assert.match(dom.document.getElementById('detail-body').textContent,/示例公司/,'点击日历事项能打开对应投递详情');
+	dom.cleanup();
 });
 
 test('岗位池的岗位点得开：详情里要有 JD、薪资和原链接', async () => {
@@ -773,10 +839,10 @@ test('岗位池页：方向与城市下拉框从数据里生成', async () => {
   assert.ok(labels.some((text) => text.includes('后端')), `方向选项应含「后端」，实际：${labels.join('/')}`);
   dom.cleanup();
 });
-test('刷新后回到原来那一页：地址栏有 #/jobs 就直接渲染岗位池', async () => {
+test('直接打开 /jobs 后刷新仍进入岗位池', async () => {
   const { root, dom } = await loadApp({
     view: 'today',
-    hash: '#/jobs',
+    path:'/jobs',
     leads: { generatedAt: '2026-12-04T00:00:00Z', total: 1, leads: [{
       key: 'moka:1', company: '示例公司', title: '后端实习', city: '南京', cities: ['南京'],
       salary: '', kind: 'campus', cohort: 2027, direction: 'backend', sourceId: 'moka',
@@ -790,7 +856,7 @@ test('刷新后回到原来那一页：地址栏有 #/jobs 就直接渲染岗位
   dom.cleanup();
 });
 
-test('切换视图会把地址栏改掉（可存书签、可后退）', async () => {
+test('切换视图会写入清晰路径（可存书签、可后退）', async () => {
   const { dom } = await loadApp({ view: 'today' });
 
   const tabs = dom.document.getElementById('tabs');
@@ -801,19 +867,36 @@ test('切换视图会把地址栏改掉（可存书签、可后退）', async ()
   tabs.dispatchClick(item);
   await new Promise((resolve) => setTimeout(resolve, 20));
 
-  assert.equal(dom.location.hash, '#/calendar', '切到日历时地址栏应该跟着变');
+  assert.equal(dom.location.pathname,'/calendar','切到日历时地址栏应该使用清晰路径');
   dom.cleanup();
 });
 
-test('后退（hashchange）会把视图切回去', async () => {
+test('浏览器后退（popstate）会把视图切回去', async () => {
   const { dom } = await loadApp({ view: 'today' });
 
-  dom.location.hash = '#/daily';
-  dom.fireWindow('hashchange');
+  dom.location.pathname='/daily';
+  dom.fireWindow('popstate');
   await new Promise((resolve) => setTimeout(resolve, 30));
 
   assert.equal(dom.document.getElementById('page-title').textContent, '日报');
   dom.cleanup();
+});
+
+test('旧版 #/jobs 书签仍打开岗位池并规范化为 /jobs',async()=>{
+	const {dom}=await loadApp({view:'today',hash:'#/jobs'}); // 模拟用户已有书签。
+	assert.equal(dom.document.getElementById('page-title').textContent,'岗位池'); // 旧地址仍能恢复页面。
+	assert.equal(dom.location.pathname,'/jobs'); // 地址栏自动切换到清晰路径。
+	assert.equal(dom.location.hash,''); // 不再留下 hash 尾巴。
+	dom.cleanup();
+});
+
+test('页面内锚点不会被旧版 hash 兼容逻辑清除',async()=>{
+	const {dom}=await loadApp({view:'board',path:'/board'}); // 在带路径页面测试跳转锚点。
+	dom.location.hash='#app'; // 对应侧栏顶部「跳到主内容」链接。
+	dom.fireWindow('hashchange'); // 浏览器点击锚点会触发 hashchange。
+	assert.equal(dom.location.pathname,'/board'); // 当前视图保持不变。
+	assert.equal(dom.location.hash,'#app'); // 锚点仍由浏览器原生处理。
+	dom.cleanup();
 });
 
 test('地址栏里是垃圾时不崩，回到默认页', async () => {

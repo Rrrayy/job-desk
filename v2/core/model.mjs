@@ -6,6 +6,8 @@
  */
 
 /** 状态的线性顺序（用于粗排序与漏斗）。 */
+import { parseCalendarDate } from './date.mjs';
+
 export const STATES = [
   'inbox',
   'shortlisted',
@@ -175,8 +177,8 @@ export function foldDetailed(events) {
 
 
     if (ev.type === 'schedule') {
-      const at = String(ev.data?.at ?? '');
-      if (/^\d{4}-\d{2}-\d{2}/.test(at)) app.due = at.slice(0, 10);
+      const at=parseCalendarDate(String(ev.data?.at ?? '').slice(0,10)); // 兼容旧日程的时间后缀并校验日历日期。
+      if(at) app.due=at; // 非法日期不会污染看板和日历。
     }
   }
 

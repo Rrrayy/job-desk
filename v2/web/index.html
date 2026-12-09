@@ -133,12 +133,13 @@
     <dialog id="todo-dialog">
       <form id="todo-form">
         <h2>记一件事</h2>
-        <p class="hint">跟投递无关的事也能记：改简历、交材料、一面、组会。</p>
+        <p class="hint">可以记独立事项，也可以关联到一条投递：改简历、交材料、一面、组会。</p>
         <label>做什么<input name="title" required placeholder="改简历 / 一面前复习八股" autocomplete="off" /></label>
         <div class="grid-2">
           <label>哪天<input name="date" type="date" required /></label>
           <label>几点（可不填）<input name="time" type="time" /></label>
         </div>
+        <label>关联投递（可不选）<select name="appId"><option value="">不关联投递</option></select></label>
         <label>备注<input name="note" placeholder="带作品集 / 提前 15 分钟" autocomplete="off" /></label>
         <menu>
           <button type="button" class="btn ghost" id="todo-cancel">取消</button>

@@ -120,6 +120,28 @@ test('投递快照保留历史正文，即使原档案已修改或删除',async(
 	});
 });
 
+test('主流程集成：记录岗位、冻结简历、安排面试和待办后在今天页可见',async()=>{
+	await withInstance(async(call,data_dir)=>{
+		const key='example:complete-journey'; // 使用同一条真实岗位池记录贯穿工作流。
+		commitScan(data_dir,[{key,sourceId:'example',company:'流程示例公司',title:'后端实习',city:'南京',url:'https://example.test/job'}]); // 从发现的岗位开始。
+		const {resume}=await (await call('/api/resume/mine',{title:'后端实习投递版',markdown:'# 流程验收简历\n\n## 项目经历\n- 实现服务端项目'})).json(); // 准备真实可用的简历版本。
+		const state=await (await call('/api/apply',{key,resumeId:resume.id,resumeUpdatedAt:resume.updatedAt})).json(); // 实际投递并冻结材料。
+		assert.equal(state.apps.length,1); // 同一岗位只有一条投递。
+		assert.equal(state.apps[0].resumeSnapshots.length,1); // 台账能追溯实际使用版本。
+		const app_id=state.apps[0].id; // 后续行程关联到同一投递。
+		const interview_day=new Date(); // 根据测试当天创建未来行程。
+		interview_day.setDate(interview_day.getDate()+1); // 明天的行程应进入近期提醒。
+		const day_text=[interview_day.getFullYear(),String(interview_day.getMonth()+1).padStart(2,'0'),String(interview_day.getDate()).padStart(2,'0')].join('-'); // 稳定生成本地年月日。
+		assert.equal((await call('/api/events',{type:'schedule',appId:app_id,data:{at:day_text}})).status,200); // 安排面试日期。
+		assert.equal((await call('/api/events',{type:'todo',todoId:'journey-followup',data:{title:'面试后询问结果',date:day_text,appId:app_id}})).status,200); // 记下关联的跟进事项。
+		const detail=await (await call('/api/state')).json(); // 通过页面实际读取的数据入口验收。
+		assert.equal(detail.apps[0].due,day_text); // 面试安排能回到看板。
+		assert.equal(detail.today.due[0].id,app_id); // 明日面试出现在今天页的近期行动。
+		assert.equal(detail.todos.find((item)=>item.id==='journey-followup').appId,app_id); // 待办明确关联岗位。
+		assert.ok(detail.history[app_id].some((item)=>item.type==='resumeSnapshot')); // 投递历史包含快照事件。
+	});
+});
+
 test('补绑快照拒绝旧版本，重复和并行提交只保留一个快照',async()=>{
 	await withInstance(async(call,data_dir)=>{
 		const key='example:bind-version'; // 独立岗位用于补绑。

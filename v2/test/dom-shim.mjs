@@ -339,14 +339,15 @@ export function installDom() {
     documentElement: new El('html'),
   };
   /**
-   * 地址栏。视图同步（#/jobs）依赖它：没有 location / history 的话，
+   * 地址栏。视图同步（/jobs）依赖它：没有 location / history 的话，
    * 「刷新回到原来那一页」这条逻辑在测试里根本跑不到。
    */
-  const location = { hash: '', href: 'http://127.0.0.1/', pathname: '/' };
-  /** '#/jobs' 这种写法要能被 history 接受 */
-  const normalizeHash = (url) => {
-    const text = String(url ?? '');
-    return text.startsWith('#') ? text : `#${text}`;
+  const location={hash:'',href:'http://127.0.0.1/',pathname:'/'}; // 模拟支持页面路径的本地地址栏。
+  const updateLocation=(url)=>{
+	const next=new URL(String(url??'/'),location.href); // 同源相对路径由浏览器解析。
+	location.hash=next.hash; // 同时保留旧 hash 兼容测试。
+	location.pathname=next.pathname; // 真实路径用于当前视图。
+	location.href=next.href; // history API 也会更新完整 URL。
   };
   const windowHandlers = new Map();
   const window = {
@@ -358,11 +359,10 @@ export function installDom() {
     location,
     history: {
       pushState: (_state, _title, url) => {
-        location.hash = normalizeHash(url);
-        for (const handler of windowHandlers.get('hashchange') ?? []) handler({ type: 'hashchange' });
+        updateLocation(url); // 浏览器 pushState 不会自动派发 popstate。
       },
       replaceState: (_state, _title, url) => {
-        location.hash = normalizeHash(url);
+        updateLocation(url); // 初始化和旧 hash 迁移使用 replaceState。
       },
     },
     localStorage: { getItem: () => null, setItem: () => {} },

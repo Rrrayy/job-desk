@@ -80,6 +80,23 @@ test('POST /api/events：坏 JSON / 未知类型 / 缺字段 都给 400 而不�
   });
 });
 
+test('日程与关联待办：拒绝无效日期和不存在的投递引用',async()=>{
+	await withServer(async({base})=>{
+		await post(base,'/api/events',{type:'capture',appId:'real-app',data:{company:'示例公司',title:'后端实习'}}); // 准备有效投递。
+		for(const at of ['2026-02-30','2026-13-01','2026-02-30T12:00:00Z']){
+			const response=await post(base,'/api/events',{type:'schedule',appId:'real-app',data:{at}}); // 拒绝不存在的日历日期。
+			assert.equal(response.status,400,at);
+		}
+		assert.equal((await post(base,'/api/events',{type:'schedule',appId:'missing-app',data:{at:'2026-12-20'}})).status,400); // 不生成悬空日程。
+		assert.equal((await post(base,'/api/events',{type:'todo',todoId:'ghost-todo',data:{title:'面试',date:'2026-12-20',appId:'missing-app'}})).status,400); // 不生成悬空关联待办。
+		const scheduled=await post(base,'/api/events',{type:'schedule',appId:'real-app',data:{at:'2026-12-20'}}); // 正常的投递日程仍可写入。
+		assert.equal(scheduled.status,200);
+		assert.equal((await scheduled.json()).apps[0].due,'2026-12-20'); // 日程确实反映到投递状态。
+		const timestamp=await post(base,'/api/events',{type:'schedule',appId:'real-app',data:{at:'2026-12-21T12:00:00Z'}}); // 兼容已有时间戳输入。
+		assert.equal((await timestamp.json()).apps[0].due,'2026-12-21');
+	});
+});
+
 test('POST /api/events：transition 指向不存在的投递 → 400', async () => {
   await withServer(async ({ base }) => {
     const res = await post(base, '/api/events', { type: 'transition', appId: 'ghost', to: 'applied' });
@@ -137,6 +154,19 @@ test('静态文件：三个入口都给对的 content-type', async () => {
       assert.match(res.headers.get('content-type') ?? '', new RegExp(type), path);
     }
   });
+});
+
+test('页面路径：每个清晰地址都返回工作台入口',async()=>{
+	await withServer(async({base})=>{
+		for(const route of ['today','board','calendar','jobs','funnel','resume','daily','settings']){
+			const response=await fetch(`${base}/${route}`); // 模拟复制地址后直接打开或刷新。
+			assert.equal(response.status,200,route); // 服务器回退到单页应用入口。
+			assert.match(response.headers.get('content-type')??'',/text\/html/,route); // 内容类型保持 HTML。
+			assert.match(await response.text(),/id="app"/,route); // 正文是工作台应用。
+		}
+		const unknown=await fetch(`${base}/unknown-view`); // 未知路径不能伪装成页面。
+		assert.equal(unknown.status,404);
+	});
 });
 
 test('安全：路径穿越拿不到仓库文件', async () => {

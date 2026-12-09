@@ -10,25 +10,10 @@
  * 2. **只到「天」和「时间点」**，不做重复规则（每周一）。真要重复，手动记几次更快。
  */
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
+import { parseCalendarDate } from './date.mjs';
+
+export { isCalendarDate, parseCalendarDate } from './date.mjs'; // 保持已有待办模块导入路径兼容。
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-/** 日期必须是一个真实存在的日历日，不能只看 YYYY-MM-DD 形状。 */
-export function isCalendarDate(value) {
-  const text = String(value ?? '');
-  if (!DAY.test(text)) return false;
-  const [year, month, day] = text.split('-').map(Number);
-  const date = new Date(0);
-  date.setUTCHours(0, 0, 0, 0);
-  date.setUTCFullYear(year, month - 1, day);
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
-}
-
-/** 标准化一个确切的日期：只收 YYYY-MM-DD，不截断时间戳或后缀。 */
-export function parseCalendarDate(value) {
-  const text = String(value ?? '').trim();
-  return isCalendarDate(text) ? text : null;
-}
 
 /** 从命令行/网页表单里解析出一条待办。解析失败返回 `{ error }`，不抛。 */
 export function parseTodo(input) {

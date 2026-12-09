@@ -43,6 +43,7 @@ import { readGone } from './store/lifecycle.mjs';
 import { nextWindow, recruitPhase } from './core/timeline.mjs';
 import { DIRECTIONS } from './core/direction.mjs';
 import { foldTodos, parseTodo, todoDigest } from './core/todo.mjs';
+import { parseCalendarDate } from './core/date.mjs';
 
 /**
  * 前端文件所在目录。
@@ -139,6 +140,7 @@ const STATIC = new Map([
   ['/manifest.webmanifest', 'manifest.webmanifest'],
   ['/sw.js', 'sw.js'],
 ]);
+for(const route of ['today','board','calendar','jobs','funnel','resume','daily','settings']) STATIC.set(`/${route}`,'index.html'); // 干净页面路径仍由同一个工作台入口处理。
 
 function json(res, status, body) {
   const text = JSON.stringify(body);
@@ -1572,6 +1574,7 @@ export function validateEvent(body, logFile) {
     const parsed = parseTodo(body.data ?? {});
     if (parsed.error) return parsed.error;
     const { events } = readEvents(logFile);
+		if(parsed.todo.appId&&!fold(events).some((app)=>app.id===parsed.todo.appId)) return '关联的投递记录不存在'; // 防止待办指向已不存在的投递。
     if (foldTodos(events).some((item) => item.id === body.todoId)) return `todoId 已存在：${body.todoId}`;
     return null;
   }
@@ -1584,6 +1587,7 @@ export function validateEvent(body, logFile) {
     if (body.type === 'todoEdit') {
       const parsed = parseTodo({ ...todo, ...(body.data ?? {}) });
       if (parsed.error) return parsed.error;
+		if(Object.hasOwn(body.data??{},'appId')&&parsed.todo.appId&&!fold(events).some((app)=>app.id===parsed.todo.appId)) return '关联的投递记录不存在'; // 修改关联时校验，旧记录仍可编辑其他字段。
     }
     return null;
   }
@@ -1611,7 +1615,9 @@ export function validateEvent(body, logFile) {
     return null;
   }
   if (body.type === 'schedule') {
-    if (!body.appId || !/^\d{4}-\d{2}-\d{2}/.test(String(body.data?.at ?? ''))) return 'schedule 需要合法日期';
+    if(!body.appId) return 'schedule 需要 appId';
+    if(!parseCalendarDate(String(body.data?.at??'').slice(0,10))) return 'schedule 需要有效的 YYYY-MM-DD 日历日期';
+	if(!fold(readEvents(logFile).events).some((app)=>app.id===body.appId)) return '找不到这条投递'; // 行程必须有真实投递作为归属。
     return null;
   }
   return `未知事件类型：${body.type}`;
