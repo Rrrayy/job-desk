@@ -34,7 +34,15 @@ On Ubuntu 24.04 x86_64, use the official Node.js 22+ distribution to run `cd v2 
 
 [Application snapshot demo](docs/screenshots/application.png) · [Today view](docs/screenshots/today.png)
 
-## Version 3.4
+## Version 3.4.3
+
+Application stages are now reversible. If you advance a stage by mistake, you can undo it back to the stage your event history shows it was actually in; you can also correct it to an earlier recruiting stage, with interview rounds recalculated. Archived applications can be restored to their pre-archive stage without counting interview rounds twice. The classic web pages and the Vue application board both support undo, correction, restoration, and application details, and show the same state. Guards keep a stale page from overwriting newer progress, and stage timestamps and event records are validated; application dates, notes, and resume snapshots remain unchanged. This release passes 595 automated tests and a 12/12 MCP audit.
+
+## Version 3.4.2
+
+Application details can record interview and written-test deadlines, which also appear on the calendar and the Today view. Calendar tasks can be linked to a specific application, with invalid dates and dangling references rejected. Every page now has a clear URL, so existing bookmarks keep working.
+
+## Version 3.4.0
 
 Job details keep role-specific resume drafts and application snapshots together. The home page offers resume import and templates, and the editor can save reusable profile details. The job pool shows the latest scan result for each source and lets you add missing descriptions. The resume library supports search, archiving, and recovery from the trash.
 
@@ -44,8 +52,8 @@ The job detail view now loads the original description when available. PDF print
 
 ## Privacy and verification
 
-The server listens on loopback and keeps records in the local data directory. AI calls send relevant content to the provider you explicitly configure. PDF generation uses an installed copy of Edge or Chrome. Job coverage changes as upstream sites change. The current UI is primarily Simplified Chinese.
+The server listens on loopback (127.0.0.1) by default and keeps records in the local data directory. There are no accounts and no cloud service. AI diagnostics are optional: you supply your own provider address and API key in Settings, and the relevant resume, job description, or profile is sent only to the provider you configure. The tool does not score resumes, does not apply on your behalf, and your key is stored locally and never echoed back in full. PDF generation uses an installed copy of Edge or Chrome, and scanned documents need a text layer. Job coverage, description completeness, and source availability change as upstream sites change. The current UI is primarily Simplified Chinese.
 
-Run `npm run verify` from `v2` for the privacy check, automated tests and MCP smoke checks.
+Run `npm run verify` from `v2`: it performs a secret scan, type check, all 595 tests, and the 12/12 MCP audit.
 
 [CLI and development guide](v2/README.md) · [Contributing](CONTRIBUTING.md) · [Report a security issue](SECURITY.md)

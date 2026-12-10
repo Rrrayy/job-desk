@@ -4,7 +4,7 @@
 
 **把散落的岗位、简历和投递记录，放进一个本地工作台。**
 
-[![Version](https://img.shields.io/badge/version-3.4.1-235346)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.4.3-235346)](CHANGELOG.md)
 [![CI](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml/badge.svg)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -71,7 +71,22 @@ Ubuntu 版默认数据目录为 `${XDG_DATA_HOME:-$HOME/.local/share}/jobdesk`�
 
 > 演示使用虚构岗位和简历。模板只使用示例资料，点「从我的求职档案填充」后，可以逐项核对、选中自己的资料。
 
-## 3.4 有哪些变化
+## 3.4.3 有哪些变化
+
+- **阶段撤销**。把投递推进错了？可以撤回到它真实所在的阶段，历史轨迹仍然保留。
+- **阶段更正**。实际招聘进度比记录的更早时，可手动更正，面试轮次随之重新计算。
+- **归档恢复**。归档的投递可以恢复到归档前的阶段，恢复时不会重复累计面试轮次。
+- **双端一致**。旧版网页与新版投递看板都支持撤销、更正、恢复和投递详情，看到的状态一致。
+- **状态不被覆盖**。同时打开多个页面时，旧页面不会用过期状态盖掉最新进度；阶段时间与事件记录都会校验，投递日期、备注和简历快照保持不变。
+- 本版本通过 595 项自动化测试，MCP 审计 12/12。
+
+## 3.4.2 有哪些变化
+
+- 在投递详情里安排面试和笔试截止日期，同步显示在日历与今天页。
+- 日历待办可以关联到具体投递，无效日期和指向不存在的引用会被拒绝。
+- 各页面使用清晰的网址，旧书签继续可用。
+
+## 3.4.0 有哪些变化
 
 - 岗位详情可找回定向稿、导出 PDF 和查看实际投递快照。旧收藏可沿用原记录，重复提交不会增加同版本快照。
 - 新用户可直接导入简历或选模板。求职档案可以网页填写，按勾选内容填入简历。
@@ -127,6 +142,6 @@ cd v2
 npm run verify
 ```
 
-验证包括隐私扫描、全量测试和 MCP 冒烟。PDF 端到端测试需要 Edge 或 Chrome 与中文字体。MCP 实时扫描检查依赖招聘源与网络。
+`npm run verify` 依次执行秘密扫描、类型检查、595 项测试和 MCP 审计（12/12）。PDF 端到端测试需要本机 Edge 或 Chrome 与中文字体；MCP 实时扫描会访问依赖的招聘源与网络。
 
 [开发与 CLI 手册](v2/README.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/Rrrayy/job-desk/issues) · [安全报告](SECURITY.md) · [第三方声明](THIRD-PARTY.md) · [MIT License](LICENSE)

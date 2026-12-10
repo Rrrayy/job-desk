@@ -14,10 +14,11 @@
 
 ## 关键检查（本地跑过再提）
 
-- [ ] `cd v2 && npm test` 全绿（122 条，0.5 秒）
-- [ ] `cd v2 && npm run test:isolated` 也绿（抓跨文件污染）
+- [ ] `cd v2 && npm test` 全绿（595 项）
 - [ ] 新增的 `.mjs` 都能 `node --check` 通过
-- [ ] **没有新增任何依赖**（`dependencies` 与 `devDependencies` 都必须为空）
+- [ ] 改了 `frontend/` 下的文件：`npm run typecheck` 与 `npm run build` 都通过
+- [ ] 发布前 `npm run verify` 通过（秘密扫描 + 类型检查 + 测试 + MCP 审计 12/12）
+- [ ] **没有新增运行时依赖**（`dependencies` 必须为空；前端构建工具只在 `devDependencies`）
 
 ## 三条界自查
 

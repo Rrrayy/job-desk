@@ -7,12 +7,12 @@ node bin/jobdesk.mjs daily
 node bin/jobdesk.mjs daily --no-scan    # 只出简报，不抓
 ```
 
-产出在 `data/digests/YYYY-MM-DD.md`，格式如下：
+产出在 `data/digests/YYYY-MM-DD.md`。下面是一份示例简报（示例数字不代表当前数据；当前 `sources/registry.mjs` 注册 11 个源）：
 
 ```markdown
 # 2026-12-03 求职简报
 
-抓取 8 个源，2006 条，新增 23
+抓取 11 个源，2006 条，新增 23
 
 ## 漏斗
 总 8 · 已投 5 · 进面 2 · Offer 1

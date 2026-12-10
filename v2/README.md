@@ -129,11 +129,12 @@ node bin/jobdesk.mjs health         # 各源历史：成功率、连续失败、
 快手和 Moka 的接口直接给 JD 正文，扫描时会顺手存进 `data/leads/jd.json`——
 **不用再打开页面全选复制**。北森和页面类源不给，那部分仍然要手贴（`jobdesk jd <序号> <文件>`）。
 
-实测七个源 1974 条岗位里，**1048 条**带自动 JD。
+历史时点快照：早期七个源、1974 条岗位的实测中，1048 条带自动 JD。
+当前 `sources/registry.mjs` 注册 **11 个源**（含 ncss、Greenhouse、Ashby），该统计不代表当前口径。
 
 ## 跨源去重
 
-七个源跑一轮会出现同一个岗位在多个渠道发布（实测 2074 → 1974，合并 100 条）。
+多源跑一轮会出现同一个岗位在多个渠道发布。历史时点快照：早期七个源跑一轮实测 2074 → 1974，合并 100 条。
 去重键是「公司 + 岗位 + 城市」归一化后比较，括号全半角、空格、`-` 都算同一个字；
 合并时保留**更具体的链接**（详情页 > 主页），并且用另一条补上缺失的薪资与 JD。
 
@@ -177,6 +178,11 @@ node bin/jobdesk.mjs mcp        # stdio，JSON-RPC 2.0
 | B站招聘 | B站校招 + 实习 | 需要 csrf + lunar-id 三个头；`workTypeList` 分通道 |
 | 实习僧 | 实习岗 | HTML + **PUA 字形解码**；字体表每次运行现场解（见下） |
 | 智联招聘 | 校招 + 实习 + 入门社招 | 搜索页内嵌 `__INITIAL_STATE__`；本地剔除 3-5 年以上的岗 |
+| 国家大学生就业服务平台（ncss） | 高校校招岗位 | 已注册于 `sources/registry.mjs` |
+| Greenhouse（ATS） | 28 家企业岗位 | 通用 ATS 家族；企业清单在 `sources/ats/companies.json` |
+| Ashby（ATS） | 19 家企业岗位 | 通用 ATS 家族；企业清单同上 |
+
+当前共 **11 个源**（`sources/registry.mjs` 的 `SOURCES`）。北森 2 家、Moka 30 家租户见 `sources/tenants.json`。
 
 ### 实习僧的字形表为什么不能烤进代码
 
@@ -191,7 +197,7 @@ node bin/jobdesk.mjs mcp        # stdio，JSON-RPC 2.0
 签入的 `shixiseng-glyphs.json` 只是「字体拉不到时的兜底」，并在日志里明说退回了兜底。
 解不出码位时会给警告，而不是把私用字符混进岗位名。
 
-六个源里，**北森和 Moka 是 SaaS 多租户**——加一家公司不改代码，只改 `sources/tenants.json` 的一行。
+多租户源里，**北森和 Moka 是 SaaS 多租户**——加一家公司不改代码，只改 `sources/tenants.json` 的一行。
 
 三种链接质量的差别（这点很容易踩）：
 
@@ -234,6 +240,15 @@ node bin/jobdesk.mjs mcp        # stdio，JSON-RPC 2.0
 
 非法迁移在**数据层**被拒绝（CLI 与网页走同一个校验），不靠按钮隐藏。
 
+### 阶段撤销、更正与归档恢复（v3.4.3）
+
+- **撤销**：误推进后回到真实上一阶段；上一阶段由事件轨迹推导，不需要人工猜。
+- **更正**：需要回到更早阶段时手动更正，面试轮次随之重算。
+- **归档恢复**：归档卡片只显示「恢复到归档前阶段」，恢复不会重复累计面试轮次。
+
+旧版网页与 Vue 看板都支持这三个操作。投递日期、备注与简历快照在这些操作中保持不变；
+`stageVersion` 防止旧页面用过期状态覆盖新数据。
+
 ## 日历与跟进
 
 日历可以记录改简历、面试准备等待办，并可选关联到某条投递。投递详情可安排面试或笔试截止日期，日历显示投递、排期和关联待办；今天页会提醒临近事项，并可直接回到对应投递。无效日期和不存在的投递关联会被服务端拒绝。
@@ -262,9 +277,16 @@ core/views.mjs    今天 / 漏斗 / 沉默            纯函数，零 IO
 store/log.mjs     append-only JSONL             唯一落盘层
 bin/jobdesk.mjs   唯一写入口（CLI）
 server.mjs        本地 HTTP，只监听 127.0.0.1
-web/              只读视图，不写业务逻辑
-test/             node:test，零依赖
+sources/          11 个源的注册表与各源解析器
+mcp/server.mjs    MCP stdio 服务，由 bin/jobdesk.mjs mcp 启动
+web/              旧版只读视图，不写业务逻辑（仍在使用）
+frontend/         Vue 3 + TS + Vite 迁移，构建产物 build/frontend
+test/             node:test，零运行时依赖
 ```
+
+前端是双轨：投递看板（`/board`）与漏斗（`/funnel`）已迁入 Vue，由 `server.mjs` 一并服务 `/_vue/` 资源；
+其余页面（今天、日历、岗位池、简历、日报、设置）仍由 `web/` 渲染。Vite 只用于开发与构建，
+最终用户不跑 Vite，也不用 CDN。
 
 简历相关模块：
 
@@ -298,10 +320,12 @@ core/resume-store.mjs      本地档案、原文与版本保存
 
 ```bash
 npm test       # node --test "test/*.test.mjs"
+npm run verify # 秘密扫描 + Vue 类型检查 + 595 项测试 + MCP 12/12
 ```
 
-544 条，覆盖：状态机完整性、非法迁移、appliedAt 的产生条件与不可覆盖性、事件乱序、缺字段容错、
-悬空事件、沉默天数、漏斗口径；简历侧另有 12 个方向的结构唯一性（章节顺序 / 结构签名 / terms 重合度）、
+**595 项**，分布在 54 个 `test/*.test.mjs` 文件中，覆盖：状态机完整性、非法迁移、
+appliedAt 的产生条件与不可覆盖性、事件乱序、缺字段容错、悬空事件、沉默天数、漏斗口径；
+简历侧另有 12 个方向的结构唯一性（章节顺序 / 结构签名 / terms 重合度）、
 48 个「方向 × 版式」组合的缩略图渲染与确定性、三个模板库端点的状态码与**零写盘**、
 网页层 12 张卡 + 搜索防抖 + 版式 chip + 套用 / 409 + 无 `attachShadow` 降级。
 
@@ -318,13 +342,16 @@ node build/probes/gen-gallery-page.mjs   # 生成 48 张对照页供人眼确认
 - [x] P0 事件溯源骨架：状态机 / fold / 不变量 / CLI / 只读网页
 - [x] P1 岗位源：美团 + 北森 + Moka 多租户，统一 `Source` 接口，产物只进岗位池
 - [x] P2 打分：JD + 画像 → 投/不投 + 理由 + 缺口（不输出裸分）
-- [ ] P3 简历：fact graph + persona 选词
-- [ ] P4 MCP server：让 Claude Code 直接调 `scan` / `score`
-- [ ] P5 更多源：字节 / 腾讯 / 快手 / 小红书（都在旧 `feed/sources/` 里，可平移到 `sources/`）
+- [x] P3 简历工作台：结构化档案、12 方向 × 4 版式模板库、导入 / 编辑 / 导出与岗位定向简历
+- [x] P4 MCP server：stdio JSON-RPC，8 个工具（`scan / jobs / match / score / resume / apply / today / add`），审计 12/12
+- [x] P5 更多源：快手、小红书、B站、实习僧、智联、ncss、Greenhouse、Ashby 已并入 `sources/`；当前 11 源。
+  早期计划中的字节、腾讯经实测不可用（详见 [docs/ARCHITECTURE-REVIEW.md](docs/ARCHITECTURE-REVIEW.md) 的历史复查），未纳入注册表。
 
-## 环境备注（重要）
+## 环境备注（某台机器的历史问题，非通用要求）
 
-`job-desk/` 根目录曾被标成 **Medium 完整性级别**，导致 Low IL 的进程（我们的 AI 会话）写入被 No-Write-Up 拒绝，只剩「读」和「新建不了」。
+> 下面记录的是某台 Windows 机器上发生过的完整性级别事件，不是项目运行或开发的通用前提。正常环境无需执行任何 `icacls` 命令。
+
+`job-desk/` 根目录曾被标成 **Medium 完整性级别**，导致 Low IL 的进程（当时的 AI 会话）写入被 No-Write-Up 拒绝，只剩「读」和「新建不了」。
 
 `v2/` 已经调到 Low，可正常写。如果其它子目录也要恢复可写，用同一条命令：
 

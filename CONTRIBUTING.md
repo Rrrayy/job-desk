@@ -7,13 +7,14 @@
 ```bash
 git clone https://github.com/Rrrayy/job-desk && cd job-desk/v2
 node bin/jobdesk.mjs demo     # 灌一批演示数据（全是虚构的）
-npm test                      # 122 条，0.5 秒
+npm test                      # 595 项
 node bin/jobdesk.mjs serve    # http://127.0.0.1:5178
 ```
 
-没有 `npm install`——运行时依赖是 0。Node 22+。
+Node ≥ 22.12。**运行时依赖是 0**，无需为运行安装任何包；前端构建工具（Vue、Vite、TypeScript 等）只在 `devDependencies`。
 
 - 提 PR 前 `npm test` 必须全绿。
+- 改动涉及前端构建、类型或全部发布检查时跑 `npm run verify`：秘密扫描 + 类型检查（`vue-tsc`）+ 595 项测试 + MCP 审计 12/12，全部通过才算过。
 - 有 bug 或想法？先开 Issue。
 - **不要**在 PR 里顺手格式化整个文件、升级无关依赖、改别人写的文案。
 
@@ -23,7 +24,7 @@ node bin/jobdesk.mjs serve    # http://127.0.0.1:5178
 
 **① `core/` 不许 import 任何 IO。**
 
-`core/` 里全是纯函数：状态机、派生视图、匹配、简历挑选、日报生成。它们不碰文件、不碰网络、不读时钟。所以 `npm test` 不需要 mock 框架，0.5 秒跑完。
+`core/` 里全是纯函数：状态机、派生视图、匹配、简历挑选、日报生成。它们不碰文件、不碰网络、不读时钟。所以这部分测试不需要 mock 框架。
 
 想加「读一下配置文件」？那属于 `store/` 或 `bin/`。
 
@@ -58,17 +59,17 @@ node bin/jobdesk.mjs serve    # http://127.0.0.1:5178
 
 ## 3. 测试写在哪
 
+测试都用 `node:test`，文件放在 `test/*.test.mjs`。常见的落点：
+
 | 改了什么 | 测试加到 |
 | :--- | :--- |
-| 状态机 / fold / 不变量 | `test/core.test.mjs` |
-| 派生视图、话术 | `test/followup.test.mjs` |
-| 招聘源解析 | `test/sources.test.mjs` + fixture |
-| 岗位池、模型客户端 | `test/leads-ai.test.mjs` |
-| 匹配 | `test/match.test.mjs` |
-| 简历挑选 | `test/resume.test.mjs` |
-| 日报 | `test/digest.test.mjs` |
-| 备份 / 健康 | `test/backup.test.mjs`、`test/health.test.mjs` |
-| MCP 协议 | `test/mcp.test.mjs` |
+| 状态机 / fold / 不变量 / 核心逻辑 | `test/core.test.mjs` |
+| HTTP 接口、静态资源服务、路由 | `test/http-server.test.mjs` |
+| Windows 便携版 / 单文件 exe 一致性 | `test/exe-consistency.test.mjs` |
+| 简历文档、版式与导出文本层 | `test/resume-document.test.mjs` |
+| 前端构建产物与 Vue 静态资源 | `test/frontend-assets.test.mjs` |
+
+其余模块按对应主题放在 `test/` 下的同名 `.test.mjs`。招聘源测试只吃 `sources/fixtures/` 里的脱敏样本，不发真实请求；改了前端再用 `npm run typecheck` 与 `npm run build` 单独验类型与构建产物。
 
 写测试时问自己一句：**这个 bug 如果不修，会报错吗？** 不会报错的才最需要测试——比如「想投状态却有投递日期」「跨源重复没合并」「字形缺码位但没告警」。
 
@@ -84,7 +85,7 @@ node bin/jobdesk.mjs serve    # http://127.0.0.1:5178
 
 ## 5. 不要做的事
 
-- 加依赖。运行时依赖必须保持 0，`devDependencies` 也不加。
+- 加运行时依赖。`dependencies` 必须保持为空；Vue、Vite、TypeScript、`vue-tsc`、`vue-router`、`@vitejs/plugin-vue`、`@types/node` 这 7 项前端构建工具放在 `devDependencies`，不随最终用户安装。
 - 自动投递。违反平台规则、账号风险不可控。
 - 把 `data/` 下的任何文件提交上来。里面有真实简历。
 - 在 `web/` 里用 `innerHTML`。岗位名来自外部页面，那是 XSS 入口。

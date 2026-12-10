@@ -8,6 +8,7 @@ node <仓库路径>/v2/bin/jobdesk.mjs mcp
 ```
 
 它不监听端口、不联网。客户端起一个子进程，用 stdin/stdout 说 JSON-RPC 2.0。
+MCP 服务端实现在 `mcp/server.mjs`，由上面的 `bin/jobdesk.mjs mcp` 命令启动；v3.4.3 的 `npm run audit:mcp` 为 12/12 通过。
 
 ## 提供的工具
 
