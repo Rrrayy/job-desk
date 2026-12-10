@@ -44,10 +44,19 @@ test('设了时间点且在 3 天内 → 进「快到点」', () => {
   assert.equal(view.due[0].company, '甲');
 });
 
-test('面试中但久没动静 → 进「该跟进」', () => {
-  const view = todayView([{ id: 'a', company: '甲', status: 'interviewing', appliedAt: day(20), lastEventAt: day(9) }], { now: NOW });
-  assert.equal(view.follow.length, 1);
+test('招聘流程中的任一面试阶段都进入跟进提醒', () => {
+  const view = todayView([
+    { id: 'a', company: '甲', status: 'interview_1', appliedAt: day(20), lastEventAt: day(9) },
+    { id: 'b', company: '乙', status: 'hr_interview', appliedAt: day(20), lastEventAt: day(8) },
+  ], { now: NOW });
+  assert.equal(view.follow.length, 2);
   assert.equal(view.follow[0].quiet, 9);
+});
+
+test('笔试阶段超过沉默阈值仍进入未回复提醒', () => {
+	const view = todayView([{ id: 'exam', status: 'screening', appliedAt: day(10), lastEventAt: day(10) }], { now: NOW });
+	assert.equal(view.silence.length, 1);
+	assert.equal(view.silence[0].id, 'exam');
 });
 
 test('已结束的投递不产生任何待办', () => {
@@ -66,7 +75,7 @@ test('三类同时存在时各自归类，不重复计数', () => {
   const view = todayView(
     [
       { id: 'a', status: 'applied', due: '2026-12-05', appliedAt: day(2), lastEventAt: day(2) },
-      { id: 'b', status: 'interviewing', appliedAt: day(20), lastEventAt: day(10) },
+      { id: 'b', status: 'interview_1', appliedAt: day(20), lastEventAt: day(10) },
       { id: 'c', status: 'applied', appliedAt: day(15), lastEventAt: day(15) },
     ],
     { now: NOW },

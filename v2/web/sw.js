@@ -10,9 +10,9 @@
  * 缓存版本号：改了 shell 文件就 bump 一次，旧缓存会被清掉。
  */
 
-const VERSION = 'v3.4.1'; // 升级时刷新浏览器中的应用文件。
+const VERSION = 'v3.4.2'; // 升级时刷新浏览器中的应用文件。
 const SHELL_CACHE = `jobdesk-shell-${VERSION}`;
-const SHELL_FILES = ['/', '/index.html', '/app.js', '/styles.css', '/icon.svg', '/manifest.webmanifest'];
+const SHELL_FILES = ['/', '/index.html', '/funnel', '/app.js', '/styles.css', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

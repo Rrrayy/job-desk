@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { useDom } from './dom-shim.mjs';
 import { documentFromMarkdown, normalizeDocument } from '../core/resume-document.mjs';
 import { listRoleTemplates, roleTemplateDocument } from '../core/resume-role-templates.mjs'; // 模拟公开模板目录与创建响应。
+import { EDGES as STATUS_EDGES, LABEL as STATUS_LABELS, STATES as STATUS_KEYS } from '../core/model.mjs';
 
 /**
  * 网页渲染层的测试。
@@ -27,9 +28,9 @@ const STATE = {
       notes: [],
     },
   ],
-  states: ['inbox', 'shortlisted', 'applied', 'screening', 'interviewing', 'offer', 'rejected', 'withdrawn', 'archived'],
-  labels: { inbox: '收件箱', shortlisted: '想投', applied: '已投', screening: '笔试', interviewing: '面试中', offer: 'Offer', rejected: '已拒', withdrawn: '撤回', archived: '归档' },
-  edges: {},
+  states: STATUS_KEYS,
+  labels: { ...STATUS_LABELS, screening: '笔试/测评' },
+  edges: STATUS_EDGES,
   funnel: { counts: { applied: 1 }, total: 1, applied: 1, interviewed: 0, offered: 0, interviewRate: 0 },
   today: { due: [], follow: [], silence: [] },
   invariants: [],
@@ -79,7 +80,7 @@ function todayLocalDate() {
 
 async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null, ai = null, resume = null, review = null, templates = null, jdImport = null, fit = null, hash = '', path = '/', mine = null, mineOne = null } = {}) {
   const dom = useDom();
-  dom.location.pathname=path; // 模拟直接打开带路径的页面。
+  dom.location.pathname=view==='board'&&path==='/'?'/board':path; // 看板试迁后的旧版回退必须模拟直接打开自身路径。
   if (hash) dom.location.hash = hash;
   const calls = [];
   globalThis.fetch = async (url, init) => {
@@ -197,6 +198,72 @@ test('日历页：42 个格子 + 7 个星期标题', async () => {
   assert.equal(weekdays.length, 7);
   assert.deepEqual(weekdays.map((node) => node.textContent), ['一', '二', '三', '四', '五', '六', '日']);
   dom.cleanup();
+});
+
+test('看板：已投按最近投递时间排序，记录多时自动分列并完整展示', async () => {
+  const applications = Array.from({ length: 12 }, (_, index) => ({
+    id: `applied-${index}`,
+    company: `公司 ${index}`,
+    title: '后端工程师',
+    status: 'applied',
+    appliedAt: `2026-12-${String(index + 1).padStart(2, '0')}T08:00:00.000Z`,
+    lastEventAt: `2026-12-${String(index + 1).padStart(2, '0')}T08:00:00.000Z`,
+    notes: [],
+  }));
+  const { root, dom } = await loadApp({ view: 'board', state: { apps: applications } });
+  const appliedLane = root.findAll((node) => node.tagName === 'SECTION' && node.dataset.status === 'applied')[0];
+  const appliedBody = appliedLane.findAll((node) => node.className === 'col-body')[0];
+  const cards = appliedBody.findAll((node) => node.className === 'card');
+
+  assert.equal(appliedLane.dataset.columns, '3', '12 条记录在桌面布局分成三列');
+  assert.equal(cards.length, 12, '已投列表不折叠，全部记录可浏览');
+  assert.match(cards[0].textContent, /公司 11/, '最近投递的记录排在最前');
+  assert.match(cards.at(-1).textContent, /公司 0/, '较早投递的记录排在最后');
+  dom.cleanup();
+});
+
+test('看板：已投数量在 5 条和 10 条处切换列数', async () => {
+  for (const [count, expectedColumns] of [[4, '1'], [5, '2'], [9, '2'], [10, '3']]) {
+    const applications = Array.from({ length: count }, (_, index) => ({
+      id: `applied-${index}`,
+      company: `公司 ${index}`,
+      title: '后端工程师',
+      status: 'applied',
+      appliedAt: `2026-12-${String(index + 1).padStart(2, '0')}T08:00:00.000Z`,
+      notes: [],
+    }));
+    const { root, dom } = await loadApp({ view: 'board', state: { apps: applications } });
+    const appliedLane = root.findAll((node) => node.tagName === 'SECTION' && node.dataset.status === 'applied')[0];
+
+    assert.equal(appliedLane.dataset.columns, expectedColumns, `${count} 条记录采用 ${expectedColumns} 列`);
+    dom.cleanup();
+  }
+});
+
+test('看板：阶段选择器允许直接跳到后续环节', async () => {
+	const application = { id: 'stage-app', company: '流程公司', title: '工程师', status: 'applied', appliedAt: '2026-12-09T08:00:00.000Z', notes: [] };
+	const { root, dom } = await loadApp({ view: 'board', state: { apps: [application] } });
+	try {
+		const card = root.findAll((node) => node.className === 'card')[0];
+		const selector = card.findAll((node) => node.tagName === 'SELECT' && String(node.getAttribute('aria-label')).includes('选择阶段'))[0];
+		assert.ok(selector, '卡片提供完整的阶段选择器');
+		assert.ok(selector.findAll((node) => node.tagName === 'OPTION').some((option) => option.value === 'interview_2'), '可直接跳到二面');
+		assert.ok(selector.findAll((node) => node.tagName === 'OPTION').some((option) => option.value === 'hr_interview'), '可直接选择 HR 面');
+		assert.ok(card.findAll((node) => node.tagName === 'BUTTON').some((button) => button.textContent === '移动'), '选择后有明确的移动操作');
+	} finally {
+		dom.cleanup();
+	}
+});
+
+test('看板：归档卡片显示恢复到原阶段的操作', async () => {
+	const application = { id: 'archived-app', company: '归档公司', title: '工程师', status: 'archived', restoreStatus: 'offer', appliedAt: '2026-12-09T08:00:00.000Z', notes: [] };
+	const { root, dom } = await loadApp({ view: 'board', state: { apps: [application] } });
+	try {
+		const card = root.findAll((node) => node.className === 'card')[0];
+		assert.ok(card.findAll((node) => node.tagName === 'BUTTON').some((button) => button.textContent === '恢复到 Offer'));
+	} finally {
+		dom.cleanup();
+	}
 });
 
 test('日历页：有事项的格子直接写事项名，不是一排空圆点', async () => {
@@ -408,7 +475,7 @@ test('非 http(s) 链接不会变成可点链接（防 javascript: 注入）', a
   dom.cleanup();
 });
 
-test('投递很多时泳道折叠：只显示前 4 条 + 「还有 N 条」', async () => {
+test('已投很多时直接显示完整列表，并按数量采用两列', async () => {
   const apps = Array.from({ length: 9 }, (_, n) => ({
     id: `m${n}`, company: `公司${n}`, title: '实习', city: '', salary: '', channel: '', url: '',
     status: 'applied', appliedAt: '2026-12-04T02:00:00.000Z', lastEventAt: '2026-12-04T02:00:00.000Z',
@@ -416,14 +483,9 @@ test('投递很多时泳道折叠：只显示前 4 条 + 「还有 N 条」', as
   }));
   const { root, dom } = await loadApp({ view: 'board', state: { apps, history: {} } });
 
-  assert.equal(root.byClass('card').length, 4, '默认只显示 4 条');
-  const more = root.byClass('col-more')[0];
-  assert.ok(more, '应有「还有 N 条」入口');
-  assert.match(more.textContent, /还有 5 条/);
-
-  more.click();
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.equal(root.byClass('card').length, 9, '展开后全部显示');
+  assert.equal(root.byClass('card').length, 9, '全部已投记录直接显示');
+  assert.equal(root.findAll((node) => node.tagName === 'SECTION' && node.dataset.status === 'applied')[0].dataset.columns, '2');
+  assert.equal(root.byClass('col-more').length, 0, '已投列表不再要求额外展开');
   dom.cleanup();
 });
 
@@ -888,6 +950,18 @@ test('旧版 #/jobs 书签仍打开岗位池并规范化为 /jobs',async()=>{
 	assert.equal(dom.location.pathname,'/jobs'); // 地址栏自动切换到清晰路径。
 	assert.equal(dom.location.hash,''); // 不再留下 hash 尾巴。
 	dom.cleanup();
+});
+
+test('旧工作台导航到 Vue 页面时使用完整地址切换入口',async()=>{
+	const {dom}=await loadApp({view:'board',path:'/board'}); // 从仍在迁移的旧页面进入新页面。
+	for(const view of ['funnel','board']){
+		const link=dom.document.createElement('button'); // 模拟 Vue 页面导航项。
+		link.setAttribute('data-view',view); // 复用正式导航事件代理。
+		dom.document.getElementById('tabs').append(link); // 加入导航区。
+		dom.document.getElementById('tabs').dispatchClick(link); // 执行页面切换。
+		assert.equal(dom.location.pathname,`/${view}`); // 用完整导航交给 Vue 入口。
+	}
+	dom.cleanup(); // 清理模拟页面。
 });
 
 test('页面内锚点不会被旧版 hash 兼容逻辑清除',async()=>{

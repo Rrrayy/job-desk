@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { canTransition, checkInvariants, fold, nextStates, STATES } from '../core/model.mjs';
+import { canCorrectStage, canTransition, checkInvariants, fold, nextStates, STATES } from '../core/model.mjs';
 import { funnel, todayView, silenceList, daysBetween } from '../core/views.mjs';
 
 const T0 = '2026-12-01T09:00:00.000Z';
@@ -28,9 +28,32 @@ test('只有进 applied 才产生投递日期，且不会被后续状态覆盖',
     move('a1', 'applied', '2026-12-03T09:00:00.000Z'),
     move('a1', 'interviewing', '2026-12-10T09:00:00.000Z'),
   ]);
-  assert.equal(apps[0].status, 'interviewing');
+  assert.equal(apps[0].status, 'interview_1');
   assert.equal(apps[0].appliedAt, '2026-12-03T09:00:00.000Z');
   assert.equal(apps[0].rounds, 1);
+});
+
+test('旧的 interviewing 事件映射为一面，旧状态名仍可用于迁移', () => {
+	const apps = fold([
+		capture('legacy'),
+		move('legacy', 'applied', '2026-12-02T09:00:00.000Z'),
+		move('legacy', 'interviewing', '2026-12-03T09:00:00.000Z'),
+	]);
+	assert.equal(apps[0].status, 'interview_1');
+	assert.equal(apps[0].rounds, 1);
+	assert.equal(canTransition('interviewing', 'interview_2'), true);
+});
+
+test('招聘流程可以跳过不适用阶段并继续到 Offer', () => {
+	const apps = fold([
+		capture('skip'),
+		move('skip', 'applied', '2026-12-02T09:00:00.000Z'),
+		move('skip', 'interview_2', '2026-12-03T09:00:00.000Z'),
+		move('skip', 'offer', '2026-12-04T09:00:00.000Z'),
+	]);
+	assert.equal(apps[0].status, 'offer');
+	assert.equal(apps[0].rounds, 1);
+	assert.equal(checkInvariants(apps).length, 0);
 });
 
 test('想投状态永远没有投递日期 —— 这就是旧版假投递的根', () => {
@@ -61,7 +84,7 @@ test('缺公司或岗位的 capture 被丢弃', () => {
   assert.equal(apps.length, 0);
 });
 
-test('状态机是完整的：除 archived 外每个状态都有出口', () => {
+test('状态机完整：归档只能通过记录的原阶段恢复', () => {
   for (const status of STATES) {
     if (status === 'archived') {
       assert.equal(nextStates(status).length, 0);
@@ -69,6 +92,47 @@ test('状态机是完整的：除 archived 外每个状态都有出口', () => {
     }
     assert.ok(nextStates(status).length > 0, `${status} 没有出口`);
   }
+	assert.deepEqual(nextStates('archived', 'offer'), ['offer']);
+	assert.equal(canTransition('archived', 'offer', 'offer'), true);
+	assert.equal(canTransition('archived', 'applied', 'offer'), false);
+});
+
+test('归档后可恢复到原阶段，投递时间与面试轮数不变', () => {
+	const apps = fold([
+		capture('restore'),
+		move('restore', 'applied', '2026-12-02T09:00:00.000Z'),
+		move('restore', 'interview_2', '2026-12-03T09:00:00.000Z'),
+		move('restore', 'offer', '2026-12-04T09:00:00.000Z'),
+		move('restore', 'archived', '2026-12-05T09:00:00.000Z'),
+	]);
+	assert.equal(apps[0].status, 'archived');
+	assert.equal(apps[0].restoreStatus, 'offer');
+	const restored = fold([
+		capture('restore'),
+		move('restore', 'applied', '2026-12-02T09:00:00.000Z'),
+		move('restore', 'interview_2', '2026-12-03T09:00:00.000Z'),
+		move('restore', 'offer', '2026-12-04T09:00:00.000Z'),
+		move('restore', 'archived', '2026-12-05T09:00:00.000Z'),
+		move('restore', 'offer', '2026-12-06T09:00:00.000Z'),
+	]);
+	assert.equal(restored[0].status, 'offer');
+	assert.equal(restored[0].restoreStatus, '');
+	assert.equal(restored[0].appliedAt, '2026-12-02T09:00:00.000Z');
+	assert.equal(restored[0].rounds, 1);
+	assert.deepEqual(checkInvariants(restored), []);
+});
+
+test('误推进后可撤销或更正，面试统计按更正后的轨迹计算', () => {
+	const apps = fold([
+		capture('correction'),
+		move('correction', 'applied', '2026-12-02T09:00:00.000Z'),
+		move('correction', 'ai_interview', '2026-12-03T09:00:00.000Z'),
+		{ type: 'stageCorrection', appId: 'correction', to: 'applied', stageVersion: 2, undo: true, at: '2026-12-04T09:00:00.000Z' },
+	]);
+	assert.equal(canCorrectStage(apps[0], 'applied'), false);
+	assert.equal(apps[0].status, 'applied');
+	assert.equal(apps[0].rounds, 0);
+	assert.equal(apps[0].appliedAt, '2026-12-02T09:00:00.000Z');
 });
 
 test('所有迁移目标都是合法状态', () => {

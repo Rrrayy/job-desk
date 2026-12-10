@@ -38,7 +38,7 @@ import { scanAll } from '../sources/registry.mjs';
 import { parseImport } from '../sources/import.mjs';
 import { AiError, PRESETS, chat, loadAiConfig, saveAiConfig } from '../core/ai.mjs';
 import { buildScoreMessages, parseScore } from '../core/score.mjs';
-import { APPLIED_GATE, LABEL, STATES, canTransition, checkInvariants, fold, foldDetailed, matchLeadApplication, nextStates } from '../core/model.mjs';
+import { APPLIED_GATE, LABEL, STATES, canTransition, checkInvariants, fold, foldDetailed, isKnownStatus, matchLeadApplication, nextStates } from '../core/model.mjs';
 import { daysBetween, followUpScript, funnel, snapshot, todayView } from '../core/views.mjs';
 
 const DATA_DIR = process.env.JOBDESK_DATA ?? resolve(process.cwd(), 'data');
@@ -156,7 +156,7 @@ function clip(text, width) {
 function statusColor(status) {
   if (status === 'offer') return green(LABEL[status]);
   if (status === 'rejected' || status === 'withdrawn') return red(LABEL[status]);
-  if (status === 'interviewing' || status === 'screening') return yellow(LABEL[status]);
+  if (['screening', 'ai_interview', 'interview_1', 'interview_2', 'interview_3', 'hr_interview'].includes(status)) return yellow(LABEL[status]);
   return LABEL[status];
 }
 
@@ -232,7 +232,7 @@ function cmdMove({ positional, flags }) {
     console.error(red('用法：jobdesk move <id> <状态> [--note "..."]'));
     process.exit(1);
   }
-  if (!STATES.includes(to)) {
+  if (!isKnownStatus(to)) {
     console.error(red(`未知状态：${to}（可用：${STATES.join(' / ')}）`));
     process.exit(1);
   }
@@ -242,9 +242,9 @@ function cmdMove({ positional, flags }) {
     console.error(red(`找不到投递：${id}`));
     process.exit(1);
   }
-  if (!canTransition(app.status, to)) {
+  if (!canTransition(app.status, to, app.restoreStatus)) {
     console.error(red(`不允许 ${LABEL[app.status]} → ${LABEL[to]}`));
-    console.error(dim(`可去：${nextStates(app.status).map((s) => LABEL[s]).join(' / ') || '（终态）'}`));
+    console.error(dim(`可去：${nextStates(app.status, app.restoreStatus).map((s) => LABEL[s]).join(' / ') || '（终态）'}`));
     process.exit(1);
   }
 
@@ -476,7 +476,7 @@ function cmdToday() {
   }
 
   if (view.follow.length) {
-    console.log(bold('面试中，该跟进'));
+    console.log(bold('招聘流程中，该跟进'));
     for (const app of view.follow) {
       console.log(`  ${pad(app.company, 14)}${pad(app.title.slice(0, 20), 22)}${dim(`${app.quiet} 天没动`)}`);
     }
@@ -916,10 +916,10 @@ function cmdDemo() {
   const seeds = [
     { company: '云栖数据', title: '后端开发实习生（基础架构）', city: '杭州', channel: '内推', path: ['shortlisted', 'applied', 'screening'], age: 21 },
     { company: '北辰科技', title: '服务端开发实习生', city: '上海', channel: '官网', path: ['shortlisted', 'applied'], age: 15 },
-    { company: '青禾网络', title: 'C++ 研发实习生', city: '南京', channel: '官网', path: ['applied', 'interviewing'], age: 12 },
+    { company: '青禾网络', title: 'C++ 研发实习生', city: '南京', channel: '官网', path: ['applied', 'ai_interview', 'interview_1'], age: 12 },
     { company: '星野智能', title: '中间件研发实习生', city: '北京', channel: '内推', path: ['shortlisted'], age: 9 },
     { company: '南风软件', title: '通用软件开发', city: '南京', channel: '官网', path: ['applied', 'rejected'], age: 30 },
-    { company: '渡鸦数据', title: '分布式存储实习生', city: '深圳', channel: '内推', path: ['shortlisted', 'applied', 'screening', 'interviewing', 'offer'], age: 40 },
+    { company: '渡鸦数据', title: '分布式存储实习生', city: '深圳', channel: '内推', path: ['shortlisted', 'applied', 'screening', 'interview_1', 'interview_2', 'hr_interview', 'offer'], age: 40 },
     { company: '墨白科技', title: 'Agent 平台实习生', city: '上海', channel: '官网', path: [], age: 3 },
     { company: '霜降科技', title: '编译器工具链实习生', city: '北京', channel: '内推', path: [], age: 1 },
   ];
@@ -2108,7 +2108,7 @@ async function main() {
   open [--port 5178]              打开网页（没起服务就自动起；桌面快捷方式用这个）
   serve [--port 5178] [--open]     起服务不退出（--open 顺带开浏览器）
 
-状态：${Object.values(LABEL).join(' / ')}
+状态：${STATES.map((status) => LABEL[status]).join(' / ')}
 数据目录：${DATA_DIR}（用 JOBDESK_DATA 覆盖）`);
     return;
   }

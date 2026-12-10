@@ -30,8 +30,8 @@ test('有投递日期就写进去，没有就不写', () => {
   assert.ok(!followUpScript(app({ appliedAt: '' }), NOW).includes('投递「'));
 });
 
-test('面过的写轮次，没面的写「两周多」', () => {
-  assert.match(followUpScript(app({ rounds: 2 }), NOW), /第 2 轮/);
+test('面过的写面试环节数，没面的写「两周多」', () => {
+  assert.match(followUpScript(app({ rounds: 2 }), NOW), /已记录 2 个面试环节/);
   assert.match(followUpScript(app({ lastEventAt: '2026-11-01T09:00:00.000Z' }), NOW), /两周多/);
 });
 

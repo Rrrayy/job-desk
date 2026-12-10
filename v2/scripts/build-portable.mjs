@@ -20,15 +20,19 @@
 
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto'; // 给仍被占用的旧版留独立备份路径。
-import { copyFileSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { atomicSwap } from './atomic-swap.mjs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listFrontendAssets } from './frontend-assets.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 /** 正式目录：桌面快捷方式指向这里。 */
 const OUT = join(ROOT, 'release', 'portable');
+const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
+const ZIP = join(ROOT, 'release', `jobdesk-${VERSION}-win-x64.zip`);
+const TAR = process.platform === 'win32' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
 
 /** 前端文件：便携版里以真实目录形式放在 node.exe 旁边。 */
 const WEB_ASSETS = ['index.html', 'app.js', 'styles.css', 'icon.svg', 'manifest.webmanifest', 'sw.js'];
@@ -46,6 +50,13 @@ function step(label, fn) {
 
 console.log('\n打包便携版（node.exe 签名保持完好）\n');
 
+step('构建 Vue 前端', () => {
+  run('npm', ['run', 'build'], { shell: true });
+});
+const FRONTEND_DIR = join(ROOT, 'build', 'frontend');
+const FRONTEND_ASSETS = listFrontendAssets(FRONTEND_DIR);
+if (!FRONTEND_ASSETS.includes('index.html')) throw new Error('Vue 前端构建未生成 index.html');
+
 // 先在临时目录里完整构建 + 冒烟，成功后才替换正式目录。
 // 为什么：直接清空 release/portable 再构建，一旦中途失败（文件被占用、npx 拉不到），
 // 留下的就是「node.exe 在、app.cjs 没了」的半成品 —— 而桌面快捷方式指向这里，
@@ -56,6 +67,7 @@ mkdirSync(STAGING, { recursive: true });
 
 // 构建阶段全部写 STAGING，冒烟通过后才换到 OUT
 const BUILD_DIR = STAGING;
+const builtAt = new Date();
 
 // ── 1. bundle（CJS，便于直接 node app.cjs 运行）────────────────
 const appPath = join(BUILD_DIR, 'app.cjs');
@@ -78,14 +90,27 @@ step(`复制前端（${WEB_ASSETS.length} 个文件）`, () => {
   for (const name of WEB_ASSETS) {
     const source = join(ROOT, 'web', name);
     if (!existsSync(source)) throw new Error(`缺少前端文件：web/${name}`);
-    copyFileSync(source, join(webDir, name));
+    const target = join(webDir, name);
+    copyFileSync(source, target);
+    utimesSync(target, builtAt, builtAt); // 发行文件时间必须反映本次构建，而不是源文件旧时间。
   }
+});
+
+step(`复制 Vue 前端（${FRONTEND_ASSETS.length} 个文件）`, () => {
+	const frontend_dir = join(BUILD_DIR, 'web-vue');
+	for (const name of FRONTEND_ASSETS) {
+		const target = join(frontend_dir, ...name.split('/'));
+		mkdirSync(dirname(target), { recursive: true });
+		copyFileSync(join(FRONTEND_DIR, ...name.split('/')), target);
+		utimesSync(target, builtAt, builtAt);
+	}
 });
 
 // ── 3. 复制 node.exe（不动它，签名因此有效）───────────────────
 const nodePath = join(BUILD_DIR, 'node.exe');
 step('复制 node.exe（不修改，签名保持有效）', () => {
   copyFileSync(process.execPath, nodePath);
+  utimesSync(nodePath, builtAt, builtAt); // 复制的运行时也要带上本次构建时间。
 });
 
 // ── 4. 命令行入口（方便手动跑，不依赖快捷键）───────────────────
@@ -97,7 +122,7 @@ writeFileSync(
 
 const mb = (file) => (statSync(file).size / 1024 / 1024).toFixed(1);
 console.log(`  暂存目录 ${STAGING}`);
-console.log(`  node.exe ${mb(nodePath)} MB · app.cjs ${(statSync(appPath).size / 1024).toFixed(0)} KB · web/ ${WEB_ASSETS.length} 个文件\n`);
+console.log(`  node.exe ${mb(nodePath)} MB · app.cjs ${(statSync(appPath).size / 1024).toFixed(0)} KB · web/ ${WEB_ASSETS.length} 个旧版文件 + ${FRONTEND_ASSETS.length} 个 Vue 文件\n`);
 
 // ── 5. 冒烟 ──────────────────────────────────────────────────
 const smokeDir = join(ROOT, 'build', 'portable-smoke');
@@ -144,7 +169,27 @@ if (!swapped.ok) {
 console.log('done');
 if(swapped.backupRetained) console.log(`  旧版文件仍被占用，备份保留在 ${backup}。`); // 明确报告延后清理。
 
-console.log(`\n  ${OUT}`);
+// 便携版与发布压缩包必须来自同一次成功构建；先写临时 zip，再替换正式文件。
+process.stdout.write('  生成发布压缩包 … ');
+const ZIP_TMP = `${ZIP}.tmp.zip`;
+rmSync(ZIP_TMP, { force: true });
+try {
+  const archiveArgs = process.platform === 'win32'
+    ? ['-a', '-c', '-f', ZIP_TMP, ...readdirSync(OUT)]
+    : ['--force-local', '-a', '-c', '-f', ZIP_TMP, ...readdirSync(OUT)];
+  run(TAR, archiveArgs, { cwd: OUT });
+  rmSync(ZIP, { force: true });
+  renameSync(ZIP_TMP, ZIP);
+  console.log(`done（${(statSync(ZIP).size / 1024 / 1024).toFixed(1)} MB）`);
+} catch (error) {
+  rmSync(ZIP_TMP, { force: true });
+  console.log('失败');
+  console.error(String(error?.stderr ?? error?.message ?? error).slice(0, 600));
+  console.error('  便携版已更新，但发布压缩包未生成；修复打包问题后重跑 build:portable。');
+  process.exit(1);
+}
+
+console.log(`\n  ${OUT}\n  ${ZIP}`);
 console.log('  桌面快捷方式这样设（三个都要对）：');
 console.log(`    目标     ${join(OUT, 'node.exe')}`);
 console.log(`    参数     "${join(OUT, 'app.cjs')}" open`);

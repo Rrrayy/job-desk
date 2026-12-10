@@ -59,6 +59,15 @@ test('单文件 exe 的内嵌清单要覆盖 server 的全部静态路由', () =
   assert.deepEqual(missing, [], `这些文件 server 会返回、但 exe 里没内嵌：${missing.join(', ')}`);
 });
 
+test('便携版与单文件 exe 都收集 Vue 构建资源', () => {
+	const portable = read('scripts/build-portable.mjs');
+	const executable = read('scripts/build-exe.mjs');
+	assert.match(portable, /listFrontendAssets\(FRONTEND_DIR\)/);
+	assert.match(portable, /join\(BUILD_DIR, 'web-vue'\)/);
+	assert.match(executable, /listFrontendAssets\(FRONTEND_DIR\)/);
+	assert.match(executable, /`vue:\$\{name\}`/);
+});
+
 test('内嵌清单里的文件都真实存在', () => {
   for (const name of embeddedFiles()) {
     assert.doesNotThrow(() => readFileSync(join(ROOT, 'web', name)), `web/${name} 不存在`);

@@ -24,10 +24,12 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listFrontendAssets } from './frontend-assets.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 const BUILD = join(ROOT, 'build');
+const FRONTEND_DIR = join(BUILD, 'frontend');
 
 const outFlag = process.argv.indexOf('--out');
 const OUT = outFlag > 0 ? resolve(process.argv[outFlag + 1]) : join(ROOT, 'release', 'jobdesk.exe');
@@ -53,6 +55,11 @@ console.log('\n打包 jobdesk.exe\n');
 
 mkdirSync(BUILD, { recursive: true });
 rmSync(join(BUILD, 'sea-prep.blob'), { force: true });
+step('构建 Vue 前端', () => {
+  run('npm', ['run', 'build'], { shell: true });
+});
+const FRONTEND_ASSETS = listFrontendAssets(FRONTEND_DIR);
+if (!FRONTEND_ASSETS.includes('index.html')) throw new Error('Vue 前端构建未生成 index.html');
 
 // ── 1. bundle ────────────────────────────────────────────────
 const bundlePath = join(BUILD, 'jobdesk.bundle.cjs');
@@ -71,18 +78,19 @@ const seaConfig = {
   useSnapshot: false,
   useCodeCache: false,
   // 键名就是 server.mjs 里 readWebFile(name) 传的名字
-  assets: Object.fromEntries(
-    WEB_ASSETS.map((name) => {
+  assets: Object.fromEntries([
+    ...WEB_ASSETS.map((name) => {
       const file = join(ROOT, 'web', name);
       if (!existsSync(file)) throw new Error(`缺少前端文件：web/${name}`);
       return [name, file];
     }),
-  ),
+    ...FRONTEND_ASSETS.map((name) => [`vue:${name}`, join(FRONTEND_DIR, name)]),
+  ]),
 };
 const seaConfigPath = join(BUILD, 'sea-config.json');
 writeFileSync(seaConfigPath, JSON.stringify(seaConfig, null, 2), 'utf8');
 
-step(`生成 SEA blob（内嵌 ${WEB_ASSETS.length} 个前端文件）`, () => {
+step(`生成 SEA blob（内嵌 ${WEB_ASSETS.length} 个旧版文件和 ${FRONTEND_ASSETS.length} 个 Vue 文件）`, () => {
   run(process.execPath, ['--experimental-sea-config', seaConfigPath]);
 });
 

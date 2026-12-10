@@ -45,7 +45,7 @@ test('e2e：init → add → move → 非法迁移 → list', () => {
     assert.match(moved.out, /已标记投递/);
 
     // 非法迁移必须退出码非 0 并说清可去哪
-    const illegal = run(['move', id, 'offer'], { JOBDESK_DATA: dir });
+    const illegal = run(['move', id, 'inbox'], { JOBDESK_DATA: dir });
     assert.equal(illegal.code, 1);
     assert.match(illegal.out, /不允许/);
     assert.match(illegal.out, /可去/);
@@ -56,6 +56,42 @@ test('e2e：init → add → move → 非法迁移 → list', () => {
   } finally {
     cleanup();
   }
+});
+
+test('e2e：CLI 可按细分招聘阶段推进，并保留面试轮数', () => {
+	const { dir, cleanup } = tempData();
+	try {
+		const added = run(['add', '--company', '阶段公司', '--title', '工程师'], { JOBDESK_DATA: dir });
+		const id = /id = (\S+)/.exec(added.out)?.[1];
+		assert.ok(id);
+		assert.equal(run(['move', id, 'applied'], { JOBDESK_DATA: dir }).code, 0);
+		assert.equal(run(['move', id, 'ai_interview'], { JOBDESK_DATA: dir }).code, 0);
+		assert.equal(run(['move', id, 'interview_2'], { JOBDESK_DATA: dir }).code, 0);
+		assert.equal(run(['move', id, 'hr_interview'], { JOBDESK_DATA: dir }).code, 0);
+		const listed = run(['list'], { JOBDESK_DATA: dir });
+		assert.match(listed.out, /HR 面/);
+	} finally {
+		cleanup();
+	}
+});
+
+test('e2e：CLI 归档记录可恢复到原阶段', () => {
+	const { dir, cleanup } = tempData();
+	try {
+		const added = run(['add', '--company', '恢复公司', '--title', '工程师'], { JOBDESK_DATA: dir });
+		const id = /id = (\S+)/.exec(added.out)?.[1];
+		assert.ok(id);
+		assert.equal(run(['move', id, 'applied'], { JOBDESK_DATA: dir }).code, 0);
+		assert.equal(run(['move', id, 'offer'], { JOBDESK_DATA: dir }).code, 0);
+		assert.equal(run(['move', id, 'archived'], { JOBDESK_DATA: dir }).code, 0);
+		const blocked = run(['move', id, 'applied'], { JOBDESK_DATA: dir });
+		assert.equal(blocked.code, 1);
+		assert.match(blocked.out, /可去：Offer/);
+		assert.equal(run(['move', id, 'offer'], { JOBDESK_DATA: dir }).code, 0);
+		assert.match(run(['list'], { JOBDESK_DATA: dir }).out, /Offer/);
+	} finally {
+		cleanup();
+	}
 });
 
 test('e2e：缺参数时退出码非 0，且给出用法，不静默成功', () => {

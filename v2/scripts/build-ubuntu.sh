@@ -8,13 +8,16 @@ cd "$root"
 
 # The first package targets the Ubuntu amd64 desktop.
 [[ "$(dpkg --print-architecture)" == amd64 ]] || { echo 'Build on Linux amd64.' >&2; exit 1; }
-node -e 'if(process.platform!=="linux"||process.arch!=="x64"||Number(process.versions.node.split(".")[0])<22)process.exit(1)' ||
-	{ echo 'Use an amd64 Linux Node.js 22+ installation.' >&2; exit 1; }
+node -e 'const [major,minor]=process.versions.node.split(".").map(Number);if(process.platform!=="linux"||process.arch!=="x64"||major<22||(major===22&&minor<12))process.exit(1)' ||
+	{ echo 'Use an amd64 Linux Node.js 22.12+ installation.' >&2; exit 1; }
 
 # Bundle the official runtime and its license together.
 node_path="$(node -p 'process.execPath')"
 node_license="$(dirname -- "$node_path")/../LICENSE"
 [[ -f "$node_license" ]] || { echo 'Use an official Node.js distribution with its LICENSE file.' >&2; exit 1; }
+
+# Compile the Vue pages before including their static bundle in the package.
+npm run build
 
 # An optional Debian version lets the installation test build an older candidate.
 version="${1:-$(node -p 'require("./package.json").version')}"
@@ -28,6 +31,7 @@ package="$stage/package"
 # Copy only runtime code, public source data and frontend assets.
 install -d "$package/DEBIAN" "$package/usr/lib/jobdesk"
 cp -R -- bin core mcp sources store web server.mjs package.json "$package/usr/lib/jobdesk/"
+cp -R -- build/frontend "$package/usr/lib/jobdesk/web-vue"
 rm -rf -- "$package/usr/lib/jobdesk/sources/fixtures"
 # Normalize modes inherited from shared folders before installing executables.
 find "$package/usr/lib/jobdesk" -type d -exec chmod 0755 {} +

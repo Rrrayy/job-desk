@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -70,6 +70,114 @@ test('POST /api/events：非法迁移被拒，且不会写坏状态', async () =
   });
 });
 
+test('投递流程：新阶段可跳级迁移，旧 interviewing 事件映射为一面', async () => {
+	await withServer(async ({ base }) => {
+		await post(base, '/api/events', { type: 'capture', appId: 'a1', data: { company: '阶段公司', title: '工程师' } });
+		await post(base, '/api/events', { type: 'transition', appId: 'a1', to: 'applied' });
+		const ai_response = await post(base, '/api/events', { type: 'transition', appId: 'a1', to: 'ai_interview' });
+		assert.equal(ai_response.status, 200);
+		let state = await ai_response.json();
+		assert.equal(state.apps[0].status, 'ai_interview');
+		assert.equal(state.labels.interview_1, '一面');
+		assert.ok(state.edges.applied.includes('hr_interview'));
+
+		const round_response = await post(base, '/api/events', { type: 'transition', appId: 'a1', to: 'interview_2' });
+		assert.equal(round_response.status, 200, '中间没有 HR 面也能跳到二面');
+		state = await round_response.json();
+		assert.equal(state.apps[0].status, 'interview_2');
+		assert.equal(state.apps[0].rounds, 2);
+
+		const legacy_response = await post(base, '/api/events', { type: 'transition', appId: 'a1', to: 'interviewing' });
+		assert.equal(legacy_response.status, 400, '已到二面后不可回退到旧的一面别名');
+	});
+});
+
+test('旧版 interviewing 事件仍能由原始日志折叠成一面', async () => {
+	await withServer(async ({ base }) => {
+		await post(base, '/api/events', { type: 'capture', appId: 'legacy', data: { company: '旧阶段公司', title: '工程师' } });
+		await post(base, '/api/events', { type: 'transition', appId: 'legacy', to: 'applied' });
+		const response = await post(base, '/api/events', { type: 'transition', appId: 'legacy', to: 'interviewing' });
+		assert.equal(response.status, 200);
+		const state = await response.json();
+		assert.equal(state.apps[0].status, 'interview_1');
+		assert.equal(state.apps[0].rounds, 1);
+	});
+});
+
+test('归档投递只能恢复到归档前状态，且保留投递记录不变量', async () => {
+	await withServer(async ({ base }) => {
+		await post(base, '/api/events', { type: 'capture', appId: 'restore-app', data: { company: '恢复公司', title: '工程师' } });
+		await post(base, '/api/events', { type: 'transition', appId: 'restore-app', to: 'applied' });
+		await post(base, '/api/events', { type: 'transition', appId: 'restore-app', to: 'offer' });
+		const archived = await post(base, '/api/events', { type: 'transition', appId: 'restore-app', to: 'archived' });
+		const archived_state = await archived.json();
+		assert.equal(archived_state.apps[0].restoreStatus, 'offer');
+
+		const wrong_target = await post(base, '/api/events', { type: 'transition', appId: 'restore-app', to: 'applied' });
+		assert.equal(wrong_target.status, 400, '归档记录不可被任意移到其他阶段');
+
+		const restored = await post(base, '/api/events', { type: 'transition', appId: 'restore-app', to: 'offer' });
+		assert.equal(restored.status, 200);
+		const state = await restored.json();
+		assert.equal(state.apps[0].status, 'offer');
+		assert.equal(state.apps[0].restoreStatus, '');
+		assert.equal(state.apps[0].appliedAt, archived_state.apps[0].appliedAt);
+		assert.deepEqual(state.invariants, []);
+	});
+});
+
+test('误推进后可通过阶段版本撤销，旧页面版本会被拒绝', async () => {
+	await withServer(async ({ base }) => {
+		await post(base, '/api/events', { type: 'capture', appId: 'correction-app', data: { company: '更正公司', title: '工程师' } });
+		let state = await (await post(base, '/api/events', { type: 'transition', appId: 'correction-app', to: 'applied' })).json();
+		state = await (await post(base, '/api/events', { type: 'transition', appId: 'correction-app', to: 'ai_interview' })).json();
+		const stale = await post(base, '/api/events', { type: 'stageCorrection', appId: 'correction-app', to: 'applied', stageVersion: 1, undo: true });
+		assert.equal(stale.status, 400);
+		const corrected = await post(base, '/api/events', { type: 'stageCorrection', appId: 'correction-app', to: 'applied', stageVersion: 2, undo: true });
+		assert.equal(corrected.status, 200);
+		const corrected_state = await corrected.json();
+		assert.equal(corrected_state.apps[0].status, 'applied');
+		assert.equal(corrected_state.apps[0].rounds, 0);
+		assert.deepEqual(corrected_state.invariants, []);
+	});
+});
+
+test('未来时间的推进事件不会把阶段更正变成假成功（更正 at 单调晚于最后事件）', async () => {
+	await withServer(async ({ base }) => {
+		// transition 仍兼容客户端 at（含未来时间），这是既有行为，不改。
+		const now = Date.now();
+		const plus1d = new Date(now + 86_400_000).toISOString();
+		const plus2d = new Date(now + 2 * 86_400_000).toISOString();
+
+		await post(base, '/api/events', { type: 'capture', appId: 'future-app', data: { company: '未来公司', title: '工程师' } });
+		const appliedState = await (await post(base, '/api/events', {
+			type: 'transition', appId: 'future-app', to: 'applied', at: plus1d,
+		})).json();
+		assert.equal(appliedState.apps[0].status, 'applied');
+		const stageVersionAfterApplied = appliedState.apps[0].stageVersion;
+
+		const interviewState = await (await post(base, '/api/events', {
+			type: 'transition', appId: 'future-app', to: 'ai_interview', at: plus2d,
+		})).json();
+		assert.equal(interviewState.apps[0].status, 'ai_interview');
+		assert.equal(interviewState.apps[0].rounds, 1, '推进到 ai_interview 后应记 1 面');
+		assert.equal(interviewState.apps[0].stageVersion, stageVersionAfterApplied + 1);
+
+		// 旧实现把更正的 at 钉成 now：它排在 plus2d 之前，fold 忽略更正，但接口仍 200。
+		const response = await post(base, '/api/events', {
+			type: 'stageCorrection', appId: 'future-app', to: 'applied',
+			stageVersion: stageVersionAfterApplied + 1, undo: true,
+		});
+		assert.equal(response.status, 200);
+		const corrected = await response.json();
+		assert.equal(corrected.apps[0].status, 'applied', '更正必须真的生效，不能只返回 200');
+		assert.equal(corrected.apps[0].rounds, 0);
+		assert.equal(corrected.apps[0].stageVersion, stageVersionAfterApplied + 2);
+		assert.ok(corrected.apps[0].lastEventAt > plus2d, '更正时间必须严格晚于最后一条事件');
+		assert.deepEqual(corrected.invariants, []);
+	});
+});
+
 test('POST /api/events：坏 JSON / 未知类型 / 缺字段 都给 400 而不是 500', async () => {
   await withServer(async ({ base }) => {
     assert.equal((await post(base, '/api/events', '{这不是 JSON')).status, 400);
@@ -77,6 +185,7 @@ test('POST /api/events：坏 JSON / 未知类型 / 缺字段 都给 400 而不�
     assert.equal((await post(base, '/api/events', { type: 'capture', appId: 'x', data: {} })).status, 400);
     assert.equal((await post(base, '/api/events', { type: 'note', appId: 'x', data: { text: '  ' } })).status, 400);
     assert.equal((await post(base, '/api/events', { type: 'schedule', appId: 'x', data: { at: '不是日期' } })).status, 400);
+    assert.equal((await post(base, '/api/events', { type: 'transition', appId: 'x', to: 'applied', at: 'zzz' })).status, 400, '非法事件时间必须拒绝，不能进入日志破坏排序');
   });
 });
 
@@ -162,10 +271,30 @@ test('页面路径：每个清晰地址都返回工作台入口',async()=>{
 			const response=await fetch(`${base}/${route}`); // 模拟复制地址后直接打开或刷新。
 			assert.equal(response.status,200,route); // 服务器回退到单页应用入口。
 			assert.match(response.headers.get('content-type')??'',/text\/html/,route); // 内容类型保持 HTML。
-			assert.match(await response.text(),/id="app"/,route); // 正文是工作台应用。
+			assert.match(await response.text(),/id="(?:app|vue-app)"/,route); // 旧页面与 Vue 迁移页面都应有应用根节点。
 		}
 		const unknown=await fetch(`${base}/unknown-view`); // 未知路径不能伪装成页面。
 		assert.equal(unknown.status,404);
+	});
+});
+
+test('Vue 页面：构建存在时漏斗与看板都能直达并提供本地脚本资源', async (context) => {
+	if (!existsSync(join(process.cwd(), 'build', 'frontend', 'index.html'))) {
+		context.skip('先运行 npm run build 再验证生产前端入口');
+		return;
+	}
+	await withServer(async ({ base }) => {
+		for (const route of ['funnel', 'board']) {
+			const response = await fetch(`${base}/${route}`);
+			const html = await response.text();
+			assert.equal(response.status, 200, route);
+			assert.match(html, /id="vue-app"/, route);
+			const script_path = /src="([^"]+\.js)"/.exec(html)?.[1];
+			assert.ok(script_path, `${route} 应引用本地构建脚本`);
+			const script = await fetch(`${base}${script_path}`);
+			assert.equal(script.status, 200, route);
+			assert.match(script.headers.get('content-type') ?? '', /javascript/, route);
+		}
 	});
 });
 

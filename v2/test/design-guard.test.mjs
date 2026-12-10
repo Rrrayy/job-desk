@@ -117,7 +117,7 @@ test('日历：格子样式必须挂在 .cal-cell 上，不能挂到 .cal-day（
     '.cal-day 是日期数字，挂上格子样式会把数字撑出格子（真踩过）',
   );
 });
-test('看板：列宽稳定、不折行，放不下时整块横向滚动', () => {
+test('看板：泳道稳定、不折行，已投泳道可扩展并在窄屏回到单列', () => {
   const css = read('styles.css');
   const boardRule = /\.board\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
 
@@ -131,6 +131,12 @@ test('看板：列宽稳定、不折行，放不下时整块横向滚动', () =>
   assert.match(colRule, /min-width:\s*\d+px/);
   assert.match(colRule, /max-width:\s*\d+px/);
   assert.match(colRule, /flex:\s*1 1 0/);
+
+  assert.match(css, /\.col\[data-status="applied"\]\[data-columns="2"\]/, '已投超过阈值时要扩展到两列宽');
+  assert.match(css, /\.col\[data-status="applied"\]\[data-columns="3"\]/, '已投达到较大数量时要扩展到三列宽');
+  assert.match(css, /\.col-body\[data-columns="3"\][\s\S]*?grid-template-columns:\s*repeat\(3,/, '桌面已投泳道要实际呈现三列');
+  assert.match(css, /@media\s*\(max-width:\s*640px\)[\s\S]*?\.col-body\[data-columns="3"\][\s\S]*?flex-direction:\s*column/, '窄屏已投记录恢复为单列');
+  assert.match(css, /\.board-stage-select:focus-visible/, '键盘操作阶段选择器时必须显示焦点');
 });
 
 /* ------------------------- 模板库：缩略图纪律 ------------------------- */

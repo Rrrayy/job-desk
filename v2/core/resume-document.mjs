@@ -44,17 +44,23 @@ export function normalizeDocument(value={}){
 
 export function documentFromMarkdown(markdown){
 	const model=parseResume(markdown); // 读取可识别的 Markdown 标题、正文和要点。
-	const has_structure=/^#{1,3}\s/m.test(markdown); // 无标题的导入件以可编辑原文收录。
+	const has_structure=/^#{1,3}\s/m.test(markdown)||Boolean(model.name||model.contacts.length||model.sections.length); // 有可识别字段的纯文本同样进入结构化表单。
 	const extra_header=String(markdown).split(/^##\s/m)[0].split(/\r?\n/).filter((line)=>/^\s*[-*]\s/.test(line)); // 收录旧档案首段未识别的列表。
-	const personal={name:model.name,target:model.subtitleLines[0],notes:[...model.subtitleLines.slice(1),...extra_header].join('\n')}; // 提取姓名和可识别的副标题。
+	const personal={name:model.name,target:'',notes:''}; // 先等带标签的字段解析完成，再回退到普通副标题。
 	const extra=[]; // 收录不能准确映射到独立字段的联系方式。
 	for(const part of model.contacts.flatMap((line)=>line.split(/\s+[|｜·]\s+/))){
-		const value=part.trim(); // 保留无法确定类型的原始文字。
-		const key=/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)?'email':/^\+?[\d ()-]{7,20}$/.test(value)?'phone':/^(https?:\/\/|github\.com|linkedin\.com)/i.test(value)?'links':''; // 只分配明确可识别的联系方式。
-		if(key&&!personal[key]) personal[key]=value; // 避免覆盖前一个联系方式。
-		else extra.push(value); // 为无法判断或重复的项目保留原文。
+		const value=part.trim(); // 先保留原始片段，未知内容仍可找回。
+		const labeled=/^(姓名|求职意向|应聘岗位|目标岗位|电话|手机号|手机|邮箱|电子邮箱|e-?mail|城市|所在城市|个人链接|个人主页|github|主页|网站)\s*[:：]\s*(.*)$/i.exec(value); // 识别常见简历字段标签。
+		const label=labeled?.[1]?.toLowerCase()??''; // 统一英文标签大小写后再映射。
+		const labeled_key=/^(求职意向|应聘岗位|目标岗位)$/.test(label)?'target':/^(电话|手机号|手机)$/.test(label)?'phone':/^(邮箱|电子邮箱|e-?mail)$/.test(label)?'email':/^(城市|所在城市)$/.test(label)?'city':/^(个人链接|个人主页|github|主页|网站)$/.test(label)?'links':label==='姓名'?'name':''; // 标签只能写入明确对应的字段。
+		const candidate=labeled?labeled[2].trim():value; // 标签后内容才进入结构化字段。
+		const key=labeled_key||(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate)?'email':/^\+?[\d ()-]{7,20}$/.test(candidate)?'phone':/^(https?:\/\/|github\.com|linkedin\.com)/i.test(candidate)?'links':''); // 兼容没有标签的邮箱、电话和链接。
+		if(key&&candidate&&!personal[key]) personal[key]=candidate; // 避免覆盖已有字段，并去掉识别出的标签。
+		else extra.push(value); // 未知或重复片段按原样保留。
 	}
-	personal.notes=[personal.notes,...extra].filter(Boolean).join('\n'); // 将剩余内容放在可编辑字段中。
+	if(!personal.target) personal.target=model.subtitleLines[0]??''; // 没有带标签的求职意向时沿用旧版首行规则。
+	const remaining_subtitle=personal.target===model.subtitleLines[0]?model.subtitleLines.slice(1):model.subtitleLines; // 保留带标签意向以外的普通原文。
+	personal.notes=[...remaining_subtitle,...extra_header,...extra].filter(Boolean).join('\n'); // 将剩余内容放在可编辑字段中。
 	return normalizeDocument({ // 在打开旧档案时生成编辑模型。
 		personal:has_structure?personal:{}, // 无结构原文以完整段落展示。
 		sections:has_structure?model.sections.map((section)=>({ // 自定义分区也可以进入表单。

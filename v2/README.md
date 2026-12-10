@@ -1,15 +1,17 @@
 # jobdesk v2
 
-**求职管线：把投递当事件流管。** 零依赖、零构建、一条命令启动。
+**求职管线：把投递当事件流管。** 本地优先保存数据，CLI 与 API 共用核心业务规则。
 
-当前发行版为 **v3.4.2**，提供 Windows x64 便携版和 Ubuntu 24.04 安装包。下载与变更说明见 [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest)。
+当前发行版为 **v3.4.3**，提供 Windows x64 便携版和 Ubuntu 24.04 安装包。下载与变更说明见 [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest)。
 
 ```bash
-node bin/jobdesk.mjs demo      # 灌一批演示数据（进 demo-data/，不碰真实库）
-node bin/jobdesk.mjs serve     # 打开 http://127.0.0.1:5178
+npm ci                         # Vue 前端开发与构建需要安装项目依赖
+npm run dev                    # 启动本机 API 与 Vite，打开 http://127.0.0.1:5173/_vue/funnel
+npm run build                  # 检查 Vue 类型并生成本机静态资源
+npm start                      # 打开 http://127.0.0.1:5178
 ```
 
-不需要 `npm install`，不需要打包，不需要浏览器扩展。数据是 `data/events.jsonl`，能直接打开、能 `git diff`、能给 AI 读。
+只运行 CLI 或旧版工作台仍可直接执行 `node bin/jobdesk.mjs`，不依赖 npm 安装。Vue、TypeScript 和 Vite 用于渐进迁移的页面；生产构建会把运行资源打包到本地，不使用 CDN。数据保存在 `data/events.jsonl`，可以直接打开、用 `git diff` 检查，也可供 AI 读取。
 
 > 位置：`job-desk/v2/`。旧的 React 单文件 SPA（v1）已从当前分支移除，代码在 `v1.0.0` 标签里（`git checkout v1.0.0 -- app`）。
 
@@ -39,10 +41,15 @@ v2 只存三样：**发生了什么**（事件）、**什么时候**（时间戳
 node bin/jobdesk.mjs add --company 字节跳动 --title "后端开发实习生" --city 上海 --channel 内推
 node bin/jobdesk.mjs move <id> shortlisted
 node bin/jobdesk.mjs move <id> applied --note "官网投的，v3 简历"
-node bin/jobdesk.mjs move <id> interviewing
+node bin/jobdesk.mjs move <id> interview_1
 node bin/jobdesk.mjs schedule <id> --at 2026-12-10 --what 一面
 
 node bin/jobdesk.mjs list
+```
+
+看板支持笔试/测评、AI 面、一面、二面、三面、HR 面、Offer、已挂和放弃等阶段。常规流程可以逐步推进，也能按岗位实际流程直接选择后续阶段。投递看板和漏斗已迁入 Vue 页面，其余工作台页面继续按路线逐步迁移。
+
+```bash
 node bin/jobdesk.mjs today      # 该干什么：快到点 / 该跟进 / 沉默
 node bin/jobdesk.mjs report     # 漏斗 + 不变量体检
 node bin/jobdesk.mjs check      # CI 用：违规退出码 1
@@ -221,7 +228,7 @@ node bin/jobdesk.mjs mcp        # stdio，JSON-RPC 2.0
 状态机：
 
 ```
-收件箱 → 想投 → 已投 → 笔试/测评 → 面试中 → Offer → 归档
+收件箱 → 想投 → 已投 → 笔试/测评 → AI 面 → 一面 → 二面 → 三面 → HR 面 → Offer → 归档
                               ↘ 已挂 / 已放弃 ↗
 ```
 

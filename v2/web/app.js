@@ -262,6 +262,12 @@ function rowFor(app, pill, actions) {
   return row;
 }
 
+function followActions(app) {
+	const next = EDGES(app.status);
+	const progress = next.find((status) => !['offer', 'rejected', 'withdrawn', 'archived'].includes(status));
+	return [progress, next.includes('rejected') ? 'rejected' : null].filter(Boolean);
+}
+
 /** 抓岗位时的忙碌态（只在引导里用）。 */
 /**
  * 首次使用引导。
@@ -326,18 +332,15 @@ function renderToday() {
 
   // ② 从投递推算的三类
   const groups = [
-    ['快到点', 'bad', due, (app) => el('span', { class: `pill ${app.daysLeft < 0 ? 'bad' : 'warn'}`, text: app.daysLeft < 0 ? `已过 ${-app.daysLeft} 天` : `还剩 ${app.daysLeft} 天` }),
-      ['interviewing', 'rejected']],
-    ['面试中 · 该跟进', 'warn', follow, (app) => el('span', { class: 'pill warn', text: `${app.quiet} 天没动` }),
-      ['offer', 'rejected']],
-    ['投出去没动静', '', silence, (app) => el('span', { class: 'pill', text: `沉默 ${app.quiet} 天` }),
-      ['interviewing', 'rejected']],
+    ['快到点', 'bad', due, (app) => el('span', { class: `pill ${app.daysLeft < 0 ? 'bad' : 'warn'}`, text: app.daysLeft < 0 ? `已过 ${-app.daysLeft} 天` : `还剩 ${app.daysLeft} 天` })],
+    ['招聘流程中 · 该跟进', 'warn', follow, (app) => el('span', { class: 'pill warn', text: `${app.quiet} 天没动` })],
+    ['投递后暂无进展', '', silence, (app) => el('span', { class: 'pill', text: `沉默 ${app.quiet} 天` })],
   ];
 
-  for (const [name, tone, list, pillOf, actions] of groups) {
+  for (const [name, tone, list, pillOf] of groups) {
     if (!list.length) continue;
     const rows = el('div', { class: 'list' });
-    for (const app of list) rows.append(rowFor(app, pillOf(app), actions));
+    for (const app of list) rows.append(rowFor(app, pillOf(app), followActions(app)));
     wrap.append(
       el('section', { class: 'section' }, [
         el('h2', { class: 'section-head' }, [el('i', { class: `dot ${tone}` }), name, el('span', { class: 'n', text: String(list.length) })]),
@@ -682,7 +685,7 @@ function renderAppDetail(app) {
   row('渠道', app.channel);
   row('投递日期', app.appliedAt ? dayOfLocal(app.appliedAt) : '');
   row('最后活动', app.lastEventAt ? dayOfLocal(app.lastEventAt) : '');
-  if (app.rounds) row('面到', `第 ${app.rounds} 轮`);
+  if (app.rounds) row('已记录面试环节', `${app.rounds} 个`);
   if (app.due) row('下一个时间点', app.due);
 	const scheduleDate=el('input',{type:'date',value:app.due??'','aria-label':'面试或截止日期',required:true}); // 当前日期用于面试或笔试截止提醒。
 	const scheduleButton=el('button',{class:'btn primary',text:app.due?'更新时间':'安排时间',onclick:async()=>{
@@ -756,6 +759,15 @@ function renderAppDetail(app) {
 		}}),
 	]); // 与岗位备注、历史轨迹并列展示。
 
+  const correction = app.undoStage || app.correctionStages?.length ? el('div', { class: 'detail-block' }, [
+    el('h3', { text: '更正招聘阶段' }),
+    app.undoStage ? el('button', { class: 'btn', text: '撤销到' + (LABEL()[app.undoStage] ?? app.undoStage), onclick: () => correctStage(app, app.undoStage, true) }) : null,
+    app.correctionStages?.length ? (() => {
+      const select = el('select', { class: 'select-inline', 'aria-label': '选择更正阶段' }, [el('option', { value: '', text: '选择阶段' }), ...app.correctionStages.map((target) => el('option', { value: target, text: LABEL()[target] ?? target }))]);
+      return el('div', { class: 'toolbar' }, [select, el('button', { class: 'btn', text: '保存更正', onclick: () => select.value && correctStage(app, select.value, false) })]);
+    })() : null,
+  ]) : null;
+
   // 链接：只渲染 http(s)，别的协议（javascript: 之类）一律不变成可点链接
   const safeUrl = /^https?:\/\//i.test(String(app.url ?? '')) ? String(app.url) : '';
   if (safeUrl) {
@@ -782,6 +794,7 @@ function renderAppDetail(app) {
       event.type === 'capture' ? '记下这条岗位'
 		: event.type==='resumeSnapshot' ? '保存投递简历快照'
         : event.type === 'transition' ? `→ ${LABEL()[event.to] ?? event.to}`
+        : event.type === 'stageCorrection' ? `更正到${LABEL()[event.to] ?? event.to}`
           : event.type === 'schedule' ? `排期 ${event.dueAt}`
             : event.type === 'note' ? `备注：${event.text}`
               : event.type;
@@ -802,7 +815,7 @@ function renderAppDetail(app) {
     el('div', { class: 'detail-rows' }, rows),
     schedule,
     notes.length ? el('div', { class: 'detail-block' }, [el('h3', { text: '备注' }), ...notes]) : null,
-	attachments, // 从看板、日历打开都能找回实际投递材料。
+	correction, attachments, // 从看板、日历打开都能找回实际投递材料。
     history.length ? el('div', { class: 'detail-block' }, [el('h3', { text: '轨迹' }), ...history]) : null,
   ]);
 }
@@ -830,13 +843,17 @@ function boardCard(app) {
   if (app.city) meta.append(el('span', { class: 'pill', text: app.city }));
   if (app.salary) meta.append(el('span', { class: 'pill ok', text: app.salary }));
   if (app.appliedAt) meta.append(el('span', { class: 'pill', text: `投 ${dayOfLocal(app.appliedAt).slice(5, 10)}` }));
-  if (app.rounds) meta.append(el('span', { class: 'pill warn', text: `第 ${app.rounds} 轮` }));
+  if (app.rounds) meta.append(el('span', { class: 'pill warn', text: `已记 ${app.rounds} 个面试环节` }));
   if (quiet >= 7 && app.status !== 'archived') meta.append(el('span', { class: 'pill', text: `静 ${quiet}d` }));
 
-  const acts = el('div', { class: 'acts' }, EDGES(app.status).map((next) =>
+  const edges = app.status === 'archived' && app.restoreStatus ? [app.restoreStatus] : EDGES(app.status);
+  const next_stage = edges.find((next) => !['offer', 'rejected', 'withdrawn', 'archived'].includes(next));
+  const terminal_stage = edges.find((next) => next === 'rejected');
+  const quick_stages = app.status === 'archived' ? edges : [next_stage, terminal_stage].filter(Boolean);
+  const acts = el('div', { class: 'acts' }, quick_stages.map((next) =>
     el('button', {
       class: `mini${next === 'rejected' || next === 'withdrawn' ? ' danger' : ''}`,
-      text: LABEL()[next] ?? next,
+      text: app.status === 'archived' ? `恢复到${next === 'offer' ? ' Offer' : LABEL()[next] ?? next}` : LABEL()[next] ?? next,
       // 卡片整体可点（看详情），所以操作按钮必须阻止冒泡，否则会同时打开详情
       onclick: (event) => {
         event.stopPropagation?.();
@@ -844,6 +861,29 @@ function boardCard(app) {
       },
     }),
   ));
+  if(app.undoStage){
+    acts.append(el('button',{class:'mini ghost',text:'撤销到'+(LABEL()[app.undoStage]??app.undoStage),onclick:(event)=>{event.stopPropagation?.();correctStage(app,app.undoStage,true);}}));
+  }
+  if(app.correctionStages?.length){
+    const correction=el('select',{class:'select-inline board-stage-select','aria-label':'更正'+app.company+'的阶段'},[el('option',{value:'',text:'更正阶段…'}),...app.correctionStages.map((target)=>el('option',{value:target,text:LABEL()[target]??target}))]);
+    acts.append(el('div',{class:'board-stage-move'},[correction,el('button',{class:'mini ghost',text:'更正',onclick:(event)=>{event.stopPropagation?.();if(!correction.value)return toast('先选择更正阶段',true);correctStage(app,correction.value,false);}})]));
+  }
+  const other_stages = edges.filter((next) => !quick_stages.includes(next));
+  if (other_stages.length) {
+	const stage_select = el('select', { class: 'select-inline board-stage-select', 'aria-label': `为${app.company}选择阶段` }, [
+		el('option', { value: '', selected: true, text: '其他阶段…' }),
+		...other_stages.map((next) => el('option', { value: next, text: LABEL()[next] ?? next })),
+	],);
+	stage_select.addEventListener('click', (event) => event.stopPropagation?.()); // 不把选阶段操作误判成打开详情。
+	acts.append(el('div', { class: 'board-stage-move' }, [
+		stage_select,
+		el('button', { class: 'mini', text: '移动', onclick: (event) => {
+			event.stopPropagation?.(); // 卡片本身可点开详情。
+			if (!stage_select.value) return toast('先选择要移动到的阶段', true);
+			move(app.id, stage_select.value);
+		} }),
+	]));
+  }
 
   return el('article', {
     class: 'card',
@@ -872,13 +912,22 @@ function renderBoard() {
   const board = el('div', { class: 'board' });
   for (const status of state.states) {
     const list = state.apps.filter((app) => app.status === status);
+    if (status === 'applied') {
+      list.sort((left, right) => {
+        const leftTime = Date.parse(left.appliedAt ?? '') || 0;
+        const rightTime = Date.parse(right.appliedAt ?? '') || 0;
+        return rightTime - leftTime;
+      });
+    }
     if (!list.length && status !== 'inbox') continue;
 
     const expanded = expandedCols.has(status);
-    const visible = expanded ? list : list.slice(0, COL_PREVIEW);
+    const columns = status === 'applied' ? (list.length >= 10 ? 3 : list.length >= 5 ? 2 : 1) : 1;
+    const showAll = status === 'applied' || expanded;
+    const visible = showAll ? list : list.slice(0, COL_PREVIEW);
     const hidden = list.length - visible.length;
 
-    const body = el('div', { class: 'col-body' });
+    const body = el('div', { class: 'col-body', 'data-columns': columns });
     if (!list.length) body.append(el('div', { class: 'empty', text: '空' }));
     for (const app of visible) body.append(boardCard(app));
 
@@ -892,7 +941,7 @@ function renderBoard() {
           render();
         },
       }));
-    } else if (expanded && list.length > COL_PREVIEW) {
+    } else if (status !== 'applied' && expanded && list.length > COL_PREVIEW) {
       body.append(el('button', {
         class: 'col-more',
         text: '收起 ▴',
@@ -904,7 +953,7 @@ function renderBoard() {
     }
 
     board.append(
-      el('section', { class: 'col' }, [
+      el('section', { class: 'col', 'data-status': status, 'data-columns': columns }, [
         el('div', { class: 'col-head' }, [el('span', { text: LABEL()[status] }), el('span', { class: 'count', text: String(list.length) })]),
         body,
       ]),
@@ -3321,6 +3370,14 @@ async function move(id, to) {
   }
 }
 
+async function correctStage(app,to,undo=false){
+  try{
+    state=await postJson('/api/events',{type:'stageCorrection',appId:app.id,to,stageVersion:app.stageVersion??0,undo});
+    render();
+    toast(undo?'已撤销阶段变更':'已更正招聘阶段');
+  }catch(error){toast(error.message,true);}
+}
+
 /**
  * 视图与地址栏同步。
  *
@@ -3362,6 +3419,10 @@ function syncLocation(view,{replace=false}={}){
 
 function switchView(view) {
   if (!VIEW_KEYS.includes(view)) return;
+  if (['funnel', 'board'].includes(view) && globalThis.location?.pathname !== `/${view}` && typeof globalThis.location?.assign === 'function') {
+	globalThis.location.assign(`/${view}`); // Vue 迁移页面通过完整导航切换入口。
+	return;
+  }
   current = view;
 	syncLocation(view);
   render();

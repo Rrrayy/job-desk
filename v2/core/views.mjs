@@ -5,7 +5,7 @@
  * 算得比存得便宜，而且永远不会与真相不一致。
  */
 
-import { STATES } from './model.mjs';
+import { PROCESS_STAGES, STATES } from './model.mjs';
 
 const DAY = 86400000;
 
@@ -38,7 +38,7 @@ export function followUpScript(app, nowIso) {
   const lines = [];
   lines.push(applied ? `您好，我是 ${applied} 投递${what}的候选人。` : `您好，我是应聘${what}的候选人。`);
   if (app.rounds > 0) {
-    lines.push(`上次面到第 ${app.rounds} 轮，想确认一下后续安排。`);
+    lines.push(`目前已记录 ${app.rounds} 个面试环节，想确认一下后续安排。`);
   } else if (quiet >= 14) {
     lines.push('距离投递已经两周多，想确认一下简历是否有机会进入下一轮。');
   } else {
@@ -80,7 +80,7 @@ export function todayView(apps, { now, silenceDays = 7, dueWithin = 3 }) {
       }
     }
 
-    if (app.status === 'interviewing' || app.status === 'offer') {
+    if ((PROCESS_STAGES.includes(app.status) && app.status !== 'screening') || app.status === 'offer') {
       follow.push({ ...app, quiet: daysBetween(app.lastEventAt, now), script: followUpScript(app, now) });
       continue;
     }

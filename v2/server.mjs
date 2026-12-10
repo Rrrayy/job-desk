@@ -35,7 +35,7 @@ import { extractPdfText } from './core/pdf-text.mjs'; // 检查正式打印结�
 import { findLayout, isKnownLayout, RESUME_LAYOUTS } from './core/resume-layouts.mjs'; // 复用版式清单与别名。
 import { createBundle, inspectBundle, restoreBundle } from './core/bundle.mjs';
 import { applyProfileEdits, editableProfile, isTemplate, profileToText } from './core/profile.mjs';
-import { fold, canTransition, matchLeadApplication, LABEL, STATES, nextStates, checkInvariants } from './core/model.mjs';
+import { fold, canCorrectStage, canTransition, isKnownStatus, matchLeadApplication, LABEL, STATES, nextStates, checkInvariants } from './core/model.mjs';
 import { snapshot } from './core/views.mjs';
 import { buildDigest } from './core/digest.mjs';
 import { describeHealth, readHealth, summarizeHealth } from './store/health.mjs';
@@ -57,13 +57,15 @@ import { parseCalendarDate } from './core/date.mjs';
  * 取不到就留 null —— 直接 `fileURLToPath(undefined)` 会抛 ERR_INVALID_ARG_TYPE，服务根本起不来。
  */
 let WEB = null;
+let FRONTEND = null;
 for (const candidate of [importMetaDir(), bundledDir()]) {
   if (!candidate) continue;
   const dir = join(candidate, 'web');
   if (existsSync(dir)) {
     WEB = dir;
-    break;
   }
+  const frontend_dirs = [join(candidate, 'build', 'frontend'), join(candidate, 'web-vue')];
+  FRONTEND = frontend_dirs.find((dir) => existsSync(join(dir, 'index.html'))) ?? FRONTEND;
 }
 
 function importMetaDir() {
@@ -120,6 +122,26 @@ async function readWebFile(name) {
   return readFileSync(join(WEB, name));
 }
 
+function safeFrontendPath(name) {
+	const parts = String(name).split('/');
+	return parts.length > 0 && parts.every((part) => /^[a-zA-Z0-9_.-]+$/.test(part) && part !== '.' && part !== '..');
+}
+
+async function readFrontendFile(name) {
+	if (!safeFrontendPath(name)) throw new Error('前端资源路径无效');
+	const asset_key = `vue:${name}`;
+	const from_sea = await loadSeaAssets();
+	if (from_sea) {
+		try {
+			return Buffer.from(from_sea(asset_key));
+		} catch {
+			/* 旧版单文件程序没有 Vue 资源时回退到源码界面。 */
+		}
+	}
+	if (FRONTEND) return readFileSync(join(FRONTEND, ...name.split('/')));
+	throw new Error(`找不到 Vue 页面资源 ${name}`);
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -127,6 +149,7 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.woff2': 'font/woff2',
 };
 
 /** 只允许这几个文件被静态读取，杜绝路径穿越。 */
@@ -1500,6 +1523,21 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
           json(res, 400, { error });
           return;
         }
+        if(body.type==='stageCorrection'){
+          // 更正事件必须排在已有事件的**严格之后**。transition 仍接受客户端 at
+          // （兼容既有行为，包括未来时间），所以「服务器当前时间」并不天然更晚：
+          // 若直接写 now，日志按 at 排序后更正会落在未来事件之前，fold 直接忽略它，
+          // 而接口照样返回 200 —— 这就是「假成功」。取 max(now, lastEventAt + 1ms)。
+          const { events: prior } = readEvents(logFile);
+          let lastAt = '';
+          for (const event of prior) {
+            if (typeof event.at === 'string' && event.at > lastAt) lastAt = event.at;
+          }
+          const nowMs = Date.now();
+          const lastMs = lastAt ? Date.parse(lastAt) : NaN;
+          const atMs = Number.isFinite(lastMs) && lastMs >= nowMs ? lastMs + 1 : nowMs;
+          body.at = new Date(atMs).toISOString();
+        }
         const records = body.type === 'capture' && body.applied === true
           ? [
               { ...body, at: new Date().toISOString() },
@@ -1512,6 +1550,43 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
         json(res, 200, buildState(logFile));
         return;
       }
+
+      if (req.method === 'GET' && ['/funnel', '/board'].includes(url.pathname)) {
+		let content = null;
+		try {
+			content = await readFrontendFile('index.html');
+		} catch {
+			/* 尚未构建新前端时使用原工作台，便携发行包也保留旧程序回退。 */
+		}
+		if (content) {
+			res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store' });
+			res.end(content);
+			return;
+		}
+	  }
+
+	  if (req.method === 'GET' && url.pathname.startsWith('/_vue/')) {
+		let name = '';
+		try {
+			name = decodeURIComponent(url.pathname.slice('/_vue/'.length));
+		} catch {
+			json(res, 400, { error: '前端资源路径无效' });
+			return;
+		}
+		if (!name.startsWith('assets/') || !safeFrontendPath(name)) {
+			json(res, 404, { error: '没有这个前端资源' });
+			return;
+		}
+		try {
+			const content = await readFrontendFile(name);
+			const extension = name.slice(name.lastIndexOf('.'));
+			res.writeHead(200, { 'content-type': MIME[extension] ?? 'application/octet-stream', 'cache-control': 'public, max-age=31536000, immutable' });
+			res.end(content);
+		} catch {
+			json(res, 404, { error: '没有这个前端资源' });
+		}
+		return;
+	  }
 
       const file = STATIC.get(url.pathname);
       if (req.method === 'GET' && file) {
@@ -1567,6 +1642,9 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
 /** 写入前的校验：只信任事件，不信任网页传来的状态。 */
 export function validateEvent(body, logFile) {
   if (!body || typeof body !== 'object') return '事件必须是对象';
+  if (Object.hasOwn(body, 'at') && (typeof body.at !== 'string' || !Number.isFinite(Date.parse(body.at)))) {
+    return '事件时间格式无效'; // 非法时间会破坏日志排序，可能让后续阶段更正落到旧事件之前。
+  }
 
   // 待办：独立于投递，只校验自身字段
   if (body.type === 'todo') {
@@ -1603,12 +1681,19 @@ export function validateEvent(body, logFile) {
   }
   if (body.type === 'transition') {
     if (!body.appId) return 'transition 需要 appId';
-    if (!STATES.includes(body.to)) return `未知状态：${body.to}`;
+    if (!isKnownStatus(body.to)) return `未知状态：${body.to}`;
     const { events } = readEvents(logFile);
     const app = fold(events).find((item) => item.id === body.appId);
     if (!app) return '找不到这条投递';
-    if (!canTransition(app.status, body.to)) return `不允许 ${app.status} → ${body.to}`;
+    if (!canTransition(app.status, body.to, app.restoreStatus)) return `不允许 ${app.status} → ${body.to}`;
     return null;
+  }
+  if(body.type==='stageCorrection'){
+	const app=fold(readEvents(logFile).events).find((item)=>item.id===body.appId); // 使用写入前的最新状态。
+	if(!app) return '找不到这条投递';
+	if(body.stageVersion!==app.stageVersion) return '阶段已更新，请刷新后再试';
+	if(!canCorrectStage(app,body.to)||(body.undo&&body.to!==app.undoStage)) return '当前无法更正到这个阶段';
+	return null;
   }
   if (body.type === 'note') {
     if (!body.appId || !String(body.data?.text ?? '').trim()) return 'note 需要 appId 和内容';

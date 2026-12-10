@@ -349,6 +349,7 @@ export function installDom() {
 	location.pathname=next.pathname; // 真实路径用于当前视图。
 	location.href=next.href; // history API 也会更新完整 URL。
   };
+  location.assign=(url)=>updateLocation(url); // 模拟页面级导航到 Vue 迁移入口。
   const windowHandlers = new Map();
   const window = {
     addEventListener: (type, handler) => {
