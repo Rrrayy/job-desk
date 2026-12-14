@@ -53,10 +53,19 @@ test('招聘流程中的任一面试阶段都进入跟进提醒', () => {
   assert.equal(view.follow[0].quiet, 9);
 });
 
-test('笔试阶段超过沉默阈值仍进入未回复提醒', () => {
+test('笔试阶段不会显示“投递后暂无进展”提醒', () => {
 	const view = todayView([{ id: 'exam', status: 'screening', appliedAt: day(10), lastEventAt: day(10) }], { now: NOW });
-	assert.equal(view.silence.length, 1);
-	assert.equal(view.silence[0].id, 'exam');
+	assert.equal(view.silence.length, 0);
+});
+
+test('笔试状态不进入首页空状态的已投等待列表口径', () => {
+	const view = todayView([{ id: 'exam', status: 'screening', appliedAt: day(10), lastEventAt: day(10) }], { now: NOW });
+	assert.equal(view.silence.some((app) => app.status !== 'applied'), false);
+});
+
+test('已投静默天数与看板最后活动使用同一时间基准', () => {
+	const view = todayView([{ id: 'replied', status: 'applied', appliedAt: day(20), lastEventAt: day(2) }], { now: NOW });
+	assert.equal(view.silence.length, 0, '最近有状态或跟进活动时重新计算静默天数');
 });
 
 test('已结束的投递不产生任何待办', () => {

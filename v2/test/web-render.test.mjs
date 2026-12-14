@@ -339,6 +339,15 @@ test('今天页：自己记的待办要出现在待办区', async () => {
   dom.cleanup();
 });
 
+test('今天页对笔试阶段不显示已投等待说明', async () => {
+	const { root, dom } = await loadApp({
+		state: { apps: [{ id: 'exam', company: '示例公司', title: '后端', status: 'screening', appliedAt: '2026-12-01T00:00:00.000Z', lastEventAt: '2026-12-01T00:00:00.000Z', rounds: 0, notes: [] }] },
+	});
+	assert.doesNotMatch(root.textContent, /已投或测评中/);
+	assert.doesNotMatch(root.textContent, /正在等回音/);
+	dom.cleanup();
+});
+
 test('今天页：只有未来关联待办时也显示日期、岗位和详情入口',async()=>{
 	const date=new Date();
 	date.setDate(date.getDate()+2);
@@ -503,6 +512,20 @@ test('看板卡片上直接能看到薪资（不用点开）', async () => {
   });
   assert.match(root.byClass('card')[0].textContent, /200-400\/天/);
   dom.cleanup();
+});
+
+test('看板按当前阶段区分投递无进展和阶段停留', async () => {
+	const { root, dom } = await loadApp({
+		view: 'board',
+		state: { apps: [
+			{ id: 'applied_old', company: '甲', title: '后端', status: 'applied', appliedAt: '2026-12-01T00:00:00.000Z', lastEventAt: '2026-12-01T00:00:00.000Z', rounds: 0, notes: [] },
+			{ id: 'screening_old', company: '乙', title: '测试', status: 'screening', appliedAt: '2026-12-01T00:00:00.000Z', lastEventAt: '2026-12-01T00:00:00.000Z', rounds: 0, notes: [] },
+		], history: {} },
+	});
+	const cards = root.byClass('card');
+	assert.match(cards[0].textContent, /投递无进展/);
+	assert.match(cards[1].textContent, /阶段停留/);
+	dom.cleanup();
 });
 
 test('投递详情：可保存面试或笔试截止日期',async()=>{
@@ -1218,6 +1241,21 @@ test('首次使用：已有数据时不打扰', async () => {
 
   assert.doesNotMatch(root.textContent, /第一次用/, '有数据就不该出现引导');
   dom.cleanup();
+});
+
+test('今天页只建议来源近期完整成功、有正文且未记录的岗位',async()=>{
+	const generated_at=new Date().toISOString();
+	const make_lead=(key,company,extra={})=>({key,company,title:'后端实习',kind:'intern',sourceId:'test-source',hasJd:true,url:'https://example.com/jobs/'+key,...extra});
+	const {root,dom}=await loadApp({
+		state:{apps:[{id:'application',leadKey:'saved',status:'shortlisted',company:'已收藏公司',title:'后端实习'}]},
+		leads:{generatedAt:generated_at,sources:[{id:'test-source',ok:true},{id:'partial-source',ok:true,partial:true},{id:'failed-source',ok:true},{id:'demo',ok:true}],
+			scan:{sources:[{id:'failed-source',ok:false}]},
+			leads:[make_lead('eligible','符合条件公司'),make_lead('saved','已记录建议公司'),make_lead('partial','部分抓取公司',{sourceId:'partial-source'}),make_lead('failed','失败来源公司',{sourceId:'failed-source'}),make_lead('demo','演示建议公司',{sourceId:'demo'}),make_lead('no-jd','缺正文公司',{hasJd:false})]},
+	});
+	try{
+		assert.match(root.textContent,/岗位建议.*符合条件公司/s);
+		assert.doesNotMatch(root.textContent,/已记录建议公司|部分抓取公司|失败来源公司|演示建议公司|缺正文公司/);
+	}finally{dom.cleanup();}
 });
 
 test('首次使用：只保存过简历也不再展示启用引导',async()=>{

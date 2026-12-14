@@ -300,22 +300,54 @@ function renderToday() {
   const mine = state.todoDigest ?? { today: [], overdue: [], upcoming: [] };
   const derivedTotal = due.length + follow.length + silence.length;
   const mineTotal = mine.overdue.length + mine.today.length;
-  const wrap = el('div');
+  const wrap = el('div', { class: 'today-view' });
 
   if (shouldOnboard()) wrap.append(renderOnboarding());
 
-  // 先说清「这一页是什么」——三个词以前没有任何解释，空着的时候又只说一句「去追问」
-  wrap.append(
-    el('div', { class: 'today-intro' }, [
-      el('p', { class: 'today-lead', text: '这一页只回答一件事：今天该动哪几家。' }),
-      el('p', { class: 'hint-line', text: '两类来源：你自己记的待办，和从投递记录里推算出来的提醒。' }),
-      el('div', { class: 'today-legend' }, [
-        legendItem('bad', '我的待办', '你在日历里记的事——逾期和今天的会排在这里'),
-        legendItem('warn', '快到点 / 该跟进', '给某条投递设了时间点，或面试后久没消息'),
-        legendItem('', '投出去没动静', '已投或测评中，7 天没有任何活动——催一次，或者放弃'),
+  const date_label = new Intl.DateTimeFormat('zh-CN', {
+    month: 'long',
+    day: 'numeric',
+    weekday: 'long',
+  }).format(new Date());
+  const active_apps = (state.apps ?? []).filter((app) => !['rejected', 'withdrawn', 'archived'].includes(app.status)).length;
+  const journey = [
+    { label: '收件箱', statuses: ['inbox'] },
+    { label: '已投递', statuses: ['applied'] },
+    { label: '测评与面试', statuses: ['screening', 'ai_interview', 'interview_1', 'interview_2', 'interview_3', 'hr_interview'] },
+    { label: 'Offer', statuses: ['offer'] },
+  ];
+  const journey_nodes = journey.map((stage, index) => {
+    const count = (state.apps ?? []).filter((app) => stage.statuses.includes(app.status)).length;
+    const reached = count > 0;
+    return el('div', { class: `journey-node${reached ? ' reached' : ''}` }, [
+      el('span', { class: 'journey-dot', 'aria-hidden': 'true' }),
+      el('span', { class: 'journey-label', text: stage.label }),
+      el('b', { class: 'journey-count', text: String(count) }),
+      index < journey.length - 1 ? el('span', { class: 'journey-connector', 'aria-hidden': 'true' }) : null,
+    ]);
+  });
+
+  wrap.append(el('section', { class: 'today-hero', 'aria-labelledby': 'today-hero-title' }, [
+    el('div', { class: 'today-hero-main' }, [
+      el('p', { class: 'today-date', text: date_label }),
+      el('h2', { id: 'today-hero-title', text: '让下一步清晰一点' }),
+      el('p', { class: 'today-hero-copy', text: `${mineTotal + derivedTotal ? `今天有 ${mineTotal + derivedTotal} 件事值得处理。` : '求职进展都在这里，今天暂时没有必须处理的事项。'} 你的投递流程会随着记录持续更新。` }),
+      el('div', { class: 'today-hero-actions' }, [
+        el('button', { class: 'btn primary', text: '安排待办', onclick: () => openTodoDialog(todayISO()) }),
+        el('button', { class: 'btn hero-secondary', text: '查看投递看板', onclick: () => switchView('board') }),
       ]),
     ]),
-  );
+    el('div', { class: 'today-hero-side' }, [
+      el('div', { class: 'today-summary' }, [
+        el('div', { class: 'today-summary-item' }, [el('b', { text: String(active_apps) }), el('span', { text: '进行中的投递' })]),
+        el('div', { class: 'today-summary-item' }, [el('b', { text: String(mineTotal + derivedTotal) }), el('span', { text: '今天需要关注' })]),
+      ]),
+      el('div', { class: 'journey', 'aria-label': '求职阶段分布' }, [
+        el('p', { class: 'journey-title', text: '求职进度' }),
+        el('div', { class: 'journey-track' }, journey_nodes),
+      ]),
+    ]),
+  ]));
 
   // ① 自己记的待办：主动决定要做的事，优先级高于系统推算，所以排最前
   if (mineTotal) {
@@ -352,6 +384,9 @@ function renderToday() {
   // ③ 两边都空：分两种说法，别让「没有待办」显得像坏了
   if (!derivedTotal && !mineTotal && !mine.upcoming.length) {
     wrap.append(renderTodayEmpty());
+    const recent=renderRecentApplications();
+    if(recent) wrap.append(recent);
+    wrap.append(renderTodayJobSuggestions());
     return wrap;
   }
 
@@ -373,16 +408,65 @@ function renderToday() {
     if(app) wrap.append(el('button',{class:'btn ghost',text:'查看关联投递',onclick:()=>openAppDetail(app.id)}));
   }
 
+  const recent=renderRecentApplications();
+  if(recent) wrap.append(recent);
+  wrap.append(renderTodayJobSuggestions());
   return wrap;
+}
+
+function renderTodayJobSuggestions(){
+	const max_age=7*86400000; // 超过七天的来源快照留在岗位池供人工核对。
+	const age=Date.now()-Date.parse(leadsState?.generatedAt); // 使用岗位池快照时间。
+	const complete_sources=new Set((leadsState?.sources??[]).filter((source)=>source.ok===true&&!source.partial).map((source)=>source.id)); // 排除可能保留旧记录的来源。
+	for(const source of leadsState?.scan?.sources??[]){
+		if(source.ok!==true||source.partial) complete_sources.delete(source.id); // 来源最近失败时暂停推荐。
+	}
+	const candidates=age>=0&&age<max_age?(leadsState.leads??[]).filter((lead)=>{
+		if(!lead.key||lead.sourceId==='demo'||!complete_sources.has(lead.sourceId)) return false; // 仅使用有来源依据的岗位。
+		if(!lead.hasJd||!/^https?:\/\//i.test(lead.url??'')||leadApplication(lead)) return false; // 保留可核对且未记录的机会。
+		if(lead.kind==='campus'&&(!myCohort||lead.cohort!==myCohort)) return false; // 校招需要明确届别。
+		return ['intern','campus'].includes(lead.kind)&&channelAdvice(lead).verdict==='now'; // 复用岗位池的投递时机判断。
+	}).slice(0,3):[]; // 按岗位池已有排序展示前三条。
+	return el('section',{class:'section','aria-labelledby':'today-job-title'},[
+		el('h2',{class:'section-head',id:'today-job-title',text:'岗位建议'}),
+		candidates.length?el('ul',{class:'recent-applications'},candidates.map((lead)=>el('li',{},[
+			el('button',{class:'recent-application',type:'button',onclick:()=>openLeadDetail(lead.key)},[
+				el('span',{class:'recent-application-name'},[el('b',{text:lead.company}),el('span',{text:metaLine([lead.title,lead.city])})]),
+				el('span',{class:'pill',text:lead.kind==='campus'?'届别符合':'实习'}),
+				el('span',{class:'pill',text:'有职位描述'}),
+			]),
+		]))):el('p',{class:'hint-line',text:leadsState?'暂无近期核对过、符合条件的岗位。':'暂时读不到岗位池。'}),
+		el('button',{class:'btn ghost',type:'button',text:'浏览岗位池',onclick:()=>switchView('jobs')}),
+	]);
+}
+
+function renderRecentApplications() {
+	const recent=(state.apps??[]) // 每条投递最多显示一次。
+		.map((app)=>({app,time:Date.parse(app.lastEventAt)})) // 最近记录时间包含阶段操作和其他跟进记录。
+		.filter(({time})=>Number.isFinite(time)) // 跳过缺少有效时间的历史记录。
+		.sort((left,right)=>right.time-left.time) // 最新记录排在前面。
+		.slice(0,5); // 完整列表由看板管理。
+	if(!recent.length) return null; // 首次使用沿用现有的创建入口。
+	const format=new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}); // 按设备时区显示时间。
+	return el('section',{class:'section', 'aria-labelledby':'recent-applications-title'},[ // 提供可定位的首页分区。
+		el('h2',{class:'section-head',id:'recent-applications-title',text:'最近投递动态'}), // 使用真实记录建立快览。
+		el('ul',{class:'recent-applications'},recent.map(({app,time})=>el('li',{},[ // 保留列表语义。
+			el('button',{class:'recent-application',type:'button',onclick:()=>openAppDetail(app.id)},[ // 复用原投递详情。
+				el('span',{class:'recent-application-name'},[el('b',{text:app.company}),el('span',{text:app.title})]), // 显示公司与岗位。
+				el('span',{class:'pill',text:LABEL()[app.status]??app.status}), // 使用看板的阶段名称。
+				el('time',{datetime:new Date(time).toISOString(),text:format.format(time)}), // 显示最近记录时间。
+			]),
+		]))),
+	]);
 }
 
 /** 「今天」页两边都空时的空状态：把「还差几天会冒出来」也算给用户看。 */
 function renderTodayEmpty() {
   const silenceDays = state.settings?.silenceDays ?? 7;
   const waiting = (state.apps ?? [])
-    .filter((app) => app.status === 'applied' || app.status === 'screening')
+    .filter((app) => app.status === 'applied')
     .map((app) => {
-      const quiet = daysSince(app.appliedAt || app.lastEventAt);
+      const quiet = daysSince(app.lastEventAt || app.appliedAt);
       return { app, quiet, left: silenceDays - quiet };
     })
     .filter((item) => item.left > 0)
@@ -844,7 +928,8 @@ function boardCard(app) {
   if (app.salary) meta.append(el('span', { class: 'pill ok', text: app.salary }));
   if (app.appliedAt) meta.append(el('span', { class: 'pill', text: `投 ${dayOfLocal(app.appliedAt).slice(5, 10)}` }));
   if (app.rounds) meta.append(el('span', { class: 'pill warn', text: `已记 ${app.rounds} 个面试环节` }));
-  if (quiet >= 7 && app.status !== 'archived') meta.append(el('span', { class: 'pill', text: `静 ${quiet}d` }));
+  if (quiet >= 7 && app.status === 'applied') meta.append(el('span', { class: 'pill', text: `投递无进展 ${quiet}d` }));
+  if (quiet >= 7 && ['screening', 'interview_1', 'interview_2', 'interview_3', 'hr_interview', 'offer'].includes(app.status)) meta.append(el('span', { class: 'pill', text: `阶段停留 ${quiet}d` }));
 
   const edges = app.status === 'archived' && app.restoreStatus ? [app.restoreStatus] : EDGES(app.status);
   const next_stage = edges.find((next) => !['offer', 'rejected', 'withdrawn', 'archived'].includes(next));

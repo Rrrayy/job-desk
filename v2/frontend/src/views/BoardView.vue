@@ -9,13 +9,24 @@ const error_message = ref('');
 const feedback = ref('');
 const request_controller = new AbortController();
 const moving_id = ref('');
+const board = ref<HTMLElement | null>(null);
+const actions_dialog = ref<HTMLDialogElement | null>(null);
+const actions_application = ref<ApplicationRecord | null>(null);
+const correction_target = ref('');
 const selected_application = ref<ApplicationRecord | null>(null);
 const detail_dialog = ref<HTMLDialogElement | null>(null);
 const due_date = ref('');
 const note_text = ref('');
 const detail_busy = ref(false);
 const exporting_snapshot = ref('');
+const stage_filter = ref('');
+const active_stage = ref('');
 const expanded_stages = ref(new Set<string>());
+const undo_application = ref<ApplicationRecord | null>(null);
+const recently_deleted = computed(() => state.value?.deletedApplications ?? []);
+const undo_deleted_id = ref('');
+const show_deleted = ref(false);
+const preview_limit = 6;
 const selected_stages = ref<Record<string, string>>({});
 
 const ordered_stages = computed(() => {
@@ -35,30 +46,45 @@ const stage_applications = computed(() => {
 	return grouped;
 });
 
-const visible_applications = (status: string): ApplicationRecord[] => {
-	const applications = stage_applications.value.get(status) ?? [];
-	return status === 'applied' || expanded_stages.value.has(status) ? applications : applications.slice(0, 5);
-};
+const visible_stages = computed(() => stage_filter.value ? [stage_filter.value] : ordered_stages.value);
 
+function show_all(status: string): boolean {
+	return Boolean(stage_filter.value) || expanded_stages.value.has(status);
+}
+
+function locate_stage(status: string): void {
+	active_stage.value = status;
+	const group = document.getElementById(`board-stage-${status}`);
+	group?.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+	group?.focus({ preventScroll: true });
+}
+
+function update_active_stage(): void {
+	if (stage_filter.value || !board.value) return;
+	const groups = [...board.value.querySelectorAll<HTMLElement>(':scope > section')];
+	active_stage.value = groups.filter(group => group.getBoundingClientRect().top <= 175).at(-1)?.dataset.status ?? '';
+}
+
+function date_heading(applications: ApplicationRecord[], index: number): string {
+	const date = new Date(applications[index]?.appliedAt ?? '');
+	if (!Number.isFinite(date.getTime())) return '';
+	const previous = new Date(applications[index - 1]?.appliedAt ?? '');
+	if (date.toDateString() === previous.toDateString()) return '';
+	return date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
+}
 const available_edges = (application: ApplicationRecord): string[] => application.status === 'archived' && application.restoreStatus
 	? [application.restoreStatus]
 	: state.value?.edges[application.status] ?? [];
 
-	const quick_actions = (application: ApplicationRecord): string[] => {
+const primary_action = (application: ApplicationRecord): string | undefined => {
 	const edges = available_edges(application);
-	if (application.status === 'archived') return edges;
-	const next = edges.find((target) => !['offer', 'rejected', 'withdrawn', 'archived'].includes(target));
-	return [next, edges.includes('rejected') ? 'rejected' : undefined].filter((target): target is string => Boolean(target));
+	if (application.status === 'archived') return edges[0];
+	return edges.find((target) => !['offer', 'rejected', 'withdrawn', 'archived'].includes(target))
+		?? edges.find((target) => target === 'offer');
 };
 
 const extra_actions = (application: ApplicationRecord): string[] => {
-	const quick = quick_actions(application);
-	return available_edges(application).filter((target) => !quick.includes(target));
-};
-
-const column_count = (status: string): number => {
-	const count = stage_applications.value.get(status)?.length ?? 0;
-	return status === 'applied' ? count >= 10 ? 3 : count >= 5 ? 2 : 1 : 1;
+	return available_edges(application).filter((target) => target !== primary_action(application));
 };
 
 function label(status: string): string {
@@ -84,13 +110,6 @@ function safe_url(value?: string): string {
 	}
 }
 
-function toggle_stage(status: string): void {
-	const next = new Set(expanded_stages.value);
-	if (next.has(status)) next.delete(status);
-	else next.add(status);
-	expanded_stages.value = next;
-}
-
 async function refresh(): Promise<void> {
 	loading.value = true;
 	error_message.value = '';
@@ -104,38 +123,115 @@ async function refresh(): Promise<void> {
 	}
 }
 
-async function save_event(event: Parameters<typeof saveApplicationEvent>[0], success_message: string): Promise<void> {
+async function save_event(event: Parameters<typeof saveApplicationEvent>[0], success_message: string): Promise<boolean> {
 	feedback.value = '';
+	undo_application.value = null;
 	try {
 		state.value = await saveApplicationEvent(event, request_controller.signal);
 		feedback.value = success_message;
 		if (selected_application.value) {
 			selected_application.value = state.value.apps.find((application) => application.id === selected_application.value?.id) ?? null;
 		}
+		return true;
 	} catch (error) {
 		feedback.value = error instanceof Error ? error.message : '保存失败，请重试';
+		return false;
+	}
+}
+
+async function change_stage(
+	application: ApplicationRecord,
+	event: Extract<Parameters<typeof saveApplicationEvent>[0], { to: string }>,
+	message: string,
+): Promise<void> {
+	if (moving_id.value || detail_busy.value) return;
+	moving_id.value = application.id;
+	const find_card = () => board.value?.querySelector<HTMLElement>(`[data-app-id="${CSS.escape(application.id)}"]`);
+	const source = find_card();
+	const from_actions = Boolean(actions_dialog.value?.open);
+	const restore_focus = from_actions || source?.contains(document.activeElement);
+	const start = source?.getBoundingClientRect();
+	try {
+		if (!(await save_event(event, message))) return;
+		if (from_actions) actions_dialog.value?.close();
+		selected_stages.value[application.id + '-detail-correction'] = '';
+		if (application.status === event.to) return;
+		// Keep the changed card visible when the board is filtered.
+		if (stage_filter.value) stage_filter.value = event.to;
+		const target_index = stage_applications.value.get(event.to)?.findIndex(item => item.id === application.id) ?? -1;
+		if (target_index >= preview_limit) expanded_stages.value.add(event.to);
+		const updated = state.value?.apps.find(item => item.id === application.id);
+		if (event.type === 'transition' && updated?.undoStage === application.status) undo_application.value = updated;
+		await nextTick();
+		const card = find_card();
+		if (!card || detail_dialog.value?.open) return;
+		card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+		if (restore_focus && document.activeElement === document.body) card.focus({ preventScroll: true });
+		if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+		const end = card.getBoundingClientRect();
+		// Bound the travel distance when the destination was outside the viewport.
+		const offset_x = start ? Math.max(-96, Math.min(96, start.left - end.left)) : 0;
+		const offset_y = start ? Math.max(-48, Math.min(48, start.top - end.top)) : 0;
+		card.animate([
+			{ translate: `${offset_x}px ${offset_y}px`, opacity: 0.55 },
+			{ translate: '0 0', opacity: 1 },
+		], { duration: 240, easing: 'cubic-bezier(0.2, 0.75, 0.25, 1)' });
+		card.animate([
+			{ outline: '2px solid var(--stage-accent)', outlineOffset: '-2px' },
+			{ outline: '2px solid transparent', outlineOffset: '-2px' },
+		], { duration: 650, easing: 'ease-out' });
+	} finally {
+		moving_id.value = '';
 	}
 }
 
 async function move_application(application: ApplicationRecord, target: string): Promise<void> {
-	moving_id.value = application.id;
-	await save_event({ type: 'transition', appId: application.id, to: target }, `已更新为「${label(target)}」`);
-	selected_stages.value[application.id] = '';
-	moving_id.value = '';
+	await change_stage(application, { type: 'transition', appId: application.id, to: target }, `已更新为「${label(target)}」`);
 }
 
 async function correct_stage(application: ApplicationRecord, target: string, undo = false): Promise<void> {
-	moving_id.value = application.id;
-	await save_event({ type: 'stageCorrection', appId: application.id, to: target, stageVersion: application.stageVersion ?? 0, undo }, undo ? `已撤销，回到「${label(target)}」` : `已更正为「${label(target)}」`);
-	moving_id.value = '';
+	await change_stage(application, { type: 'stageCorrection', appId: application.id, to: target, stageVersion: application.stageVersion ?? 0, undo }, undo ? `已撤销，回到「${label(target)}」` : `已更正为「${label(target)}」`);
 }
 
-async function submit_selected_stage(application: ApplicationRecord, target: string): Promise<void> {
-	if (!target) {
-		feedback.value = '先选择要移动到的阶段';
-		return;
+async function open_actions(application: ApplicationRecord): Promise<void> {
+	actions_application.value = application;
+	correction_target.value = '';
+	feedback.value = '';
+	await nextTick();
+	actions_dialog.value?.showModal();
+}
+
+async function change_deleted(
+	application: Pick<ApplicationRecord, 'id' | 'company' | 'title' | 'status' | 'stageVersion'>,
+	restore: boolean,
+): Promise<void> {
+	if (moving_id.value || detail_busy.value) return;
+	if (!restore && !window.confirm(`删除「${application.company}」的「${application.title}」？可从最近删除恢复。`)) return;
+	moving_id.value = application.id;
+	try {
+		const saved = await save_event(
+			{ type: restore ? 'applicationRestore' : 'applicationDelete', appId: application.id, stageVersion: application.stageVersion ?? 0 },
+			restore ? `已恢复到「${label(application.status)}」` : '投递已删除',
+		);
+		if (!saved) return;
+		undo_deleted_id.value = restore ? '' : application.id; // 立即撤销只对应本次删除。
+		if (!restore) {
+			actions_dialog.value?.close();
+			if (stage_filter.value && !ordered_stages.value.includes(stage_filter.value)) stage_filter.value = '';
+			await nextTick();
+			document.getElementById('board-recently-deleted')?.focus();
+			return;
+		}
+		show_deleted.value = false;
+		if (stage_filter.value) stage_filter.value = application.status;
+		expanded_stages.value.add(application.status);
+		await nextTick();
+		const card = board.value?.querySelector<HTMLElement>(`[data-app-id="${CSS.escape(application.id)}"]`);
+		card?.focus({ preventScroll: true });
+		card?.scrollIntoView({ block: 'nearest' });
+	} finally {
+		moving_id.value = '';
 	}
-	await move_application(application, target);
 }
 
 async function open_details(application: ApplicationRecord): Promise<void> {
@@ -201,8 +297,14 @@ watch(selected_application, async (application) => {
 	due_date.value = application.due ?? '';
 });
 
-onMounted(() => void refresh());
-onUnmounted(() => request_controller.abort());
+onMounted(() => {
+	window.addEventListener('scroll', update_active_stage, { passive: true });
+	void refresh();
+});
+onUnmounted(() => {
+	window.removeEventListener('scroll', update_active_stage);
+	request_controller.abort();
+});
 </script>
 
 <template>
@@ -213,13 +315,48 @@ onUnmounted(() => request_controller.abort());
 		<button class="btn primary" type="button" @click="refresh">重试</button>
 	</section>
 	<template v-else-if="state">
-		<p v-if="feedback" class="health" role="status">{{ feedback }}</p>
-		<div class="board">
-			<section v-for="status in ordered_stages" :key="status" class="col" :data-status="status" :data-columns="column_count(status)">
-				<header class="col-head"><span>{{ label(status) }}</span><span class="count">{{ stage_applications.get(status)?.length ?? 0 }}</span></header>
-				<div class="col-body" :data-columns="column_count(status)">
-					<div v-if="!stage_applications.get(status)?.length" class="empty">空</div>
-					<article v-for="application in visible_applications(status)" :key="application.id" class="card" tabindex="0" @click="open_details(application)" @keydown.enter.prevent="open_details(application)" @keydown.space.prevent="open_details(application)">
+		<div class="board-filter board-navigation">
+			<label for="board-stage-filter">招聘阶段</label>
+			<select id="board-stage-filter" v-model="stage_filter" class="select-inline" :disabled="Boolean(moving_id)">
+				<option value="">全部阶段（{{ state.apps.length }}）</option>
+				<option v-for="status in ordered_stages" :key="status" :value="status">{{ label(status) }}（{{ stage_applications.get(status)?.length ?? 0 }}）</option>
+			</select>
+			<button id="board-recently-deleted" class="btn ghost" type="button" :aria-expanded="show_deleted" aria-controls="board-deleted-list" @click="show_deleted = !show_deleted">最近删除（{{ recently_deleted.length }}）</button>
+			<nav v-if="!stage_filter" class="board-jump" aria-label="定位招聘阶段">
+				<button v-for="status in ordered_stages" :key="status" type="button" class="board-jump-item" :aria-current="active_stage === status ? 'location' : undefined" @click="locate_stage(status)">
+					{{ label(status) }} <span>{{ stage_applications.get(status)?.length ?? 0 }}</span>
+				</button>
+			</nav>
+		</div>
+		<div v-if="feedback" class="board-feedback">
+			<span role="status">{{ feedback }}</span>
+			<button v-if="undo_application?.undoStage" class="btn ghost" type="button" :disabled="Boolean(moving_id)" @click="correct_stage(undo_application, undo_application.undoStage, true)">撤销</button>
+			<button v-for="item in recently_deleted.filter(entry => entry.id === undo_deleted_id)" :key="item.id" class="btn ghost" type="button" :disabled="Boolean(moving_id)" @click="change_deleted(item, true)">撤销删除</button>
+		</div>
+		<section v-show="show_deleted" id="board-deleted-list" class="section" aria-labelledby="board-deleted-title">
+			<h2 id="board-deleted-title" class="section-head">最近删除</h2>
+			<p v-if="!recently_deleted.length">暂无删除记录</p>
+			<ul v-else>
+				<li v-for="item in recently_deleted" :key="item.id" class="row">
+					<span class="who"><b>{{ item.company }}</b><span>{{ item.title }} · {{ label(item.status) }}</span></span>
+					<button class="btn" type="button" :aria-label="`恢复${item.company}的投递`" :disabled="Boolean(moving_id)" @click="change_deleted(item, true)">恢复</button>
+				</li>
+			</ul>
+		</section>
+		<div ref="board" class="board board-stacked">
+			<section v-for="status in visible_stages" :id="`board-stage-${status}`" :key="status" class="col" :data-status="status" :aria-labelledby="`board-stage-label-${status}`" tabindex="-1">
+				<header class="col-head">
+					<h2 :id="`board-stage-label-${status}`">{{ label(status) }}</h2>
+					<span class="count">{{ stage_applications.get(status)?.length ?? 0 }}</span>
+					<button v-if="!stage_filter && (!(stage_applications.get(status)?.length) || (stage_applications.get(status)?.length ?? 0) > preview_limit)" class="btn ghost board-expand" type="button" :aria-expanded="show_all(status)" :aria-controls="`board-stage-body-${status}`" @click="show_all(status) ? expanded_stages.delete(status) : expanded_stages.add(status)">
+						{{ show_all(status) ? '收起' : stage_applications.get(status)?.length ? `展开全部 ${stage_applications.get(status)?.length} 条` : '展开' }}
+					</button>
+				</header>
+				<div v-if="stage_applications.get(status)?.length || show_all(status)" :id="`board-stage-body-${status}`" class="col-body">
+					<div v-if="!stage_applications.get(status)?.length" class="empty">该阶段暂无记录</div>
+					<template v-for="(application, index) in stage_applications.get(status)?.slice(0, show_all(status) ? undefined : preview_limit)" :key="application.id">
+					<p v-if="status === 'applied' && date_heading(stage_applications.get(status) ?? [], index)" class="board-day">{{ date_heading(stage_applications.get(status) ?? [], index) }}</p>
+					<article class="card" :data-app-id="application.id" tabindex="0" @click="open_details(application)" @keydown.enter.self.prevent="open_details(application)" @keydown.space.self.prevent="open_details(application)">
 						<div class="top"><span class="avatar" aria-hidden="true">{{ application.company.slice(0, 1) }}</span><h3>{{ application.company }}</h3><span v-if="safe_url(application.url)" class="link-dot" title="有链接">链</span></div>
 						<div class="sub">{{ application.title }}</div>
 						<div class="meta">
@@ -228,24 +365,41 @@ onUnmounted(() => request_controller.abort());
 							<span v-if="application.appliedAt" class="pill">投 {{ format_date(application.appliedAt) }}</span>
 							<span v-if="application.rounds" class="pill warn">已记 {{ application.rounds }} 个面试环节</span>
 						</div>
-						<div class="acts" @click.stop>
-							<button v-if="application.undoStage" class="mini ghost" type="button" :disabled="moving_id === application.id" @click="correct_stage(application, application.undoStage, true)">撤销到{{ label(application.undoStage) }}</button>
-							<select v-if="application.correctionStages?.length" v-model="selected_stages[application.id + '-correction']" class="select-inline board-stage-select" :aria-label="`更正${application.company}的阶段`"><option value="">更正阶段…</option><option v-for="target in application.correctionStages" :key="target" :value="target">{{ label(target) }}</option></select>
-							<button v-if="selected_stages[application.id + '-correction']" class="mini ghost" type="button" :disabled="moving_id === application.id" @click="correct_stage(application, selected_stages[application.id + '-correction'])">更正</button>
-							<button v-for="target in quick_actions(application)" :key="target" class="mini" :class="{ danger: target === 'rejected' || target === 'withdrawn' }" :disabled="moving_id === application.id" type="button" @click="move_application(application, target)">{{ application.status === 'archived' ? restore_label(target) : label(target) }}</button>
-							<div v-if="extra_actions(application).length" class="board-stage-move">
-								<select v-model="selected_stages[application.id]" class="select-inline board-stage-select" :aria-label="`为${application.company}选择阶段`" :disabled="moving_id === application.id">
-									<option value="">其他阶段…</option>
-									<option v-for="target in extra_actions(application)" :key="target" :value="target">{{ label(target) }}</option>
-								</select>
-								<button class="mini" type="button" :disabled="moving_id === application.id" @click="submit_selected_stage(application, selected_stages[application.id] ?? '')">移动</button>
-							</div>
+						<div class="card-stage-actions" @click.stop>
+							<button v-for="target in [primary_action(application)].filter((stage): stage is string => Boolean(stage))" :key="target" class="btn" type="button" :disabled="Boolean(moving_id)" @click="move_application(application, target)">{{ application.status === 'archived' ? restore_label(target) : `推进到${label(target)}` }}</button>
+							<button class="btn ghost" type="button" aria-haspopup="dialog" :aria-label="`${application.company}的更多操作`" :disabled="Boolean(moving_id)" @click="open_actions(application)">更多操作</button>
 						</div>
 					</article>
-					<button v-if="status !== 'applied' && (stage_applications.get(status)?.length ?? 0) > 5" class="col-more" type="button" @click="toggle_stage(status)">{{ expanded_stages.has(status) ? '收起' : `还有 ${(stage_applications.get(status)?.length ?? 0) - 5} 条` }}</button>
+					</template>
 				</div>
 			</section>
 		</div>
+		<dialog ref="actions_dialog" class="stage-detail-dialog" aria-labelledby="stage-actions-title" @cancel="moving_id && $event.preventDefault()" @close="actions_application = null">
+			<template v-if="actions_application">
+				<div class="detail-head">
+					<div><h2 id="stage-actions-title">更多操作</h2><p>{{ actions_application.company }} · {{ label(actions_application.status) }}</p></div>
+					<button class="icon-btn" type="button" aria-label="关闭更多操作" autofocus :disabled="Boolean(moving_id)" @click="actions_dialog?.close()">×</button>
+				</div>
+				<div class="stage-action-list">
+					<button v-if="actions_application.undoStage" class="btn" type="button" :disabled="Boolean(moving_id)" @click="correct_stage(actions_application, actions_application.undoStage, true)">撤销到{{ label(actions_application.undoStage) }}</button>
+					<button v-for="target in extra_actions(actions_application)" :key="target" class="btn" type="button" :disabled="Boolean(moving_id)" @click="move_application(actions_application, target)">{{ target === 'archived' ? '归档' : `移动到${label(target)}` }}</button>
+				</div>
+				<form v-if="actions_application.correctionStages?.length" class="detail-form stage-correction-form" @submit.prevent="correction_target && correct_stage(actions_application, correction_target)">
+					<label for="card-stage-correction">更正招聘阶段</label>
+					<div>
+						<select id="card-stage-correction" v-model="correction_target" class="select-inline" :disabled="Boolean(moving_id)">
+							<option value="">选择目标阶段</option>
+							<option v-for="target in actions_application.correctionStages" :key="target" :value="target">{{ label(target) }}</option>
+						</select>
+						<button class="btn primary" type="submit" :disabled="!correction_target || Boolean(moving_id)">保存更正</button>
+					</div>
+				</form>
+				<p v-if="feedback" class="health" role="status">{{ feedback }}</p>
+				<div class="application-delete-action">
+					<button class="btn" type="button" :disabled="Boolean(moving_id)" @click="change_deleted(actions_application, false)">删除这条投递</button>
+				</div>
+			</template>
+		</dialog>
 		<dialog ref="detail_dialog" class="stage-detail-dialog" @click.self="close_details" @close="selected_application = null">
 			<template v-if="selected_application">
 				<div class="detail-head"><div><p class="eyebrow">{{ label(selected_application.status) }}</p><h2>{{ selected_application.company }}</h2><p>{{ selected_application.title }}</p></div><button class="icon-btn" type="button" aria-label="关闭详情" @click="close_details">×</button></div>

@@ -75,11 +75,12 @@ function killPort(port) {
 
 test('open：检测到服务已在跑时，直接成功退出并打印地址', async () => {
   const { dir, cleanup } = tempData();
-  // 一个假的「已在运行」服务：只要 /api/state 返回 200
+  // 新旧后台都能探活，但只有兼容服务可以复用。
+  let compatible=false;
   const server = createServer((req, res) => {
-    if (req.url === '/api/state') {
+    if (req.url === '/api/ping') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end('{"ok":true}');
+      res.end(JSON.stringify({ok:true,applicationTrash:compatible}));
       return;
     }
     res.writeHead(404).end();
@@ -88,6 +89,11 @@ test('open：检测到服务已在跑时，直接成功退出并打印地址', a
   try {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const port = server.address().port;
+
+    const outdated=await runCli(['open','--port',String(port)],{JOBDESK_DATA:dir,JOBDESK_NO_BROWSER:'1'});
+    assert.equal(outdated.code,1);
+    assert.match(outdated.stderr,/后台版本过旧/);
+    compatible=true;
 
     const result = await runCli(['open', '--port', String(port)], { JOBDESK_DATA: dir, JOBDESK_NO_BROWSER: '1' });
 

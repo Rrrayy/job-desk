@@ -10,7 +10,7 @@
  * 缓存版本号：改了 shell 文件就 bump 一次，旧缓存会被清掉。
  */
 
-const VERSION = 'v3.4.2'; // 升级时刷新浏览器中的应用文件。
+const VERSION = 'v3.4.3-today-jobs'; // 刷新已安装工作台的首页资源。
 const SHELL_CACHE = `jobdesk-shell-${VERSION}`;
 const SHELL_FILES = ['/', '/index.html', '/funnel', '/app.js', '/styles.css', '/icon.svg', '/manifest.webmanifest'];
 

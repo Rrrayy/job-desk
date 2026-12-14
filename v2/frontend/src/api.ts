@@ -9,7 +9,7 @@ export async function loadApplicationState(signal?: AbortSignal): Promise<Applic
 }
 
 export async function saveApplicationEvent(
-	event: { type: 'transition'; appId: string; to: string } | { type: 'stageCorrection'; appId: string; to: string; stageVersion: number; undo?: boolean } | { type: 'note'; appId: string; data: { text: string } } | { type: 'schedule'; appId: string; data: { at: string } },
+	event: { type: 'transition'; appId: string; to: string } | { type: 'stageCorrection'; appId: string; to: string; stageVersion: number; undo?: boolean } | { type: 'applicationDelete' | 'applicationRestore'; appId: string; stageVersion: number } | { type: 'note'; appId: string; data: { text: string } } | { type: 'schedule'; appId: string; data: { at: string } },
 	signal?: AbortSignal,
 ): Promise<ApplicationState> {
 	const response = await fetch('/api/events', {

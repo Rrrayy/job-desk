@@ -593,10 +593,12 @@ function cmdCheck() {
 /** 探测服务是否已经在跑（跑着就只开浏览器，不重复起进程）。 */
 async function probeServer(url) {
   try {
-    const res = await fetch(`${url}/api/state`, { signal: AbortSignal.timeout(1200) });
-    return res.ok;
+    const res=await fetch(`${url}/api/ping`,{signal:AbortSignal.timeout(1200),redirect:'error'}); // 检查后台支持的功能。
+    const ping=res.ok?await res.json():null; // 旧版探活响应仍可识别。
+    if(ping?.ok!==true) return 'unavailable';
+    return ping.applicationTrash===true?'ready':'outdated';
   } catch {
-    return false;
+    return 'unavailable';
   }
 }
 
@@ -822,7 +824,15 @@ async function cmdOpen({ flags }) {
   const port = Number(flags.port ?? process.env.JOBDESK_PORT ?? 5178);
   const url = `http://127.0.0.1:${port}`;
 
-  if (await probeServer(url)) {
+  const running=await probeServer(url); // 先判断能否复用已运行的后台。
+  if(running==='outdated'){
+    const message='当前端口上的 Job Desk 后台版本过旧。请退出旧后台，再重新打开求职工作台。';
+    console.error(red(message));
+    if(process.env.JOBDESK_NO_BROWSER!=='1') await notifyUser(message);
+    process.exitCode=1;
+    return;
+  }
+  if(running==='ready'){
     console.log(dim(`已在运行：${url}`));
     await openInBrowser(url);
     return;
@@ -862,7 +872,7 @@ async function cmdOpen({ flags }) {
   // 等到端口真的应答再开浏览器，否则会打开一个「无法访问」的页面
   for (let attempt = 0; attempt < 40; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 200));
-    if (await probeServer(url)) {
+    if ((await probeServer(url))==='ready') {
       await openInBrowser(url);
       return;
     }

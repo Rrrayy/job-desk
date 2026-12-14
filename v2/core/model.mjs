@@ -186,6 +186,17 @@ export function foldDetailed(events) {
     const app = apps.get(ev.appId);
     if (!app) continue;
 
+	if(ev.type==='applicationDelete'||ev.type==='applicationRestore'){
+		if(ev.stageVersion!==app.stageVersion) continue; // 只接受与当前记录版本一致的操作。
+		if((ev.type==='applicationRestore')!==Boolean(app.deletedAt)) continue; // 已删除记录才能恢复。
+		if(ev.type==='applicationDelete') app.deletedAt=ev.at; // 保留招聘阶段和关联资料。
+		else delete app.deletedAt; // 按原阶段重新显示记录。
+		app.stageVersion+=1; // 旧窗口不能重复删除或恢复。
+		app.lastEventAt=ev.at; // 保留事件的时间顺序。
+		continue;
+	}
+	if(app.deletedAt) continue; // 删除期间冻结投递事件。
+
 		if(ev.type==='resumeSnapshot'&&ev.data?.id){
 			app.resumeSnapshots??=[]; // 旧投递在没有快照时保持原结构。
 			app.resumeSnapshots.push({id:ev.data.id,title:ev.data.title,at:ev.at,...(ev.data.resumeId?{resumeId:ev.data.resumeId,revision:ev.data.revision}:{})}); // 保留对应的草稿版本供核对。
@@ -248,7 +259,8 @@ export function foldDetailed(events) {
 	if(canCorrectStage(app,previous_stage)) app.undoStage=previous_stage; // 没有可撤销的阶段时隐藏入口。
 	app.correctionStages=pipeline_stages.filter((target)=>canCorrectStage(app,target)); // 统一向两个看板提供更正选项。
   }
-  return { apps: [...apps.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)), skipped };
+  const ordered=[...apps.values()].sort((a,b)=>a.createdAt<b.createdAt?1:-1); // 保持现有列表顺序。
+  return {apps:ordered.filter(app=>!app.deletedAt),deleted:ordered.filter(app=>app.deletedAt),skipped}; // 正常列表与回收区各取所需记录。
 }
 
 /** 不变量自检：任何时刻都该成立，测试里逐条压。 */

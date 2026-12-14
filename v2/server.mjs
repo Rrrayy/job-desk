@@ -35,7 +35,7 @@ import { extractPdfText } from './core/pdf-text.mjs'; // 检查正式打印结�
 import { findLayout, isKnownLayout, RESUME_LAYOUTS } from './core/resume-layouts.mjs'; // 复用版式清单与别名。
 import { createBundle, inspectBundle, restoreBundle } from './core/bundle.mjs';
 import { applyProfileEdits, editableProfile, isTemplate, profileToText } from './core/profile.mjs';
-import { fold, canCorrectStage, canTransition, isKnownStatus, matchLeadApplication, LABEL, STATES, nextStates, checkInvariants } from './core/model.mjs';
+import { fold, foldDetailed, canCorrectStage, canTransition, isKnownStatus, matchLeadApplication, LABEL, STATES, nextStates, checkInvariants } from './core/model.mjs';
 import { snapshot } from './core/views.mjs';
 import { buildDigest } from './core/digest.mjs';
 import { describeHealth, readHealth, summarizeHealth } from './store/health.mjs';
@@ -254,7 +254,7 @@ function localDay(date) {
 
 export function buildState(logFile, silenceDays = 7) {
   const { events, bad, unknown } = readEvents(logFile);
-  const apps = fold(events);
+  const {apps,deleted}=foldDetailed(events); // 共享正常列表和最近删除的同一份事件快照。
   const data = snapshot(events, apps, { now: new Date().toISOString(), silenceDays });
   const todos = foldTodos(events);
   const today = localDay(new Date());
@@ -277,6 +277,7 @@ export function buildState(logFile, silenceDays = 7) {
 
   return {
     ...data,
+    deletedApplications:deleted.map(({id,company,title,status,stageVersion,deletedAt})=>({id,company,title,status,stageVersion,deletedAt})).sort((left,right)=>right.deletedAt.localeCompare(left.deletedAt)), // 仅返回恢复列表需要的字段。
     bad,
     history,
     unknown: unknown ?? 0,
@@ -548,7 +549,7 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
       if (req.method === 'GET' && url.pathname === '/api/ping') {
         // 最轻的探活：不读事件、不读岗位池，只证明「服务活着」。
         // 前端靠它判断「服务是不是刚重启过」，然后自动把数据重新拉一遍。
-        json(res, 200, { ok: true, at: new Date().toISOString() });
+        json(res, 200, { ok: true, at: new Date().toISOString(), applicationTrash: true });
         return;
       }
 
@@ -1523,7 +1524,7 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
           json(res, 400, { error });
           return;
         }
-        if(body.type==='stageCorrection'){
+        if(['stageCorrection','applicationDelete','applicationRestore'].includes(body.type)){
           // 更正事件必须排在已有事件的**严格之后**。transition 仍接受客户端 at
           // （兼容既有行为，包括未来时间），所以「服务器当前时间」并不天然更晚：
           // 若直接写 now，日志按 at 排序后更正会落在未来事件之前，fold 直接忽略它，
@@ -1676,7 +1677,7 @@ export function validateEvent(body, logFile) {
     if (!company || !title) return '公司名和岗位名不能都空';
     if (!body.appId) return 'capture 需要 appId';
     const { events } = readEvents(logFile);
-    if (fold(events).some((app) => app.id === body.appId)) return `appId 已存在：${body.appId}`;
+    if (events.some((event)=>event.type==='capture'&&event.appId===body.appId)) return `appId 已存在：${body.appId}`; // 删除后仍保留原 ID。
     return null;
   }
   if (body.type === 'transition') {
@@ -1688,6 +1689,12 @@ export function validateEvent(body, logFile) {
     if (!canTransition(app.status, body.to, app.restoreStatus)) return `不允许 ${app.status} → ${body.to}`;
     return null;
   }
+  if(body.type==='applicationDelete'||body.type==='applicationRestore'){
+	const {apps,deleted}=foldDetailed(readEvents(logFile).events); // 按操作查找对应的记录。
+	const app=(body.type==='applicationDelete'?apps:deleted).find(item=>item.id===body.appId); // 限制操作状态。
+	if(!app||app.stageVersion!==body.stageVersion) return '投递记录已变更，请刷新后再试';
+	return null;
+  }
   if(body.type==='stageCorrection'){
 	const app=fold(readEvents(logFile).events).find((item)=>item.id===body.appId); // 使用写入前的最新状态。
 	if(!app) return '找不到这条投递';
@@ -1697,6 +1704,7 @@ export function validateEvent(body, logFile) {
   }
   if (body.type === 'note') {
     if (!body.appId || !String(body.data?.text ?? '').trim()) return 'note 需要 appId 和内容';
+    if(foldDetailed(readEvents(logFile).events).deleted.some(app=>app.id===body.appId)) return '这条投递已删除'; // 拒绝旧窗口写入。
     return null;
   }
   if (body.type === 'schedule') {

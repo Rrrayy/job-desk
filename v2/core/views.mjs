@@ -53,7 +53,7 @@ export function followUpScript(app, nowIso) {
  * 今天要干什么。三类，按紧迫度排：
  * 1. 快到期的（due 在 N 天内）
  * 2. 面试中的（默认 2 天内该跟进）
- * 3. 沉默的（投出去 >= N 天没动静）
+ * 3. 已投后暂无进展（仍在已投阶段，最近活动 >= N 天）
  *
  * 每条都自带 `script`（话术草稿），网页和 CLI 直接拿去用，不各拼一遍。
  *
@@ -85,8 +85,8 @@ export function todayView(apps, { now, silenceDays = 7, dueWithin = 3 }) {
       continue;
     }
 
-    if (app.status === 'applied' || app.status === 'screening') {
-      const quiet = daysBetween(app.appliedAt || app.lastEventAt, now);
+    if (app.status === 'applied') {
+      const quiet = daysBetween(app.lastEventAt || app.appliedAt, now); // 已推进的招聘阶段按最近活动重新计时。
       if (quiet >= silenceDays) silence.push({ ...app, quiet, script: followUpScript(app, now) });
     }
   }
@@ -118,11 +118,11 @@ export function funnel(apps) {
   };
 }
 
-/** 沉默总览：已投出去但 N 天没动静的。 */
+/** 沉默总览：已投阶段连续 N 天没有状态或跟进活动。 */
 export function silenceList(apps, { now, silenceDays = 7 }) {
   return apps
-    .filter((a) => a.status === 'applied' || a.status === 'screening')
-    .map((a) => ({ ...a, quiet: daysBetween(a.appliedAt || a.lastEventAt, now) }))
+    .filter((a) => a.status === 'applied')
+    .map((a) => ({ ...a, quiet: daysBetween(a.lastEventAt || a.appliedAt, now) }))
     .filter((a) => a.quiet >= silenceDays)
     .sort((a, b) => b.quiet - a.quiet);
 }

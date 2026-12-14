@@ -2,7 +2,7 @@
 
 **求职管线：把投递当事件流管。** 本地优先保存数据，CLI 与 API 共用核心业务规则。
 
-当前发行版为 **v3.4.3**，提供 Windows x64 便携版和 Ubuntu 24.04 安装包。下载与变更说明见 [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest)。
+当前发行版为 **v3.4.3**（Git 标签 `v3.4.3`），提供 Windows x64 便携版与 Ubuntu 24.04 amd64 安装包。下载与变更说明见 [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest)，本版发布说明见 [docs/RELEASE-v3.4.3.md](docs/RELEASE-v3.4.3.md)。
 
 ```bash
 npm ci                         # Vue 前端开发与构建需要安装项目依赖
@@ -15,7 +15,29 @@ npm start                      # 打开 http://127.0.0.1:5178
 
 > 位置：`job-desk/v2/`。旧的 React 单文件 SPA（v1）已从当前分支移除，代码在 `v1.0.0` 标签里（`git checkout v1.0.0 -- app`）。
 
+## 下载与升级
+
+- **下载**：从 [GitHub Releases（Latest）](https://github.com/Rrrayy/job-desk/releases/latest) 获取 v3.4.3 资产。Windows x64 便携版 `jobdesk-3.4.3-win-x64.zip` 解压即用，用解压目录里的 `求职工作台.cmd` 或原有桌面快捷方式打开；Ubuntu 24.04 amd64 安装 `jobdesk_3.4.3_amd64.deb`。
+- **升级前先退出旧后台**：若启动器发现端口上仍运行旧版 Job Desk 后台，会提示「当前端口上的 Job Desk 后台版本过旧。请退出旧后台，再重新打开求职工作台。」并按失败退出，不会静默打开旧页面。按提示退出后重新打开即可。
+- **数据目录不要删**：升级不需要迁移数据，默认目录 `v2/data`，也可用 `JOBDESK_DATA` 指定；投递、简历和待办记录都留在原目录里。
+
 ---
+
+## 界面预览
+
+以下截图均使用**虚构示例数据**，只展示界面结构，不是真实投递记录：
+
+**今天页**：页首概览、最近投递动态与岗位建议。
+
+![今天页：页首概览、最近投递动态与岗位建议](../docs/screenshots/today.png)
+
+**投递看板**：纵向阶段分组，支持按阶段筛选与快速定位。
+
+![投递看板：纵向阶段分组与快速定位](../docs/screenshots/board.png)
+
+**投递操作**：「更多操作」里的删除入口，以及看板顶部的「最近删除」。
+
+![投递操作：删除这条投递与最近删除入口](../docs/screenshots/application.png)
 
 ## 为什么是事件流
 
@@ -38,7 +60,7 @@ v2 只存三样：**发生了什么**（事件）、**什么时候**（时间戳
 ## 用法
 
 ```bash
-node bin/jobdesk.mjs add --company 字节跳动 --title "后端开发实习生" --city 上海 --channel 内推
+node bin/jobdesk.mjs add --company 示例甲 --title "后端开发实习生" --city 上海 --channel 内推
 node bin/jobdesk.mjs move <id> shortlisted
 node bin/jobdesk.mjs move <id> applied --note "官网投的，v3 简历"
 node bin/jobdesk.mjs move <id> interview_1
@@ -48,6 +70,8 @@ node bin/jobdesk.mjs list
 ```
 
 看板支持笔试/测评、AI 面、一面、二面、三面、HR 面、Offer、已挂和放弃等阶段。常规流程可以逐步推进，也能按岗位实际流程直接选择后续阶段。投递看板和漏斗已迁入 Vue 页面，其余工作台页面继续按路线逐步迁移。
+
+想先看界面可以运行 `node bin/jobdesk.mjs demo`：演示公司、岗位和简历全部虚构，写入独立的 `demo-data/` 目录，不会碰真实的 `data/`；本页示例中的公司名同样是虚构占位。
 
 ```bash
 node bin/jobdesk.mjs today      # 该干什么：快到点 / 该跟进 / 沉默
@@ -240,14 +264,14 @@ node bin/jobdesk.mjs mcp        # stdio，JSON-RPC 2.0
 
 非法迁移在**数据层**被拒绝（CLI 与网页走同一个校验），不靠按钮隐藏。
 
-### 阶段撤销、更正与归档恢复（v3.4.3）
+### 今天页与看板（v3.4.3）
 
-- **撤销**：误推进后回到真实上一阶段；上一阶段由事件轨迹推导，不需要人工猜。
-- **更正**：需要回到更早阶段时手动更正，面试轮次随之重算。
-- **归档恢复**：归档卡片只显示「恢复到归档前阶段」，恢复不会重复累计面试轮次。
+- **今天页**：新增「最近投递动态」与「岗位建议」。前者按最近记录时间列出投递，点开直达详情；后者只推荐来源近期完整抓取、有职位描述且尚未记录的岗位，最多三条。进行中的投递数和今天需要关注的事在页首概览。
+- **看板**：改为纵向阶段分组，支持按阶段筛选与快速定位；卡片突出下一步操作，推进或撤销后给出明确反馈，并回到变动的卡片。
+- **投递删除与恢复**：Vue 看板可删除投递，并在「最近删除」入口恢复到删除前的阶段；删除期间冻结投递事件，误删可立即撤销。投递日期、备注与简历快照保留。
+- **阶段撤销、更正与归档恢复**：误推进后回到事件轨迹推导的上一阶段；需要更早阶段时手动更正并重算面试轮次；归档卡片只显示「恢复到归档前阶段」，恢复不重复累计轮次。
 
-旧版网页与 Vue 看板都支持这三个操作。投递日期、备注与简历快照在这些操作中保持不变；
-`stageVersion` 防止旧页面用过期状态覆盖新数据。
+阶段撤销、更正与归档恢复在旧版网页与 Vue 看板均可用，删除与恢复入口在 Vue 看板。这些操作都不改写投递日期、备注与简历快照，`stageVersion` 防止旧页面用过期状态覆盖新数据。桌面入口若发现端口上仍有旧后台，会提示先退出再重新打开。
 
 ## 日历与跟进
 
@@ -310,7 +334,7 @@ core/resume-store.mjs      本地档案、原文与版本保存
 `./data/events.jsonl`（`JOBDESK_DATA` 可改目录）。一行一个事件：
 
 ```json
-{"at":"2026-12-03T13:00:00.000Z","type":"capture","appId":"a_x1","data":{"company":"字节跳动","title":"后端开发实习生"}}
+{"at":"2026-12-03T13:00:00.000Z","type":"capture","appId":"a_x1","data":{"company":"示例甲","title":"后端开发实习生"}}
 {"at":"2026-12-03T13:05:00.000Z","type":"transition","appId":"a_x1","from":"inbox","to":"applied"}
 ```
 
@@ -320,10 +344,10 @@ core/resume-store.mjs      本地档案、原文与版本保存
 
 ```bash
 npm test       # node --test "test/*.test.mjs"
-npm run verify # 秘密扫描 + Vue 类型检查 + 595 项测试 + MCP 12/12
+npm run verify # 秘密扫描 + Vue 类型检查 + 602 项测试 + MCP 12/12
 ```
 
-**595 项**，分布在 54 个 `test/*.test.mjs` 文件中，覆盖：状态机完整性、非法迁移、
+**602 项**，分布在 54 个 `test/*.test.mjs` 文件中，覆盖：状态机完整性、非法迁移、
 appliedAt 的产生条件与不可覆盖性、事件乱序、缺字段容错、悬空事件、沉默天数、漏斗口径；
 简历侧另有 12 个方向的结构唯一性（章节顺序 / 结构签名 / terms 重合度）、
 48 个「方向 × 版式」组合的缩略图渲染与确定性、三个模板库端点的状态码与**零写盘**、

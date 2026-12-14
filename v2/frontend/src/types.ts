@@ -37,6 +37,7 @@ export interface ApplicationHistoryEvent {
 }
 
 export interface ApplicationState {
+	deletedApplications?: Array<Pick<ApplicationRecord, 'id' | 'company' | 'title' | 'status' | 'stageVersion'> & { deletedAt: string }>;
 	apps: ApplicationRecord[];
 	history: Record<string, ApplicationHistoryEvent[]>;
 	funnel: FunnelStats;

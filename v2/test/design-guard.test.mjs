@@ -52,12 +52,30 @@ test('弹窗要有 overscroll-behavior，避免滚动穿透', () => {
   assert.match(css, /dialog[\s\S]{0,400}overscroll-behavior/, '弹窗滚动到底不该带着整页滚');
 });
 
-test('主题色与纸面一致（否则应用窗口标题栏突兀）', () => {
+test('应用主题色与中性工作区背景保持一致', () => {
   const html = read('index.html');
   assert.match(html, /name="theme-color"/);
   const manifest = JSON.parse(read('manifest.webmanifest'));
-  assert.equal(manifest.theme_color.toLowerCase(), '#fbfaf7');
-  assert.equal(manifest.background_color.toLowerCase(), '#fbfaf7');
+  assert.equal(manifest.theme_color.toLowerCase(), '#f7f8f5');
+  assert.equal(manifest.background_color.toLowerCase(), '#f7f8f5');
+});
+
+test('视觉主色使用石墨与深松绿，避免回到通用蓝灰主题', () => {
+  const css = read('styles.css');
+  assert.match(css, /--paper-sunk:\s*#f7f8f5/i);
+  assert.match(css, /--ink:\s*#252b28/i);
+  assert.match(css, /--seal:\s*#176b55/i);
+  assert.match(css, /--sans:[^;]*IBM Plex Sans/);
+  assert.doesNotMatch(css, /#3559c7|#2949aa|#85a1ff|#9bb1ff/i);
+	assert.doesNotMatch(css, /#dce5e0/i);
+});
+
+test('链接导航与按钮样式清除浏览器默认下划线', () => {
+	const css = read('styles.css');
+	const nav_rule = /\.nav-item\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+	const button_rule = /\.btn\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+	assert.match(nav_rule, /text-decoration:\s*none/);
+	assert.match(button_rule, /text-decoration:\s*none/);
 });
 
 test('全局提示要能被读屏播报', () => {

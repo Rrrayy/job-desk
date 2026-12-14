@@ -22,7 +22,11 @@ if not exist "%APP%" goto missing
 
 rem let `open` only start the server
 set "JOBDESK_NO_BROWSER=1"
-"%NODE%" "%APP%" open >nul 2>&1
+"%NODE%" "%APP%" open
+if errorlevel 1 (
+  pause
+  exit /b 1
+)
 
 rem cmd opens the browser (reliable in an interactive session)
 start "" "%URL%"
