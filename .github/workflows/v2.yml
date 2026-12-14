@@ -38,6 +38,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
+      # build:ubuntu 会跑 npm run build（含 vue-tsc + vite），必须先装 devDependencies。
+      # npm ci 只读 v2/package-lock.json，安装的工具不进入运行时产物。
+      - name: 安装前端构建工具（devDependencies，运行时仍零依赖）
+        run: npm ci
       - name: Install package test tools and Chinese fonts
         run: sudo apt-get update -qq && sudo apt-get install -y desktop-file-utils fonts-noto-cjk
       - name: Build and verify installation, upgrade, PDF and data recovery
@@ -73,18 +77,23 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      # 没有 npm install —— v2 的运行时依赖是 0。这一步本来就是空的，
-      # 写出来是为了让「零依赖」变成 CI 能验证的事实，而不是 README 里的一句话。
-      - name: ① 依赖检查（必须是 0）
+      # 统一安装 devDependencies（前端构建工具），运行时依赖仍为 0。
+      # 下面的门禁会继续强制 dependencies 为空，把「零依赖」变成 CI 能验证的事实。
+      - name: 安装前端构建工具（devDependencies，运行时仍零依赖）
+        run: npm ci
+
+      - name: ① 依赖检查（运行时必须是 0）
         run: |
+          # 运行时零依赖；devDependencies 仅为前端构建工具，不进入运行时产物。
+          # npm test 本身不需要构建工具，统一安装后也能直接跑 npm run verify。
           node -e "
             const pkg = require('./package.json');
             const deps = Object.keys(pkg.dependencies || {});
             const dev = Object.keys(pkg.devDependencies || {});
             console.log('dependencies:', deps.length, deps.join(',') || '(none)');
-            console.log('devDependencies:', dev.length, dev.join(',') || '(none)');
-            if (deps.length || dev.length) {
-              console.error('v2 承诺零依赖，但 package.json 里出现了依赖。');
+            console.log('devDependencies（仅构建工具，允许存在）:', dev.length, dev.join(',') || '(none)');
+            if (deps.length) {
+              console.error('运行时零依赖被破坏：package.json 的 dependencies 必须为空。');
               process.exit(1);
             }
           "
