@@ -78,7 +78,7 @@ function todayLocalDate() {
   return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-');
 }
 
-async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null, ai = null, resume = null, review = null, templates = null, jdImport = null, fit = null, hash = '', path = '/', mine = null, mineOne = null } = {}) {
+async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null, ai = null, resume = null, review = null, templates = null, jdImport = null, fit = null, hash = '', path = '/', mine = null, mineOne = null, interviewSummary = null } = {}) {
   const dom = useDom();
   dom.location.pathname=view==='board'&&path==='/'?'/board':path; // 看板试迁后的旧版回退必须模拟直接打开自身路径。
   if (hash) dom.location.hash = hash;
@@ -101,7 +101,9 @@ async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [
 	if(path==='/api/resume/export'){
 		return {ok:true,status:200,text:async()=>'<html><body>A4</body></html>'}; // 模拟服务端生成的同源排版。
 	}
-    const body = path.includes('/api/state')
+    const body = path === '/api/interviews/summary'
+      ? (interviewSummary ?? { reviewDue: 0 })
+      : path.includes('/api/state')
       ? { ...STATE, ...state }
       : path.includes('/api/leads')
         ? (leads ?? LEADS)
@@ -338,6 +340,53 @@ test('今天页：自己记的待办要出现在待办区', async () => {
   assert.match(text, /改简历/, '今天页应显示自己记的待办');
   dom.cleanup();
 });
+
+test('首页行动中心：当天事项有直接入口，近期安排按时间展示，本周只统计已保存事件',async()=>{
+	const now=new Date().toISOString(); // 所有样本都发生在本周。
+	const today=todayLocalDate(); // 本地日历日不受 UTC 跨日影响。
+	const app={id:'action_app',company:'示例公司',title:'后端实习',status:'applied',due:today,daysLeft:0,appliedAt:now,lastEventAt:now,rounds:0,notes:[]}; // 截止日期用于今日行动清单。
+	const {root,dom}=await loadApp({
+		state:{apps:[app],history:{action_app:[
+			{at:now,type:'capture',contacted:true},
+			{at:now,type:'transition',to:'applied'},
+			{at:now,type:'transition',to:'interview_1'},
+			{at:now,type:'transition',to:'offer'},
+		]},today:{due:[app],follow:[],silence:[]},todoDigest:{
+			overdue:[{id:'todo_late',title:'补充项目经历',date:'2020-01-01',time:'',note:'',appId:app.id}],
+			today:[{id:'todo_today',title:'准备技术面试',date:today,time:'14:00',note:'带项目介绍',appId:app.id}],
+			upcoming:[{id:'todo_next',title:'二面准备',date:today,time:'16:00',note:'',appId:app.id,interviewSessionId:'session_next'}],
+		}},
+		interviewSummary:{reviewDue:2},
+	});
+	try{
+		assert.match(root.textContent,/今天有 5 件事要处理/); // 待办、截止和到期复习汇总。
+		assert.match(root.textContent,/补充项目经历/); // 逾期待办进入统一清单。
+		assert.match(root.textContent,/今天 · 14:00/); // 保留用户设置的开始时间。
+		assert.match(root.textContent,/今天截止/); // 截止日提示可直接打开岗位档案。
+		assert.match(root.textContent,/复习 2 道到期题/); // 复习行动不再单独占用一张卡片。
+		assert.match(root.textContent,/接下来 7 天/); // 近期面试与待办有独立区分。
+		assert.match(root.textContent,/打开面试准备/); // 未来面试有直达入口。
+		assert.match(root.textContent,/本周记录/); // 首页给出真实的过程进度。
+		assert.deepEqual(root.byClass('today-week-item').map((item)=>item.textContent),['1沟通','1投递','1面试进展','1Offer']); // 四项均由事件日志计算。
+	}finally{dom.cleanup();}
+});
+
+test('首页无到期事项时准确说明关注岗位，近期安排超出六项时给出日历入口',async()=>{
+	const today=new Date(`${todayLocalDate()}T12:00:00`); // 按本地日历计算未来日期。
+	const upcoming=Array.from({length:7},(_,index)=>{const date=new Date(today);date.setDate(date.getDate()+index+1);return {id:`upcoming-${index}`,title:`安排${index+1}`,date:todayLocalDateFor(date),time:'10:00',note:''};}); // 构造七条独立安排。
+	const {root,dom}=await loadApp({
+		state:{apps:[],today:{due:[],follow:[],silence:[{id:'waiting',company:'待关注公司',title:'服务端',status:'applied',quiet:8,daysLeft:0}]},todoDigest:{today:[],overdue:[],upcoming}},
+	});
+	try{
+		assert.match(root.textContent,/今天没有到期事项，可以查看 1 家需要关注的公司/); // 无到期任务时不误导用户。
+		assert.match(root.textContent,/还有 1 项安排/); // 截断前明确提示剩余数量。
+		assert.ok(root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='打开日历').length); // 日历提供完整查看入口。
+	}finally{dom.cleanup();}
+});
+
+function todayLocalDateFor(date){ // 测试数据沿用页面本地日期格式。
+	return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+}
 
 test('今天页对笔试阶段不显示已投等待说明', async () => {
 	const { root, dom } = await loadApp({
@@ -977,7 +1026,7 @@ test('旧版 #/jobs 书签仍打开岗位池并规范化为 /jobs',async()=>{
 
 test('旧工作台导航到 Vue 页面时使用完整地址切换入口',async()=>{
 	const {dom}=await loadApp({view:'board',path:'/board'}); // 从仍在迁移的旧页面进入新页面。
-	for(const view of ['funnel','board']){
+	for(const view of ['funnel','board','interviews']){
 		const link=dom.document.createElement('button'); // 模拟 Vue 页面导航项。
 		link.setAttribute('data-view',view); // 复用正式导航事件代理。
 		dom.document.getElementById('tabs').append(link); // 加入导航区。

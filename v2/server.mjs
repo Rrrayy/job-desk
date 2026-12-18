@@ -44,6 +44,7 @@ import { nextWindow, recruitPhase } from './core/timeline.mjs';
 import { DIRECTIONS } from './core/direction.mjs';
 import { foldTodos, parseTodo, todoDigest } from './core/todo.mjs';
 import { parseCalendarDate } from './core/date.mjs';
+import { foldInterview, INTERVIEW_STAGES, normalizeStudyQuestion, parseInterviewSession, parseStudyCard, parseStudyMarkdown, STUDY_RATINGS } from './core/interview.mjs';
 
 /**
  * 前端文件所在目录。
@@ -272,6 +273,7 @@ export function buildState(logFile, silenceDays = 7) {
       to: event.to ?? '',
       text: event.data?.text ?? '',
       dueAt: event.data?.at ?? '',
+      contacted: event.type === 'capture' && (event.contacted === true || event.applied === true || event.data?.contacted === true),
     });
   }
 
@@ -558,10 +560,38 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
         return;
       }
 
+      if (req.method === 'GET' && url.pathname === '/api/interviews') {
+        const events = readEvents(logFile).events;
+        const applications = fold(events);
+        json(res, 200, foldInterview(events, applications));
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/interviews/summary') {
+        const events = readEvents(logFile).events;
+        const applications = fold(events);
+        const day = localDay(new Date());
+		const review_due = foldInterview(events, applications).cards.filter((card) => (card.answer || card.reviewCount > 0) && card.dueDate <= day).length;
+        json(res, 200, { day, reviewDue: review_due });
+        return;
+      }
+
       if (req.method === 'GET' && url.pathname === '/api/leads') {
         json(res, 200, buildLeads(dataDir));
         return;
       }
+
+		if(req.method==='GET'&&url.pathname==='/api/applications/original'){
+			const app_id=url.searchParams.get('appId'); // 按投递编号关联原文。
+			const {events}=readEvents(logFile); // 读取一份一致的事件快照。
+			const app=fold(events).find(item=>item.id===app_id); // 已删除岗位按不存在处理。
+			if(!app) return json(res,404,{error:'岗位已移除，请刷新看板'}); // 不暴露已删除内容。
+			const event=events.find(item=>item.type==='capture'&&item.appId===app_id); // 读取首次确认时的原文。
+			const lead=app.leadKey?readLeads(dataDir).leads.find(item=>item.key===app.leadKey):null; // 只查精确关联岗位。
+			const jd=app.leadKey?readJdMap(dataDir)[app.leadKey]??lead?.jd??'':''; // 沿用岗位池保存的 JD。
+			const capture_jd=typeof event?.data?.jd==='string'?event.data.jd:''; // 截图识别内容属于首次登记材料。
+			return json(res,200,{original:typeof event?.data?.original==='string'?event.data.original:'',jd:capture_jd|| (typeof jd==='string'?jd:''),jd_source:capture_jd?'capture':jd?'pool':''}); // 大文本不进入列表状态并标明来源。
+		}
 
 		if(req.method==='GET'&&url.pathname==='/api/leads/detail'){
 			const key=url.searchParams.get('key'); // 按唯一键读取当前岗位。
@@ -1539,12 +1569,48 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
           const atMs = Number.isFinite(lastMs) && lastMs >= nowMs ? lastMs + 1 : nowMs;
           body.at = new Date(atMs).toISOString();
         }
-        const records = body.type === 'capture' && body.applied === true
-          ? [
-              { ...body, at: new Date().toISOString() },
-              { at: new Date().toISOString(), type: 'transition', appId: body.appId, from: 'inbox', to: 'applied' },
-            ]
-          : [{ ...body, at: body.at ?? new Date().toISOString() }];
+        if (body.type.startsWith('interview') || body.type.startsWith('study')) {
+          try {
+            const records = buildInterviewRecords(body, logFile);
+			if (records.length) appendEvents(logFile, records);
+				const response_body = {
+              state: buildState(logFile),
+              interviews: foldInterview(readEvents(logFile).events, fold(readEvents(logFile).events)),
+				};
+				if (body.type === 'studyCardImport') {
+					const parsed = parseStudyMarkdown(body.markdown);
+					const added = records.find((record) => record.type === 'studyCardImport')?.cards.length ?? 0;
+					response_body.importResult = { added, skipped: parsed.totalCount - added };
+				}
+				json(res, 200, response_body);
+          } catch (error) {
+            json(res, 400, { error: String(error?.message ?? error) });
+          }
+          return;
+        }
+		let records;
+		if(body.type==='capture'&&body.contacted===true){
+			const data=body.data;
+			const normalized=(value)=>String(value??'').trim().toLocaleLowerCase();
+			const normalized_url=(value)=>{try{const url=new URL(String(value));return `${url.origin.toLocaleLowerCase()}${url.pathname}${url.search}`;}catch{return String(value??'').trim();}};
+			const matches=fold(readEvents(logFile).events).filter((application)=>normalized(application.company)===normalized(data.company)&&normalized(application.title)===normalized(data.title)&&(!application.city||!data.city||normalized(application.city)===normalized(data.city))&&(!application.url||!data.url||normalized_url(application.url)===normalized_url(data.url)));
+			if(matches.length>1) return json(res,409,{error:'找到多条同名岗位，请补充城市或岗位链接后再登记'});
+			if(matches.length===1){
+				const existing=matches[0];
+				const at=new Date().toISOString();
+				const contact_note=`BOSS 打招呼（手动登记） · ${localDay(new Date())}`;
+				if(existing.notes.some((note)=>note.text===contact_note)) return json(res,200,buildState(logFile));
+				records=[];
+				if(existing.status!=='contacted'&&!existing.appliedAt&&canTransition(existing.status,'contacted')) records.push({at,type:'transition',appId:existing.id,to:'contacted',data:{channel:'boss'}});
+				records.push({at,type:'note',appId:existing.id,data:{text:contact_note}});
+			}else{
+				const at=new Date().toISOString();
+				records=[{...body,at},{at,type:'transition',appId:body.appId,from:'inbox',to:'contacted',data:{channel:'boss'}},{at,type:'note',appId:body.appId,data:{text:`BOSS 打招呼（手动登记） · ${localDay(new Date())}`}}];
+			}
+		}else if(body.type==='capture'&&body.applied===true){
+			const at=new Date().toISOString();
+			records=[{...body,at},{at,type:'transition',appId:body.appId,from:'inbox',to:'applied'}];
+		}else records=[{...body,at:body.at??new Date().toISOString()}];
         // 两条事件先序列化，再通过 appendEvents 单次同步写入；不能出现只写了 capture、
         // transition 因 IO 错误没写的半状态。
         appendEvents(logFile, records);
@@ -1552,7 +1618,7 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
         return;
       }
 
-      if (req.method === 'GET' && ['/funnel', '/board'].includes(url.pathname)) {
+      if (req.method === 'GET' && ['/funnel', '/board', '/interviews'].includes(url.pathname)) {
 		let content = null;
 		try {
 			content = await readFrontendFile('index.html');
@@ -1640,11 +1706,93 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
   });
 }
 
+function planStudyCardImport(parsed, existing_cards) {
+	const seen = new Set(existing_cards.map((card) => normalizeStudyQuestion(card.question)));
+	const cards = [];
+	for (const card of parsed.cards) {
+		const normalized = normalizeStudyQuestion(card.question);
+		if (seen.has(normalized)) continue;
+		seen.add(normalized);
+		cards.push(card);
+	}
+	return { cards, skipped: parsed.totalCount - cards.length };
+}
+
 /** 写入前的校验：只信任事件，不信任网页传来的状态。 */
 export function validateEvent(body, logFile) {
   if (!body || typeof body !== 'object') return '事件必须是对象';
   if (Object.hasOwn(body, 'at') && (typeof body.at !== 'string' || !Number.isFinite(Date.parse(body.at)))) {
     return '事件时间格式无效'; // 非法时间会破坏日志排序，可能让后续阶段更正落到旧事件之前。
+  }
+
+  if (body.type?.startsWith('interview') || body.type?.startsWith('study')) {
+    const events = readEvents(logFile).events;
+    const applications = fold(events);
+    const current = foldInterview(events, applications);
+    if (body.type === 'interviewSession' || body.type === 'interviewSessionEdit') {
+      if (!body.sessionId) return '面试记录缺少编号';
+      const existing = [...current.sessions, ...current.archivedSessions].find((item) => item.id === body.sessionId);
+      if (body.type === 'interviewSession' && existing) return '面试记录编号已存在，请刷新后重试';
+      if (body.type === 'interviewSessionEdit' && (!existing || existing.archivedAt)) return '找不到可编辑的面试记录';
+      const parsed = parseInterviewSession(body.data, applications, { allow_missing_application: Boolean(existing && body.data?.appId === existing.appId) });
+      if (parsed.error) return parsed.error;
+      const card_ids = new Set([...current.cards, ...current.archivedCards].map((card) => card.id));
+      if (parsed.session.questions.some((item) => item.studyCardId && !card_ids.has(item.studyCardId))) return '关联的题目不存在或已归档';
+      return null;
+    }
+    if (body.type === 'interviewSessionArchive' || body.type === 'interviewSessionRestore') {
+      const pool = body.type === 'interviewSessionArchive' ? current.sessions : current.archivedSessions;
+      const session = pool.find((item) => item.id === body.sessionId);
+      return session ? null : body.type === 'interviewSessionArchive' ? '找不到可归档的面试记录' : '找不到可恢复的面试记录';
+    }
+    if (body.type === 'interviewQuestionToCard') {
+      if (!body.sessionId || !body.questionId || !body.cardId) return '转存题目缺少必要编号';
+      const session = current.sessions.find((item) => item.id === body.sessionId);
+      if (!session) return '找不到这轮面试';
+      if (!session.questions.some((item) => item.id === body.questionId)) return '找不到这条面试问题';
+      if ([...current.cards, ...current.archivedCards].some((item) => item.id === body.cardId)) return '题目编号已存在，请刷新后重试';
+      const question = session.questions.find((item) => item.id === body.questionId);
+      const parsed = parseStudyCard({ ...body.data, question: body.data?.question || question.question, answer: body.data?.answer || question.answer, followUps: body.data?.followUps || question.followUps });
+      if (parsed.error) return parsed.error;
+      const normalized = normalizeStudyQuestion(parsed.card.question);
+      if (current.cards.some((card) => normalizeStudyQuestion(card.question) === normalized)) return '题库里已有相同问题，请从面试记录关联已有题目';
+      return null;
+    }
+    if (body.type === 'studyCard' || body.type === 'studyCardEdit') {
+      if (!body.cardId) return '题目缺少编号';
+      const all_cards = [...current.cards, ...current.archivedCards];
+      const existing = all_cards.find((card) => card.id === body.cardId);
+      if (body.type === 'studyCard' && existing) return '题目编号已存在，请刷新后重试';
+      if (body.type === 'studyCardEdit' && (!existing || existing.archivedAt)) return '找不到可编辑的题目';
+      const parsed = parseStudyCard(body.data);
+      if (parsed.error) return parsed.error;
+      const normalized = normalizeStudyQuestion(parsed.card.question);
+      if (current.cards.some((card) => card.id !== body.cardId && normalizeStudyQuestion(card.question) === normalized)) return '题库里已有相同问题，请编辑已有题目';
+      return null;
+    }
+    if (body.type === 'studyCardImport') {
+      const parsed = parseStudyMarkdown(body.markdown);
+      if (parsed.error) return parsed.error;
+      return null;
+    }
+    if (body.type === 'studyCardArchive' || body.type === 'studyCardRestore') {
+      const pool = body.type === 'studyCardArchive' ? current.cards : current.archivedCards;
+      const target = pool.find((card) => card.id === body.cardId);
+      if (!target) return body.type === 'studyCardArchive' ? '找不到可归档的题目' : '找不到可恢复的题目';
+      if (body.type === 'studyCardRestore') {
+        const normalized = normalizeStudyQuestion(target.question);
+        if (current.cards.some((card) => normalizeStudyQuestion(card.question) === normalized)) return '题库中已有相同问题，请先处理重复题目';
+      }
+      return null;
+    }
+    if (body.type === 'studyReview') {
+      if (!body.cardId || !body.reviewId) return '复习记录缺少编号';
+      if (!STUDY_RATINGS.includes(body.rating)) return '请选择有效的复习评价';
+      if (!current.cards.some((card) => card.id === body.cardId)) return '这道题不存在或已归档';
+      if (events.some((event) => event.type === 'studyReview' && event.reviewId === body.reviewId)) return '复习记录已保存，请刷新后继续';
+      return null;
+    }
+    return `未知面试或复习事件类型：${body.type}`;
   }
 
   // 待办：独立于投递，只校验自身字段
@@ -1662,6 +1810,7 @@ export function validateEvent(body, logFile) {
     const { events } = readEvents(logFile);
     const todo = foldTodos(events).find((item) => item.id === body.todoId);
     if (!todo) return `找不到待办：${body.todoId}`;
+    if (todo.interviewSessionId) return '这是面试安排，请在面试页面修改、完成或取消，避免日历和面试记录不同步';
     if (todo.doneAt || todo.droppedAt) return `待办「${todo.title}」已经结束，不能再改`;
     if (body.type === 'todoEdit') {
       const parsed = parseTodo({ ...todo, ...(body.data ?? {}) });
@@ -1676,6 +1825,11 @@ export function validateEvent(body, logFile) {
     const title = String(body.data?.title ?? '').trim();
     if (!company || !title) return '公司名和岗位名不能都空';
     if (!body.appId) return 'capture 需要 appId';
+    if(body.contacted!==undefined&&body.contacted!==true) return 'contacted 必须为 true';
+    if(company.length>200||title.length>200||String(body.data?.city??'').length>100||String(body.data?.salary??'').length>100) return '岗位信息超出长度限制';
+	if(body.data?.original!==undefined&&(typeof body.data.original!=='string'||body.data.original.length>20000))return '单条岗位原文最多 2 万字'; // 原文按用户确认保存。
+	if(body.data?.jd!==undefined&&(typeof body.data.jd!=='string'||body.data.jd.length>8000))return '岗位描述最多 8000 字'; // 截图识别正文与岗位池使用同一长度。
+    if(body.contacted===true&&String(body.data?.url??'')&&!/^https?:\/\//i.test(String(body.data.url))) return '岗位链接必须以 http:// 或 https:// 开头';
     const { events } = readEvents(logFile);
     if (events.some((event)=>event.type==='capture'&&event.appId===body.appId)) return `appId 已存在：${body.appId}`; // 删除后仍保留原 ID。
     return null;
@@ -1714,4 +1868,112 @@ export function validateEvent(body, logFile) {
     return null;
   }
   return `未知事件类型：${body.type}`;
+}
+
+function buildInterviewRecords(body, logFile) {
+	const previous = readEvents(logFile).events;
+	const applications = fold(previous);
+	const current = foldInterview(previous, applications);
+	const todos = foldTodos(previous);
+	const records = [];
+	let last_time = previous.reduce((latest, event) => Math.max(latest, Date.parse(event.at) || 0), 0);
+	const add = (record) => {
+		last_time = Math.max(Date.now(), last_time + 1);
+		records.push({ at: new Date(last_time).toISOString(), ...record });
+	};
+	const session_title = (session) => `${session.company} · ${session.title} · ${INTERVIEW_STAGES[session.stage]}`;
+	const todo_data = (session, session_id) => ({
+		title: session_title(session).slice(0, 300),
+		date: session.scheduledDate,
+		time: session.time,
+		note: '面试安排。可从「面试」页面查看准备内容并记录面后复盘。',
+		appId: session.appId,
+		interviewSessionId: session_id,
+	});
+	const add_todo = (session, session_id, todo_id) => add({ type: 'todo', todoId: todo_id, data: todo_data(session, session_id) });
+	const add_schedule_update = (session, session_id, old_session) => {
+		const old_todo = todos.find((todo) => todo.id === old_session?.todoId);
+		const open_todo = old_todo && !old_todo.doneAt && !old_todo.droppedAt;
+		const needs_todo = session.status === 'planned' && session.scheduledDate;
+		if (needs_todo && open_todo) {
+			session.todoId = old_todo.id;
+			add({ type: 'todoEdit', todoId: old_todo.id, data: todo_data(session, session_id) });
+		} else if (needs_todo) {
+			session.todoId = newId('t');
+			add_todo(session, session_id, session.todoId);
+		} else {
+			session.todoId = '';
+			if (open_todo) add({ type: session.status === 'completed' ? 'todoDone' : 'todoDrop', todoId: old_todo.id });
+		}
+	};
+	if (body.type === 'interviewSession' || body.type === 'interviewSessionEdit') {
+		const existing = current.sessions.find((session) => session.id === body.sessionId);
+		const parsed = parseInterviewSession(body.data, applications, { allow_missing_application: Boolean(existing && body.data?.appId === existing.appId) });
+		if (parsed.error) throw new Error(parsed.error);
+		const session = { ...parsed.session };
+		add_schedule_update(session, body.sessionId, existing);
+		add({ type: body.type, sessionId: body.sessionId, data: session });
+		return records;
+	}
+	if (body.type === 'interviewSessionArchive') {
+		const session = current.sessions.find((item) => item.id === body.sessionId);
+		if (session?.todoId) {
+			const todo = todos.find((item) => item.id === session.todoId);
+			if (todo && !todo.doneAt && !todo.droppedAt) add({ type: 'todoDrop', todoId: todo.id });
+		}
+		add({ type: 'interviewSessionArchive', sessionId: body.sessionId });
+		return records;
+	}
+	if (body.type === 'interviewSessionRestore') {
+		const session = current.archivedSessions.find((item) => item.id === body.sessionId);
+		if (!session) throw new Error('找不到可恢复的面试记录');
+		const restored_session = { ...session };
+		add_schedule_update(restored_session, session.id, session);
+		add({ type: 'interviewSessionRestore', sessionId: session.id });
+		if (restored_session.todoId !== session.todoId) add({ type: 'interviewSessionEdit', sessionId: session.id, data: restored_session });
+		return records;
+	}
+	if (body.type === 'interviewQuestionToCard') {
+		const session = current.sessions.find((item) => item.id === body.sessionId);
+		const question = session?.questions.find((item) => item.id === body.questionId);
+		const parsed = parseStudyCard({ ...body.data, question: body.data?.question || question?.question, answer: body.data?.answer || question?.answer, followUps: body.data?.followUps || question?.followUps });
+		if (!session || !question || parsed.error) throw new Error(parsed.error || '找不到这条面试问题');
+		add({ type: 'studyCard', cardId: body.cardId, data: parsed.card });
+		const updated_session = { ...session, questions: session.questions.map((item) => item.id === question.id ? { ...item, studyCardId: body.cardId } : item) };
+		add({ type: 'interviewSessionEdit', sessionId: session.id, data: updated_session });
+		return records;
+	}
+	if (body.type === 'studyCard' || body.type === 'studyCardEdit') {
+		const parsed = parseStudyCard(body.data);
+		if (parsed.error) throw new Error(parsed.error);
+		add({ type: body.type, cardId: body.cardId, data: parsed.card });
+		return records;
+	}
+	if (body.type === 'studyCardImport') {
+		const parsed = parseStudyMarkdown(body.markdown);
+		if (parsed.error) throw new Error(parsed.error);
+		const filename = String(body.filename ?? '').trim().slice(0, 200);
+		const plan = planStudyCardImport(parsed, [...current.cards, ...current.archivedCards]);
+		if (!plan.cards.length) return records;
+		const imported_cards = plan.cards.map((card) => ({
+			id: newId('sc'),
+			...card,
+			source: card.source || filename,
+		}));
+		add({ type: 'studyCardImport', cards: imported_cards });
+		return records;
+	}
+	if (body.type === 'studyCardArchive') {
+		add({ type: 'studyCardArchive', cardId: body.cardId });
+		return records;
+	}
+	if (body.type === 'studyCardRestore') {
+		add({ type: 'studyCardRestore', cardId: body.cardId });
+		return records;
+	}
+	if (body.type === 'studyReview') {
+		add({ type: 'studyReview', cardId: body.cardId, reviewId: body.reviewId, rating: body.rating });
+		return records;
+	}
+	throw new Error(`未知事件类型：${body.type}`);
 }

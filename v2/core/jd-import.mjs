@@ -41,9 +41,10 @@ const SYSTEM = [
   '2. 「jd」字段放整理后的正文：职责 + 要求，去掉导航、广告、公司简介、投递按钮这类噪音。',
   '3. 不要把「优先」「了解」「加分」升级成硬性要求，原样保留措辞。',
   '4. 如果看到明确的学历 / 届别 / 年限门槛，写进 hardRequirements。',
+  '5. 薪资只填招聘页明确写出的范围，没有就留空字符串。',
   '',
   '只输出 JSON：',
-  '{"company":"","title":"","city":"","jd":"整理后的正文",',
+  '{"company":"","title":"","city":"","salary":"","jd":"整理后的正文",',
   ' "hardRequirements":["硕士及以上","2027 届"],',
   ' "keywords":["C++","多线程"]}',
 ].join('\n');
@@ -101,6 +102,7 @@ export function parseJdExtract(content) {
     company: clean(value?.company, 60),
     title: clean(value?.title, 80),
     city: clean(value?.city, 30),
+    salary: clean(value?.salary, 100),
     jd,
     hardRequirements: (Array.isArray(value?.hardRequirements) ? value.hardRequirements : [])
       .map((item) => clean(item, 40))

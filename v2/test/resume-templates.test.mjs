@@ -160,6 +160,7 @@ test('JD 识别：正常 JSON 能解析，字段被裁剪', () => {
       company: '示例公司',
       title: '后端开发实习生',
       city: '南京',
+      salary: '25-35K',
       jd: '岗位职责：\n负责服务端开发。\n\n任职要求：\n熟悉 C++。',
       hardRequirements: ['2027 届', '本科及以上', '', 'x'.repeat(100)],
       keywords: ['C++', 'Redis'],
@@ -168,6 +169,7 @@ test('JD 识别：正常 JSON 能解析，字段被裁剪', () => {
 
   assert.equal(extracted.company, '示例公司');
   assert.equal(extracted.city, '南京');
+  assert.equal(extracted.salary, '25-35K');
   assert.match(extracted.jd, /熟悉 C\+\+/);
   assert.equal(extracted.hardRequirements.length, 3, '空字符串要被丢掉');
   assert.ok(extracted.hardRequirements.every((item) => item.length <= 40));

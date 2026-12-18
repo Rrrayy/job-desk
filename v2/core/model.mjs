@@ -11,6 +11,7 @@ import { parseCalendarDate } from './date.mjs';
 export const STATES = [
   'inbox',
   'shortlisted',
+  'contacted',
   'applied',
   'screening',
   'ai_interview',
@@ -40,6 +41,7 @@ export function isKnownStatus(status) {
 export const LABEL = {
   inbox: '收件箱',
   shortlisted: '想投',
+  contacted: '已沟通',
   applied: '已投',
   screening: '笔试/测评',
   ai_interview: 'AI 面',
@@ -57,8 +59,9 @@ export const LABEL = {
 /** 允许的迁移。表之外的一律拒绝 —— 状态机写在数据层，不写在按钮里。 */
 const pipeline_stages = ['applied', ...PROCESS_STAGES, 'offer'];
 export const EDGES = {
-	inbox: ['shortlisted', 'applied', 'withdrawn'],
-	shortlisted: ['applied', 'withdrawn', 'inbox'],
+	inbox: ['shortlisted', 'contacted', 'applied', 'withdrawn'],
+	shortlisted: ['contacted', 'applied', 'withdrawn', 'inbox'],
+	contacted: ['applied', 'rejected', 'withdrawn'],
 	...Object.fromEntries(pipeline_stages.slice(0, -1).map((status, index) => [
 		status,
 		[...pipeline_stages.slice(index + 1), 'rejected', 'withdrawn'],
@@ -93,7 +96,7 @@ export function matchLeadApplication(apps,lead,leads){
 	const same_job=(item)=>['company','title','city'].every((field)=>String(item[field]??'').trim().toLowerCase()===String(lead[field]??'').trim().toLowerCase()); // 旧记录至少公司、岗位和城市都相同。
 	const same_legacy_job=(item)=>same_job(item)&&String(item.url??'').trim()===String(lead.url??'').trim(); // 有链接时也要求链接一致。
 	if(leads.filter(same_legacy_job).length!==1) return null; // 岗位池里有重名项时不猜测。
-	const candidates=apps.filter((app)=>!app.leadKey&&same_legacy_job(app)&&(app.appliedAt||['inbox','shortlisted'].includes(app.status))); // 只复用仍可继续或已经投递的旧记录。
+	const candidates=apps.filter((app)=>!app.leadKey&&same_legacy_job(app)&&(app.appliedAt||['inbox','shortlisted','contacted'].includes(app.status))); // 只复用仍可继续或已经投递的旧记录。
 	return candidates.length===1?candidates[0]:null; // 多条历史记录保持独立。
 }
 

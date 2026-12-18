@@ -63,6 +63,15 @@ test('想投状态永远没有投递日期 —— 这就是旧版假投递的根
   assert.deepEqual(checkInvariants(apps), []);
 });
 
+test('已沟通阶段与正式投递分开记录，推进后才生成投递日期', () => {
+	const apps=fold([capture('contacted'),move('contacted','contacted','2026-12-02T09:00:00.000Z'),move('contacted','applied','2026-12-03T09:00:00.000Z')]);
+	assert.equal(apps[0].status,'applied');
+	assert.equal(apps[0].appliedAt,'2026-12-03T09:00:00.000Z');
+	assert.equal(canTransition('inbox','contacted'),true);
+	assert.equal(canTransition('contacted','applied'),true);
+	assert.deepEqual(checkInvariants(apps),[]);
+});
+
 test('非法迁移被忽略，不写坏状态', () => {
   const apps = fold([capture('a1'), move('a1', 'offer')]);
   assert.equal(apps[0].status, 'inbox');

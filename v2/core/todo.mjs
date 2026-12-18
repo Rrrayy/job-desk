@@ -34,6 +34,7 @@ export function parseTodo(input) {
       note: String(input?.note ?? '').trim(),
       // 可选：挂到某条投递上（比如「一面」）。没有就不挂。
       appId: String(input?.appId ?? '').trim(),
+      interviewSessionId: String(input?.interviewSessionId ?? '').trim(),
     },
   };
 }

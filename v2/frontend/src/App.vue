@@ -7,6 +7,7 @@ const route = useRoute();
 const page_titles: Record<string, { title: string; description: string }> = {
 	board: { title: '投递看板', description: '查看并推进每条投递的招聘阶段' },
 	funnel: { title: '投递漏斗', description: '查看每个阶段的记录和转化情况' },
+	interviews: { title: '面试准备', description: '把每轮面试、实际问题和复习安排连在一起' },
 };
 
 watchEffect(() => {
@@ -46,6 +47,10 @@ watchEffect(() => {
 					<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.4" y="2" width="9.2" height="12" rx="1.2" /><path d="M5.6 5.6h4.8M5.6 8h4.8M5.6 10.4h3" /></svg>
 					<span>简历</span>
 				</a>
+				<RouterLink class="nav-item" to="/interviews" :class="{ 'is-active': route.name === 'interviews' }" :aria-current="route.name === 'interviews' ? 'page' : undefined">
+					<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 3.2h11.6v7.5H7l-3.2 2.1v-2.1H2.2z" /><path d="M5 6h6M5 8.3h4" /></svg>
+					<span>面试</span>
+				</RouterLink>
 				<a class="nav-item" :href="legacyPage('daily')">
 					<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2.4" width="10" height="11.2" rx="1.4" /><path d="M5.4 6h5.2M5.4 8.6h5.2M5.4 11.2h3" /></svg>
 					<span>日报</span>
@@ -66,7 +71,8 @@ watchEffect(() => {
 					<h1>{{ page_titles[String(route.name)]?.title ?? '求职工作台' }}</h1>
 					<p>{{ page_titles[String(route.name)]?.description ?? '' }}</p>
 				</div>
-				<RouterLink v-if="route.name === 'funnel'" class="btn primary" to="/board">查看投递看板</RouterLink>
+				<RouterLink v-if="route.name === 'interviews'" class="btn" to="/board">查看投递看板</RouterLink>
+				<RouterLink v-else-if="route.name === 'funnel'" class="btn primary" to="/board">查看投递看板</RouterLink>
 				<RouterLink v-else class="btn" to="/funnel">查看投递漏斗</RouterLink>
 			</header>
 			<div id="app">

@@ -28,6 +28,7 @@ const TITLES = {
   calendar: ['日历', '自己记的事和面试排期，都在这一页'],
   jobs: ['岗位池', '各厂官网抓来的在招岗位'],
   funnel: ['漏斗', '转化率与口径是否自洽'],
+  interviews: ['面试准备', '面经、八股与复习安排'],
   daily: ['日报', '这一轮抓到了什么、今天该做什么'],
   resume: ['简历', '编辑简历、预览排版和导出投递版本'],
   settings: ['设置', '接上你自己的模型；数据放在哪'],
@@ -35,6 +36,7 @@ const TITLES = {
 
 let current = 'today';
 let state = null;
+let interviewSummary = null;
 let leadsState = null;
 let scanBusy=false; // 重新渲染筛选区时继续保持抓取锁。
 let scanDetailsOpen=null; // 有异常时自动展开，用户也可手动切换。
@@ -69,16 +71,18 @@ function cityValue() {
 
 /** 一次把四份数据都刷新。避免「点了按钮之后有的地方更新了、有的还是旧的」。 */
 async function refreshAll() {
-  const [nextState, nextLeads, nextDaily, nextHealth] = await Promise.all([
+  const [nextState, nextLeads, nextDaily, nextHealth, nextInterviewSummary] = await Promise.all([
     api('/api/state'),
     api('/api/leads').catch(() => null),
     api('/api/digest').catch(() => null),
     api('/api/health').catch(() => null),
+    api('/api/interviews/summary').catch(() => null),
   ]);
   state = nextState;
   leadsState = nextLeads;
   dailyState = nextDaily;
   healthState = nextHealth;
+  interviewSummary = nextInterviewSummary;
   render();
 }
 
@@ -296,10 +300,13 @@ function renderOnboarding(){
 }
 
 function renderToday() {
-  const { due, follow, silence } = state.today;
+  const { follow, silence } = state.today;
+  const due = state.today.due.filter((application) => !state.todos?.some((todo) => todo.interviewSessionId && !todo.doneAt && !todo.droppedAt && todo.appId === application.id && todo.date === application.due));
   const mine = state.todoDigest ?? { today: [], overdue: [], upcoming: [] };
-  const derivedTotal = due.length + follow.length + silence.length;
-  const mineTotal = mine.overdue.length + mine.today.length;
+  const own_actions = [...mine.overdue, ...mine.today];
+  const review_total = Number(interviewSummary?.reviewDue) || 0;
+  const action_total = own_actions.length + due.length + review_total;
+  const concern_total = follow.length + silence.length;
   const wrap = el('div', { class: 'today-view' });
 
   if (shouldOnboard()) wrap.append(renderOnboarding());
@@ -330,8 +337,8 @@ function renderToday() {
   wrap.append(el('section', { class: 'today-hero', 'aria-labelledby': 'today-hero-title' }, [
     el('div', { class: 'today-hero-main' }, [
       el('p', { class: 'today-date', text: date_label }),
-      el('h2', { id: 'today-hero-title', text: '让下一步清晰一点' }),
-      el('p', { class: 'today-hero-copy', text: `${mineTotal + derivedTotal ? `今天有 ${mineTotal + derivedTotal} 件事值得处理。` : '求职进展都在这里，今天暂时没有必须处理的事项。'} 你的投递流程会随着记录持续更新。` }),
+      el('h2', { id: 'today-hero-title', text: action_total ? `今天有 ${action_total} 件事要处理` : '今天没有必须处理的事' }),
+      el('p', { class: 'today-hero-copy', text: action_total ? (concern_total ? `先处理到期事项，再看看 ${concern_total} 家需要关注的公司。` : '待办、面试安排和投递进展都集中在这里。') : (concern_total ? `今天没有到期事项，可以查看 ${concern_total} 家需要关注的公司。` : '待办、面试安排和投递进展都集中在这里。') }),
       el('div', { class: 'today-hero-actions' }, [
         el('button', { class: 'btn primary', text: '安排待办', onclick: () => openTodoDialog(todayISO()) }),
         el('button', { class: 'btn hero-secondary', text: '查看投递看板', onclick: () => switchView('board') }),
@@ -340,7 +347,7 @@ function renderToday() {
     el('div', { class: 'today-hero-side' }, [
       el('div', { class: 'today-summary' }, [
         el('div', { class: 'today-summary-item' }, [el('b', { text: String(active_apps) }), el('span', { text: '进行中的投递' })]),
-        el('div', { class: 'today-summary-item' }, [el('b', { text: String(mineTotal + derivedTotal) }), el('span', { text: '今天需要关注' })]),
+        el('div', { class: 'today-summary-item' }, [el('b', { text: String(action_total) }), el('span', { text: '今天要处理' })]),
       ]),
       el('div', { class: 'journey', 'aria-label': '求职阶段分布' }, [
         el('p', { class: 'journey-title', text: '求职进度' }),
@@ -349,40 +356,32 @@ function renderToday() {
     ]),
   ]));
 
-  // ① 自己记的待办：主动决定要做的事，优先级高于系统推算，所以排最前
-  if (mineTotal) {
-    const rows = el('div', { class: 'list' });
-    for (const todo of mine.overdue) rows.append(todoRow(todo, `逾期 ${todo.date.slice(5)}`, 'bad'));
-    for (const todo of mine.today) rows.append(todoRow(todo, todo.time ? `今天 ${todo.time}` : '今天', 'warn'));
-    wrap.append(
-      el('section', { class: 'section' }, [
-        el('h2', { class: 'section-head' }, [el('i', { class: 'dot bad' }), '我的待办', el('span', { class: 'n', text: String(mineTotal) })]),
-        rows,
-      ]),
-    );
+  const upcoming_interviews = mine.upcoming.filter((todo) => todo.interviewSessionId);
+  const upcoming_todos = mine.upcoming.filter((todo) => !todo.interviewSessionId);
+  if (action_total) {
+    const rows = el('div', { class: 'list today-action-list' });
+    for (const todo of mine.overdue) rows.append(todoRow(todo, `逾期 · ${todo.date.slice(5)}`, 'bad'));
+    for (const todo of mine.today) rows.append(todoRow(todo, todo.time ? `今天 · ${todo.time}` : '今天', 'warn'));
+    for (const app of due) rows.append(todayDeadlineRow(app));
+    if (review_total) rows.append(todayReviewRow(review_total));
+    wrap.append(el('section', { class: 'section today-actions', 'aria-labelledby': 'today-actions-title' }, [
+      el('h2', { class: 'section-head', id: 'today-actions-title' }, [el('i', { class: 'dot warn' }), '今天要处理', el('span', { class: 'n', text: String(action_total) })]),
+      rows,
+    ]));
   }
 
-  // ② 从投递推算的三类
-  const groups = [
-    ['快到点', 'bad', due, (app) => el('span', { class: `pill ${app.daysLeft < 0 ? 'bad' : 'warn'}`, text: app.daysLeft < 0 ? `已过 ${-app.daysLeft} 天` : `还剩 ${app.daysLeft} 天` })],
-    ['招聘流程中 · 该跟进', 'warn', follow, (app) => el('span', { class: 'pill warn', text: `${app.quiet} 天没动` })],
-    ['投递后暂无进展', '', silence, (app) => el('span', { class: 'pill', text: `沉默 ${app.quiet} 天` })],
-  ];
-
-  for (const [name, tone, list, pillOf] of groups) {
-    if (!list.length) continue;
+  if (concern_total) {
     const rows = el('div', { class: 'list' });
-    for (const app of list) rows.append(rowFor(app, pillOf(app), followActions(app)));
-    wrap.append(
-      el('section', { class: 'section' }, [
-        el('h2', { class: 'section-head' }, [el('i', { class: `dot ${tone}` }), name, el('span', { class: 'n', text: String(list.length) })]),
-        rows,
-      ]),
-    );
+    for (const app of follow) rows.append(todayConcernRow(app, '该跟进', `${app.quiet} 天没有进展`));
+    for (const app of silence) rows.append(todayConcernRow(app, '投递后暂无进展', `已等待 ${app.quiet} 天`));
+    wrap.append(el('section', { class: 'section today-concerns', 'aria-labelledby': 'today-concerns-title' }, [
+      el('h2', { class: 'section-head', id: 'today-concerns-title' }, [el('i', { class: 'dot bad' }), '需要关注', el('span', { class: 'n', text: String(concern_total) })]),
+      rows,
+    ]));
   }
 
-  // ③ 两边都空：分两种说法，别让「没有待办」显得像坏了
-  if (!derivedTotal && !mineTotal && !mine.upcoming.length) {
+  // 空状态要和近期安排、公司关注分开判断。
+  if (!action_total && !concern_total && !upcoming_todos.length && !upcoming_interviews.length) {
     wrap.append(renderTodayEmpty());
     const recent=renderRecentApplications();
     if(recent) wrap.append(recent);
@@ -390,28 +389,107 @@ function renderToday() {
     return wrap;
   }
 
-  // ④ 有待办但没有要跟进的投递：说清楚，而不是留一片空白
-  if (!derivedTotal) {
-    wrap.append(el('p', { class: 'hint-line', text: '没有需要跟进的投递——手上的都还没到该催的时候。' }));
+  if (upcoming_interviews.length || upcoming_todos.length) {
+    const rows = el('div', { class: 'list' });
+    const upcoming = [...upcoming_todos, ...upcoming_interviews].sort((left, right) => `${left.date} ${left.time || '99:99'}`.localeCompare(`${right.date} ${right.time || '99:99'}`));
+    for (const todo of upcoming.slice(0, 6)) rows.append(todayUpcomingRow(todo));
+    wrap.append(el('section', { class: 'section today-upcoming', 'aria-labelledby': 'today-upcoming-title' }, [
+      el('h2', { class: 'section-head', id: 'today-upcoming-title' }, [el('i', { class: 'dot info' }), '接下来 7 天', el('span', { class: 'n', text: String(upcoming.length) })]),
+      rows,
+      upcoming.length>6?el('div',{class:'today-more-items'},[
+	      el('span',{text:`还有 ${upcoming.length-6} 项安排`} ),
+	      el('button',{class:'mini',text:'打开日历',onclick:()=>switchView('calendar')}),
+      ]):null,
+    ]));
   }
 
-  // ⑤ 未来几天的待办提一句，省得非要去日历翻
-  if (mine.upcoming.length) {
-    const next = mine.upcoming[0];
-    const app=(state.apps??[]).find((item)=>item.id===next.appId);
-    wrap.append(
-      el('p', {
-        class: 'hint-line',
-        text: `接下来：${next.date.slice(5)} ${next.title}${app?` · ${app.company}｜${app.title}`:''}${mine.upcoming.length > 1 ? `（还有 ${mine.upcoming.length - 1} 条）` : ''}`,
-      }),
-    );
-    if(app) wrap.append(el('button',{class:'btn ghost',text:'查看关联投递',onclick:()=>openAppDetail(app.id)}));
-  }
-
+  if (action_total || concern_total) wrap.append(renderWeekProgress());
   const recent=renderRecentApplications();
   if(recent) wrap.append(recent);
   wrap.append(renderTodayJobSuggestions());
   return wrap;
+}
+
+function todayDeadlineRow(app) {
+	const overdue=app.daysLeft<0; // 截止日过后需要立即确认处理结果。
+	return el('div',{class:'row today-action-row'},[
+		el('div',{class:'who'},[
+			el('b',{text:app.company+' · '+app.title}),
+			el('span',{text:app.due?'截止 '+app.due:'安排日期待确认'}),
+		]),
+		el('span',{class:`pill ${overdue?'bad':'warn'}`,text:overdue?`已过 ${-app.daysLeft} 天`:app.daysLeft===0?'今天截止':`还剩 ${app.daysLeft} 天`}),
+		el('button',{class:'mini',text:'查看安排',onclick:()=>openAppDetail(app.id)}),
+	]);
+}
+
+function todayReviewRow(count) {
+	return el('div',{class:'row today-action-row'},[
+		el('div',{class:'who'},[
+			el('b',{text:`复习 ${count} 道到期题`}),
+			el('span',{text:'完成后会按自评安排下次复习'}),
+		]),
+		el('button',{class:'mini',text:'开始复习',onclick:()=>window.location.assign('/interviews?tab=review')}),
+	]);
+}
+
+function todayOpenItem(todo) {
+	if(todo.interviewSessionId){openInterviewSession(todo.interviewSessionId);return;} // 关联面试直达面试准备。
+	const app=(state.apps??[]).find((item)=>item.id===todo.appId); // 普通待办按投递编号查公司资料。
+	if(app){openAppDetail(app.id);return;} // 已关联岗位直接进入档案。
+	const date=new Date(`${todo.date}T12:00:00`); // 使用本地日期构造避免时区偏差。
+	calendarSelected=todo.date;calendarCursor={year:date.getFullYear(),month:date.getMonth()+1};switchView('calendar'); // 独立待办打开日历对应月份。
+}
+
+function todayConcernRow(app,title,detail) {
+	return el('div',{class:'row today-action-row'},[
+		el('div',{class:'who'},[
+			el('b',{text:app.company+' · '+app.title}),
+			el('span',{text:`${title} · ${detail}`}),
+		]),
+		el('button',{class:'mini',text:'打开岗位档案',onclick:()=>openAppDetail(app.id)}),
+	]);
+}
+
+function todayUpcomingRow(todo) {
+	const app=(state.apps??[]).find((item)=>item.id===todo.appId); // 关联信息与日历共用投递 ID。
+	const interview=Boolean(todo.interviewSessionId); // 面试事项直接进入对应准备内容。
+	const when=`${todo.date.slice(5)}${todo.time?' · '+todo.time:''}`; // 显示近期安排的本地日期时间。
+	return el('div',{class:'row today-action-row'},[
+		el('div',{class:'who'},[
+			el('b',{text:todo.title}),
+			el('span',{text:metaLine([when,app?`${app.company}｜${app.title}`:'',todo.note])}),
+		]),
+		el('button',{class:'mini',text:interview?'打开面试准备':app?'查看关联投递':'打开日历',onclick:()=>openUpcomingItem(todo,app)}),
+	]);
+}
+
+function openUpcomingItem(todo,app) {
+	if(todo.interviewSessionId){openInterviewSession(todo.interviewSessionId);return;} // 面试资料直达对应准备页。
+	if(app){openAppDetail(app.id);return;} // 关联投递直达岗位档案。
+	const date=new Date(`${todo.date}T12:00:00`); // 用本地中午避免跨日。
+	calendarSelected=todo.date;calendarCursor={year:date.getFullYear(),month:date.getMonth()+1};switchView('calendar'); // 未关联事项定位到日历。
+}
+
+function renderWeekProgress() {
+	const now=new Date(); // 周统计按本机当前时间计算。
+	const start=new Date(now.getFullYear(),now.getMonth(),now.getDate()); // 从今天零点开始回溯。
+	start.setDate(start.getDate()-((start.getDay()+6)%7)); // 周一作为本周起点。
+	const events=Object.values(state.history??{}).flat().filter((event)=>{ // 只读取服务端返回的已保存事件。
+		const time=Date.parse(event.at);return Number.isFinite(time)&&time>=start.getTime()&&time<=now.getTime(); // 排除无效与未来时间。
+	});
+	const interview_stages=new Set(['screening','ai_interview','interview_1','interview_2','interview_3','hr_interview']); // 仅统计招聘流程里的面试环节。
+	const totals=[
+		['沟通',events.filter((event)=>event.type==='capture'&&event.contacted).length],
+		['投递',events.filter((event)=>['transition','stageCorrection'].includes(event.type)&&event.to==='applied').length],
+		['面试进展',events.filter((event)=>['transition','stageCorrection'].includes(event.type)&&interview_stages.has(event.to)).length],
+		['Offer',events.filter((event)=>['transition','stageCorrection'].includes(event.type)&&event.to==='offer').length],
+	];
+	return el('section',{class:'section today-week', 'aria-labelledby':'today-week-title'},[
+		el('h2',{class:'section-head',id:'today-week-title',text:'本周记录'}),
+		el('div',{class:'today-week-grid'},totals.map(([label,count])=>el('div',{class:'today-week-item'},[
+			el('b',{text:String(count)}),el('span',{text:label}),
+		]))),
+	]);
 }
 
 function renderTodayJobSuggestions(){
@@ -509,9 +587,14 @@ function todoRow(todo, whenText, tone) {
       el('span', { text: metaLine([whenText,app?`${app.company} · ${app.title}`:'',todo.note]) }),
     ]),
     el('div', { class: 'spacer' }),
-    app?el('button',{class:'mini',text:'查看投递',onclick:()=>openAppDetail(app.id)}):null,
-    el('button', { class: 'mini', text: '完成', onclick: () => todoDone(todo.id) }),
+    todo.interviewSessionId ? el('button', { class: 'mini', text: '查看面试', onclick: () => openInterviewSession(todo.interviewSessionId) }) : null,
+    !todo.interviewSessionId ? el('button', { class: 'mini', text: app?'查看投递':'打开日历', onclick: () => todayOpenItem(todo) }) : null,
+    todo.interviewSessionId ? null : el('button', { class: 'mini', text: '完成', onclick: () => todoDone(todo.id) }),
   ]);
+}
+
+function openInterviewSession(sessionId) {
+  window.location.assign(`/interviews?session=${encodeURIComponent(sessionId)}`);
 }
 
 /** 图例的一行：色点 + 名字 + 一句人话解释。 */
@@ -617,7 +700,7 @@ function renderCalendar() {
       ? el('div', { class: 'list' }, dayItems.map((item) => {
           // 投递/排期这两类能点开详情（薪资、渠道、原链接都在那里）；
           // 待办本身没有详情面板，只用「完成 / 删」两个动作。
-          const clickable = Boolean(item.appId);
+          const clickable = Boolean(item.appId || item.interviewSessionId);
           return el('div', {
             class: `row${clickable ? ' clickable' : ''}`,
             title: clickable ? '点击查看详情' : undefined,
@@ -625,7 +708,8 @@ function renderCalendar() {
               ? (event) => {
                   // 行内按钮不能连带打开详情
                   if (event.target?.closest?.('.mini')) return;
-                  openAppDetail(item.appId);
+                  if (item.interviewSessionId) openInterviewSession(item.interviewSessionId);
+                  else openAppDetail(item.appId);
                 }
               : undefined,
           }, [
@@ -635,9 +719,9 @@ function renderCalendar() {
               el('span', { text: metaLine([item.time, item.note]) }),
             ]),
             el('div', { class: 'spacer' }),
-            clickable ? el('button', { class: 'mini row-open', text: '查看', onclick:(event)=>{event.stopPropagation?.();openAppDetail(item.appId);} }) : null,
-            item.todoId ? el('button', { class: 'mini', text: '完成', onclick: (event) => { event.stopPropagation?.(); todoDone(item.todoId); } }) : null,
-            item.todoId ? el('button', { class: 'mini danger', text: '删', onclick: (event) => { event.stopPropagation?.(); todoDrop(item.todoId); } }) : null,
+            clickable ? el('button', { class: 'mini row-open', text: item.interviewSessionId ? '查看面试' : '查看', onclick:(event)=>{event.stopPropagation?.();if(item.interviewSessionId)openInterviewSession(item.interviewSessionId);else openAppDetail(item.appId);} }) : null,
+            item.todoId && !item.interviewSessionId ? el('button', { class: 'mini', text: '完成', onclick: (event) => { event.stopPropagation?.(); todoDone(item.todoId); } }) : null,
+            item.todoId && !item.interviewSessionId ? el('button', { class: 'mini danger', text: '删', onclick: (event) => { event.stopPropagation?.(); todoDrop(item.todoId); } }) : null,
           ]);
         }))
       : el('p', { class: 'hint-line', text: '这一天没有安排。' }),
@@ -672,7 +756,7 @@ function collectCalendarItems() {
 
   for (const todo of state.todos ?? []) {
     if (todo.doneAt || todo.droppedAt) continue;
-    push(todo.date, { kind: '待办', tone: 'info', title: todo.title, time: todo.time, note: todo.note, todoId: todo.id, appId:todo.appId });
+    push(todo.date, { kind: todo.interviewSessionId ? '面试' : '待办', tone: todo.interviewSessionId ? 'warn' : 'info', title: todo.title, time: todo.time, note: todo.note, todoId: todo.id, appId:todo.appId, interviewSessionId: todo.interviewSessionId });
   }
 
   for (const app of state.apps ?? []) {
@@ -927,7 +1011,7 @@ function boardCard(app) {
   if (app.city) meta.append(el('span', { class: 'pill', text: app.city }));
   if (app.salary) meta.append(el('span', { class: 'pill ok', text: app.salary }));
   if (app.appliedAt) meta.append(el('span', { class: 'pill', text: `投 ${dayOfLocal(app.appliedAt).slice(5, 10)}` }));
-  if (app.rounds) meta.append(el('span', { class: 'pill warn', text: `已记 ${app.rounds} 个面试环节` }));
+  if (app.rounds) meta.append(el('span', { class: 'pill warn', text: `已进入 ${app.rounds} 个面试阶段` }));
   if (quiet >= 7 && app.status === 'applied') meta.append(el('span', { class: 'pill', text: `投递无进展 ${quiet}d` }));
   if (quiet >= 7 && ['screening', 'interview_1', 'interview_2', 'interview_3', 'hr_interview', 'offer'].includes(app.status)) meta.append(el('span', { class: 'pill', text: `阶段停留 ${quiet}d` }));
 
@@ -2226,7 +2310,7 @@ function renderSettings() {
 		const result=await api('/api/bundle/restore',upload); // 用户确认后发送同一份文件。
         toast(`已导入 ${result.restored} 个文件${result.backedUp ? `，${result.backedUp} 个旧文件已备份` : ''}`);
         // 数据换了，整页重新取
-        state = await api('/api/state');
+        [state, interviewSummary] = await Promise.all([api('/api/state'), api('/api/interviews/summary').catch(() => null)]);
         mineState = null;
       } catch (error) {
         toast(error.message, true);
@@ -3472,7 +3556,7 @@ async function correctStage(app,to,undo=false){
  * 使用 `/jobs` 这样的路径标记当前视图，同时兼容旧版 `#/jobs` 书签。
  * 服务端会把已知页面路径交给同一份应用入口，刷新后仍能进入该视图。
  */
-const VIEW_KEYS = ['today', 'board', 'calendar', 'jobs', 'resume', 'funnel', 'daily', 'settings'];
+const VIEW_KEYS = ['today', 'board', 'calendar', 'jobs', 'resume', 'funnel', 'interviews', 'daily', 'settings'];
 
 /** 从地址栏读视图；优先旧 hash，再读新路径。未知地址交给默认视图。 */
 function viewFromLocation(){
@@ -3504,7 +3588,7 @@ function syncLocation(view,{replace=false}={}){
 
 function switchView(view) {
   if (!VIEW_KEYS.includes(view)) return;
-  if (['funnel', 'board'].includes(view) && globalThis.location?.pathname !== `/${view}` && typeof globalThis.location?.assign === 'function') {
+  if (['funnel', 'board', 'interviews'].includes(view) && globalThis.location?.pathname !== `/${view}` && typeof globalThis.location?.assign === 'function') {
 	globalThis.location.assign(`/${view}`); // Vue 迁移页面通过完整导航切换入口。
 	return;
   }
@@ -3746,6 +3830,7 @@ async function boot() {
 
   try {
     state = await api('/api/state');
+    interviewSummary = await api('/api/interviews/summary').catch(() => null);
     for (const item of state.directions ?? []) directionLabels.set(item.key, item.label);
     leadsState = await api('/api/leads').catch(() => null);
     // AI 状态：拿不到就当没配置（页面会显示引导，而不是报错）

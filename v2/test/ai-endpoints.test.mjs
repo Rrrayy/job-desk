@@ -59,6 +59,7 @@ async function startMockAi({ failReview = false } = {}) {
       company: '示例公司',
       title: '后端开发实习生',
       city: '南京',
+      salary: '25-35K',
       jd: '岗位职责：负责服务端开发。任职要求：熟悉 C++，2027 届。',
       hardRequirements: ['2027 届', '本科及以上'],
       keywords: ['C++', 'Redis'],
@@ -390,6 +391,7 @@ test('JD 导入（截图）：把 data URL 交给模型并解析结果', async (
     const payload = await res.json();
     assert.equal(payload.extracted, true);
     assert.match(payload.jd, /负责服务端开发/);
+    assert.equal(payload.salary,'25-35K');
   });
 });
 

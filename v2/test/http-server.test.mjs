@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { startServer } from '../server.mjs';
+import { review_contacts } from '../frontend/src/contact.ts'; // 使用实际登记核对逻辑。
 
 /**
  * HTTP 层测试：起一个真的服务（端口 0 让系统分配），用真的 fetch 打进去。
@@ -55,6 +56,81 @@ test('POST /api/events：capture 之后 state 里能看到', async () => {
     assert.equal(state.apps[0].status, 'inbox');
     assert.equal(state.apps[0].appliedAt, '');
   });
+});
+
+test('30 条批量登记混有缺项和重复时可保存原文并在岗位详情读取',async()=>{ // 同一岗位只通过 ID 关联原文。
+	await withServer(async({base})=>{ // 所有写入都落在临时台账。
+		const valid=Array.from({length:30},(_,index)=>'示例公司'+index+'|研发|上海'); // 模拟一次录入 30 家公司。
+		const rows=review_contacts([...valid,'缺少字段',valid[0]].join('\n'),[]); // 故意加入缺项和重复。
+		assert.equal(rows.length,32); // 预览不静默丢行。
+		assert.equal(rows.filter(row=>!row.reason).length,30); // 无效项不会挡住有效岗位。
+		assert.match(rows[30].reason,/补齐公司和岗位/); // 缺项标记清楚。
+		assert.equal(rows[31].reason,'本批疑似重复'); // 重复项不再次保存。
+		for(const [index,row] of rows.entries()){ // 按看板的顺序逐条提交。
+			if(row.reason)continue; // 无效或重复项在保存前跳过。
+			const response=await post(base,'/api/events',{type:'capture',appId:'batch-'+index,contacted:true,data:{...row.fields,channel:'boss',original:row.original,...(index===0?{jd:'截图识别的职位正文'}:{})}}); // 验证普通原文和截图 JD 都能保存。
+			assert.equal(response.status,200); // 服务端接受核对后的内容。
+		} // 完成批次。
+		const state=await (await fetch(base+'/api/state')).json(); // 模拟页面刷新。
+		assert.equal(state.apps.length,30); // 只产生有效岗位。
+		assert.equal(Object.hasOwn(state.apps[0],'original'),false); // 原文不进入看板列表载荷。
+		for(const row of [rows[0],rows[15],rows[29]]){ // 抽查前、中、末记录。
+			const app=state.apps.find(item=>item.company===row.fields.company); // 按公司找到对应记录。
+			const detail=await fetch(base+'/api/applications/original?appId='+encodeURIComponent(app.id)); // 懒加载详情资料。
+			const detail_data=await detail.json(); // 读取延迟加载的岗位材料。
+			assert.equal(detail_data.original,row.original); // 内容与原岗位一致。
+			if(row.fields.company==='示例公司0'){assert.equal(detail_data.jd,'截图识别的职位正文');assert.equal(detail_data.jd_source,'capture')} // 截图识别正文来源准确。
+		} // 完成关联核验。
+		const deleted=state.apps[0]; // 选择一条记录。
+		await post(base,'/api/events',{type:'applicationDelete',appId:deleted.id,stageVersion:deleted.stageVersion}); // 移入最近删除。
+		assert.equal((await fetch(base+'/api/applications/original?appId='+deleted.id)).status,404); // 删除内容不可通过详情泄露。
+	}); // 隔离目录由 withServer 清理。
+}); // 完成原文详情接口测试。
+
+test('POST /api/events 拒绝过长或非文本的原始岗位内容',async()=>{ // 限制原文大小。
+	await withServer(async({base})=>{ // 不触碰用户目录。
+		const body={type:'capture',appId:'too-long-original',contacted:true,data:{company:'甲',title:'研发',original:'x'.repeat(20001)}}; // 超出单条材料上限。
+		const response=await post(base,'/api/events',body); // 通过真实 HTTP 校验。
+		assert.equal(response.status,400); // 清楚拒绝。
+		assert.match((await response.json()).error,/2 万字/); // 给出可操作提示。
+	}); // 清理临时数据。
+}); // 完成长度限制测试。
+
+test('BOSS 打招呼快速登记：创建已沟通状态、不计为已投且重复提交不新增记录', async () => {
+	await withServer(async ({ base }) => {
+		const data={company:'沟通公司',title:'后端工程师',city:'上海',salary:'25K',url:'https://www.zhipin.com/job/123',channel:'boss'};
+		const first=await post(base,'/api/events',{type:'capture',appId:'boss-contact-1',contacted:true,data});
+		assert.equal(first.status,200);
+		let state=await first.json();
+		assert.equal(state.apps.length,1);
+		assert.equal(state.apps[0].status,'contacted');
+		assert.equal(state.apps[0].appliedAt,'');
+		assert.equal(state.history['boss-contact-1'][0].contacted,true); // 首页周统计只把主动沟通计入沟通数。
+		const duplicate=await post(base,'/api/events',{type:'capture',appId:'boss-contact-2',contacted:true,data});
+		assert.equal(duplicate.status,200);
+		state=await duplicate.json();
+		assert.equal(state.apps.length,1);
+		assert.equal(state.apps[0].status,'contacted');
+		assert.equal(state.apps[0].notes.length,1);
+	});
+});
+
+test('BOSS 打招呼快速登记：关联未投岗位时沿用原 ID，已投记录不被降级', async () => {
+	await withServer(async ({ base }) => {
+		await post(base,'/api/events',{type:'capture',appId:'prior-inbox',data:{company:'先存公司',title:'后端工程师'}});
+		const first=await post(base,'/api/events',{type:'capture',appId:'new-inbox-id',contacted:true,data:{company:'先存公司',title:'后端工程师',city:'上海',channel:'boss'}});
+		let state=await first.json();
+		assert.equal(state.apps.length,1);
+		assert.equal(state.apps[0].id,'prior-inbox');
+		assert.equal(state.apps[0].status,'contacted');
+		await post(base,'/api/events',{type:'transition',appId:'prior-inbox',to:'applied'});
+		const second=await post(base,'/api/events',{type:'capture',appId:'new-applied-id',contacted:true,data:{company:'先存公司',title:'后端工程师',city:'上海',channel:'boss'}});
+		state=await second.json();
+		assert.equal(state.apps.length,1);
+		assert.equal(state.apps[0].status,'applied');
+		assert.ok(state.apps[0].appliedAt);
+		assert.ok(state.apps[0].notes.some((note)=>note.text.includes('BOSS 打招呼')));
+	});
 });
 
 test('POST /api/events：非法迁移被拒，且不会写坏状态', async () => {

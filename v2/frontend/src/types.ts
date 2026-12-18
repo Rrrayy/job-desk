@@ -46,3 +46,58 @@ export interface ApplicationState {
 	labels: Record<string, string>;
 	edges: Record<string, string[]>;
 }
+
+export interface InterviewQuestion {
+	id: string;
+	question: string;
+	answer: string;
+	followUps: string[];
+	studyCardId: string;
+	rating: string;
+}
+
+export interface InterviewSession {
+	id: string;
+	appId: string;
+	company: string;
+	title: string;
+	stage: string;
+	status: 'planned' | 'completed' | 'cancelled';
+	scheduledDate: string;
+	time: string;
+	format: string;
+	result: string;
+	summary: string;
+	questions: InterviewQuestion[];
+	todoId: string;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface StudyCard {
+	id: string;
+	question: string;
+	answer: string;
+	explanation: string;
+	followUps: string[];
+	pitfalls: string;
+	example: string;
+	category: string;
+	tags: string[];
+	source: string;
+	difficulty: string;
+	reviewCount: number;
+	lapses: number;
+	intervalDays: number;
+	dueDate: string;
+	reviews: Array<{ id: string; at: string; rating: string; intervalDays: number }>;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface InterviewState {
+	sessions: InterviewSession[];
+	archivedSessions: InterviewSession[];
+	cards: StudyCard[];
+	archivedCards: StudyCard[];
+}

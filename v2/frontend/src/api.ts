@@ -1,4 +1,4 @@
-import type { ApplicationState } from './types';
+import type { ApplicationState, InterviewState } from './types';
 
 export async function loadApplicationState(signal?: AbortSignal): Promise<ApplicationState> {
 	const response = await fetch('/api/state', { signal });
@@ -8,8 +8,28 @@ export async function loadApplicationState(signal?: AbortSignal): Promise<Applic
 	return response.json() as Promise<ApplicationState>;
 }
 
+export async function loadInterviewState(signal?: AbortSignal): Promise<InterviewState> {
+	const response = await fetch('/api/interviews', { signal });
+	if (!response.ok) throw new Error(`读取面试资料失败（HTTP ${response.status}）`);
+	return response.json() as Promise<InterviewState>;
+}
+
+export async function saveInterviewEvent(event: Record<string, unknown>, signal?: AbortSignal): Promise<{ interviews: InterviewState; importResult?: { added: number; skipped: number } }> {
+	const response = await fetch('/api/events', {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify(event),
+		signal,
+	});
+	if (!response.ok) {
+		const payload = await response.json().catch(() => null) as { error?: string } | null;
+		throw new Error(payload?.error ?? `保存面试资料失败（HTTP ${response.status}）`);
+	}
+	return response.json() as Promise<{ interviews: InterviewState; importResult?: { added: number; skipped: number } }>;
+}
+
 export async function saveApplicationEvent(
-	event: { type: 'transition'; appId: string; to: string } | { type: 'stageCorrection'; appId: string; to: string; stageVersion: number; undo?: boolean } | { type: 'applicationDelete' | 'applicationRestore'; appId: string; stageVersion: number } | { type: 'note'; appId: string; data: { text: string } } | { type: 'schedule'; appId: string; data: { at: string } },
+	event: { type: 'capture'; appId: string; contacted: true; data: { original?:string; jd?:string; company: string; title: string; city?: string; salary?: string; url?: string; channel: string } } | { type: 'transition'; appId: string; to: string } | { type: 'stageCorrection'; appId: string; to: string; stageVersion: number; undo?: boolean } | { type: 'applicationDelete' | 'applicationRestore'; appId: string; stageVersion: number } | { type: 'note'; appId: string; data: { text: string } } | { type: 'schedule'; appId: string; data: { at: string } },
 	signal?: AbortSignal,
 ): Promise<ApplicationState> {
 	const response = await fetch('/api/events', {
