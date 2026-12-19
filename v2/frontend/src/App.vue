@@ -67,7 +67,7 @@ watchEffect(() => {
 
 		<main class="main" id="vue-app-main" tabindex="-1">
 			<header class="page-head">
-				<div class="page-title">
+				<div :key="route.name" class="page-title">
 					<h1>{{ page_titles[String(route.name)]?.title ?? '求职工作台' }}</h1>
 					<p>{{ page_titles[String(route.name)]?.description ?? '' }}</p>
 				</div>

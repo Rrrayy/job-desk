@@ -10,7 +10,7 @@
  * 缓存版本号：改了 shell 文件就 bump 一次，旧缓存会被清掉。
  */
 
-const VERSION = 'v3.4.3-action-center'; // 刷新今天页行动中心并清理旧版前端缓存。
+const VERSION = 'v3.4.3-motion-1'; // 刷新今天页行动中心并清理旧版前端缓存。
 const SHELL_CACHE = `jobdesk-shell-${VERSION}`;
 const SHELL_FILES = ['/', '/index.html', '/funnel', '/board', '/interviews', '/app.js', '/styles.css', '/icon.svg', '/manifest.webmanifest'];
 

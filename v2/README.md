@@ -2,7 +2,9 @@
 
 **求职管线：把投递当事件流管。** 本地优先保存数据，CLI 与 API 共用核心业务规则。
 
-当前发行版为 **v3.4.3**（Git 标签 `v3.4.3`），提供 Windows x64 便携版与 Ubuntu 24.04 amd64 安装包。下载与变更说明见 [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest)，本版发布说明见 [docs/RELEASE-v3.4.3.md](docs/RELEASE-v3.4.3.md)。
+最近发行版为 **v3.4.3**（Git 标签 `v3.4.3`），提供 Windows x64 便携版与 Ubuntu 24.04 amd64 安装包。下载与变更说明见 [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest)，该版发布说明见 [docs/RELEASE-v3.4.3.md](docs/RELEASE-v3.4.3.md)。主分支改动尚未发布。
+
+**当前工作区**包含 Vue 面试工作台、批量岗位录入、Markdown 题库、口述复习和共享页面动效。动画就近响应用户操作，位移和缩放受到限制，系统开启“减少动态效果”或打印时会关闭。本地构建不依赖 CDN。上述开发改动暂未进入 v3.4.3 发行包。
 
 ```bash
 npm ci                         # Vue 前端开发与构建需要安装项目依赖
@@ -27,15 +29,23 @@ npm start                      # 打开 http://127.0.0.1:5178
 
 以下截图均使用**虚构示例数据**，只展示界面结构，不是真实投递记录：
 
-**今天页**：今天要处理的事、求职进度、最近投递动态与岗位建议。
+**今天页**：今天要处理的事、求职进度、需要关注的岗位和近期面试安排。
 
 ![今天页：页首概览、最近投递动态与岗位建议](../docs/screenshots/today.png)
 
 **投递看板**：纵向阶段分组，支持按阶段筛选与快速定位。
 
-![投递看板：纵向阶段分组与快速定位](../docs/screenshots/board.png)
+![投递看板：招聘阶段分组、批量录入与投递管理](../docs/screenshots/board.png)
 
-**投递操作**：「更多操作」里的删除入口，以及看板顶部的「最近删除」。
+**面试准备**：关联岗位和面试时间，记录轮次复盘，再进入面经题库与日常复习。
+
+![面试准备：近期安排、面试记录与复习入口](../docs/screenshots/interviews.png)
+
+**投递漏斗**：按当前招聘阶段查看投递分布。
+
+![投递漏斗：招聘进展概览](../docs/screenshots/funnel.png)
+
+**岗位详情**：查看招聘阶段、面试入口、跟进日期、备注和招聘时间线。
 
 ![投递操作：删除这条投递与最近删除入口](../docs/screenshots/application.png)
 
@@ -346,10 +356,10 @@ core/resume-store.mjs      本地档案、原文与版本保存
 
 ```bash
 npm test       # node --test "test/*.test.mjs"
-npm run verify # 秘密扫描 + Vue 类型检查 + 602 项测试 + MCP 12/12
+npm run verify # 秘密扫描 + Vue 类型检查 + 全部自动测试 + MCP 12/12
 ```
 
-**602 项**，分布在 54 个 `test/*.test.mjs` 文件中，覆盖：状态机完整性、非法迁移、
+**650 项**，分布在 55 个 `test/*.test.mjs` 文件中，覆盖：状态机完整性、非法迁移、
 appliedAt 的产生条件与不可覆盖性、事件乱序、缺字段容错、悬空事件、沉默天数、漏斗口径；
 简历侧另有 12 个方向的结构唯一性（章节顺序 / 结构签名 / terms 重合度）、
 48 个「方向 × 版式」组合的缩略图渲染与确定性、三个模板库端点的状态码与**零写盘**、

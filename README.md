@@ -13,7 +13,7 @@
 
 </div>
 
-![简历工作台，左侧编辑项目，右侧实时预览 A4](docs/screenshots/resume.png)
+![今天页：求职进度、待办与面试安排](docs/screenshots/today.png)
 
 ## Job Desk 适合谁
 
@@ -25,6 +25,7 @@
 | **简历工作台** | 新建、套用 12 个岗位模板或导入文件。搜索在用草稿，归档旧版本，在回收站恢复已删除简历。支持实时 A4 预览和 PDF、Word、HTML、Markdown 导出。 |
 | **岗位匹配** | 用已保存的简历对照 JD，查看优势、缺口、风险与改写建议。核对建议后可生成独立的定向副本。 |
 | **投递台账** | 用看板跟进状态，日历安排面试和待办。给投递绑定简历快照，日后可重新下载当时的版本。 |
+| **面试与学习** | 关联岗位与面试轮次，记录实际问题和复盘；题库支持 Markdown 导入、口述复习和回看间隔。 |
 | **日常复盘** | 查看沉默岗位、跟进事项和漏斗。支持本地一键备份、CLI 导出及 MCP 调用。 |
 
 ## 快速开始
@@ -65,11 +66,19 @@ Ubuntu 版默认数据目录为 `${XDG_DATA_HOME:-$HOME/.local/share}/jobdesk`�
 <table>
 <tr><th>岗位池</th><th>投递看板</th></tr>
 <tr><td><img src="docs/screenshots/jobs.png" alt="岗位池和筛选条件"></td><td><img src="docs/screenshots/board.png" alt="投递看板和状态泳道"></td></tr>
+<tr><th>今天与面试准备</th><th>投递漏斗</th></tr>
+<tr><td><img src="docs/screenshots/today.png" alt="行动中心与待办安排"><br><img src="docs/screenshots/interviews.png" alt="面试安排、复盘和复习入口"></td><td><img src="docs/screenshots/funnel.png" alt="投递阶段统计"></td></tr>
 </table>
 
-[查看投递简历快照演示](docs/screenshots/application.png) · [查看今天页演示](docs/screenshots/today.png)
+[查看岗位详情演示](docs/screenshots/application.png) · [查看今天页演示](docs/screenshots/today.png)
 
 > 演示使用虚构岗位和简历。模板只使用示例资料，点「从我的求职档案填充」后，可以逐项核对、选中自己的资料。
+
+## 当前源码工作区的开发进展
+
+当前工作区包含 Vue 面试准备工作台、批量岗位录入、Markdown 面经题库和口述复习，并改进今天页的行动提示。全站动效覆盖页面切换、面试答案揭示、操作反馈、数据统计和弹窗，同时尊重系统“减少动态效果”设置。截图使用独立的虚构演示资料。
+
+GitHub 最新发行版仍是 v3.4.3，发行下载尚未包含这些工作区开发改动。发布版本的安装包和历史变更以 [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest) 为准，开发说明见 [v2/README.md](v2/README.md)。
 
 ## 3.4.3 有哪些变化
 
@@ -78,7 +87,7 @@ Ubuntu 版默认数据目录为 `${XDG_DATA_HOME:-$HOME/.local/share}/jobdesk`�
 - **归档恢复**。归档的投递可以恢复到归档前的阶段，恢复时不会重复累计面试轮次。
 - **双端一致**。旧版网页与新版投递看板都支持撤销、更正、恢复和投递详情，看到的状态一致。
 - **状态不被覆盖**。同时打开多个页面时，旧页面不会用过期状态盖掉最新进度；阶段时间与事件记录都会校验，投递日期、备注和简历快照保持不变。
-- 本版本通过 595 项自动化测试，MCP 审计 12/12。
+- v3.4.3 发布时通过 595 项自动化测试和 MCP 审计 12/12。当前工作区验证结果见开发手册。
 
 ## 3.4.2 有哪些变化
 
@@ -142,6 +151,6 @@ cd v2
 npm run verify
 ```
 
-`npm run verify` 依次执行秘密扫描、类型检查、595 项测试和 MCP 审计（12/12）。PDF 端到端测试需要本机 Edge 或 Chrome 与中文字体；MCP 实时扫描会访问依赖的招聘源与网络。
+`npm run verify` 依次执行秘密扫描、类型检查、当前自动化测试套件和 MCP 审计（12/12）。PDF 端到端测试需要本机 Edge 或 Chrome 与中文字体；MCP 实时扫描会访问依赖的招聘源与网络。
 
 [开发与 CLI 手册](v2/README.md) · [贡献指南](CONTRIBUTING.md) · [问题反馈](https://github.com/Rrrayy/job-desk/issues) · [安全报告](SECURITY.md) · [第三方声明](THIRD-PARTY.md) · [MIT License](LICENSE)

@@ -35,6 +35,7 @@ const TITLES = {
 };
 
 let current = 'today';
+let displayed_view=''; // 只在完成页面切换时播放入场，筛选与保存沿用当前视图。
 let state = null;
 let interviewSummary = null;
 let leadsState = null;
@@ -3506,6 +3507,10 @@ async function render() {
 
 	const editor=mineEditing?.editor; // 工作台预览需要连续挂载。
 	if(editor&&editor.root!==view) disposeResumePreview(mineEditing); // 离开编辑页时释放预览。
+	if(displayed_view!==current){ // 首次进入和历史导航共用同一个入口。
+		view.classList.add('page-arrival'); // 不对简历编辑中的 iframe 重新挂载。
+		displayed_view=current; // 同页重绘不重复入场。
+	}
 	if(appEl.children[0]!==view) appEl.replaceChildren(view); // 不重复挂载同一份预览 iframe。
 	if(editor?.root===view&&mineEditing.previewRevision===-1&&!mineEditing.previewRequest) void refreshResumePaper(mineEditing); // 首次挂载后再开始加载。
   renderChrome();

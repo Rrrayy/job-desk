@@ -1,5 +1,9 @@
 # 第三方作品与许可
 
+## 界面动效
+
+[Animate.css 4.1.1](https://github.com/animate-css/animate.css/tree/v4.1.1) 的 fadeIn、fadeInUp、zoomIn、pulse 和 shakeX 经重命名、缩小幅度后用于本地界面。MIT 许可全文随 [共享样式表](v2/web/styles.css) 分发。
+
 ## 版式结构参考
 
 简历版式的骨架参考了 [jianli.kamacoder.com](https://jianli.kamacoder.com/) 的三套模板：
