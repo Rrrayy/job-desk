@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { foldInterview, normalizeStudyQuestion, parseInterviewSession, parseStudyCard, parseStudyMarkdown, reviewInterval } from '../core/interview.mjs';
+import { shiftDay } from '../core/todo.mjs';
+import { exportStudyMarkdown, foldInterview, normalizeStudyQuestion, parseInterviewSession, parseStudyCard, parseStudyMarkdown, reviewInterval } from '../core/interview.mjs';
 import { startServer } from '../server.mjs';
 
 async function with_server(run) {
@@ -41,6 +42,109 @@ test('面试轮次校验日期、时刻、阶段和投递引用', () => {
 	const parsed = parseInterviewSession({ appId: 'app1', stage: 'first_round', scheduledDate: '2026-12-20' }, applications);
 	assert.equal(parsed.session.company, '示例公司');
 	assert.equal(parsed.session.title, '后端工程师');
+});
+
+test('面试题目分类会持久化，旧面经兼容且算法细分只用于算法题', () => {
+	const parsed = parseInterviewSession({
+		company: '示例公司',
+		title: 'C++ 工程师',
+		stage: 'first_round',
+		questions: [
+			{ question: 'TCP 三次握手的过程？', questionType: '专业知识', category: '计算机网络', algorithmCategory: '忽略此分类' },
+			{ question: '合并两个有序链表', questionType: '算法题', category: 'C++', algorithmCategory: '链表', algorithmCategories: ['链表', '双指针与滑动窗口', '链表', '非法分类'] },
+			{ question: '旧数据题目' },
+		],
+	});
+	assert.equal(parsed.session.questions[0].category, '计算机网络');
+	assert.equal(parsed.session.questions[0].algorithmCategory, '');
+	assert.equal(parsed.session.questions[1].category, '算法题');
+	assert.equal(parsed.session.questions[1].algorithmCategory, '链表');
+	assert.deepEqual(parsed.session.questions[1].algorithmCategories, ['链表', '双指针与滑动窗口']);
+	assert.equal(parsed.session.questions[2].questionType, '其他');
+	assert.equal(parsed.session.questions[2].category, '未分类');
+});
+
+test('面经评分在同一次保存中创建或关联题卡并安排复习，重试不重复', async () => {
+	await with_server(async ({ base, directory }) => {
+		await post_json(base, { type: 'studyCard', cardId: 'sc_tcp_existing', data: { question: 'TCP 为什么要三次握手？', answer: '确认双方收发能力和初始序列号。', category: '计算机网络', source: '已整理的题卡' } });
+		await post_json(base, { type: 'studyReview', cardId: 'sc_tcp_existing', reviewId: 'rv_tcp_existing', rating: 'good' });
+		const payload = { type: 'interviewSession', sessionId: 'is_auto_review', data: { company: '面后自动整理', title: 'C++ 工程师', stage: 'first_round', status: 'completed', questions: [
+			{ id: 'iq_good', question: 'RAII 的作用是什么？', questionType: '专业知识', category: 'C++', answer: '资源生命周期绑定对象生命周期。', rating: 'good' },
+			{ id: 'iq_missed', question: '虚函数表何时建立？', questionType: '专业知识', category: 'C++', answer: '', rating: 'missed' },
+			{ id: 'iq_existing', question: 'TCP 为什么要三次握手？', questionType: '专业知识', category: '计算机网络', answer: '当时没说清，尤其没说初始序列号。', rating: 'partial' },
+			{ id: 'iq_pending', question: '请介绍一下你最近的项目', questionType: '项目深挖', category: '项目经历', answer: '待回忆', rating: '' },
+		] } };
+		const first = await post_json(base, payload);
+		assert.equal(first.status, 200);
+		const result = await first.json();
+		const saved_session = result.interviews.sessions[0];
+		assert.equal(result.interviewResult.added, 2);
+		assert.equal(result.interviewResult.linked, 3);
+		assert.equal(result.interviewResult.scheduled, 3);
+	assert.ok(saved_session.questions.filter((question) => question.rating).every((question) => question.studyCardId && question.reviewId && question.reviewedRating === question.rating));
+		assert.equal(saved_session.questions.find((question) => question.id === 'iq_pending').studyCardId, '');
+		const good_card = result.interviews.cards.find((card) => card.id === saved_session.questions.find((question) => question.id === 'iq_good').studyCardId);
+		const missed_card = result.interviews.cards.find((card) => card.id === saved_session.questions.find((question) => question.id === 'iq_missed').studyCardId);
+		assert.equal(good_card.reviewCount, 1);
+		assert.equal(good_card.reviews[0].rating, 'good');
+		assert.equal(good_card.reviews[0].sessionId, 'is_auto_review');
+		const reviewed_at = new Date(good_card.reviews[0].at);
+		const reviewed_day = `${reviewed_at.getFullYear()}-${String(reviewed_at.getMonth() + 1).padStart(2, '0')}-${String(reviewed_at.getDate()).padStart(2, '0')}`;
+		assert.equal(good_card.dueDate, shiftDay(reviewed_day, 4));
+		assert.equal(missed_card.answer, '');
+		assert.equal(missed_card.reviews[0].rating, 'again');
+		assert.equal(missed_card.dueDate, shiftDay(reviewed_day, 1));
+		const linked_card = result.interviews.cards.find((card) => card.id === 'sc_tcp_existing');
+		assert.equal(saved_session.questions.find((question) => question.id === 'iq_existing').studyCardId, linked_card.id);
+		assert.equal(linked_card.answer, '确认双方收发能力和初始序列号。');
+		assert.equal(linked_card.source, '已整理的题卡');
+		assert.equal(linked_card.reviewCount, 2);
+		assert.equal(linked_card.reviews.at(-1).rating, 'hard');
+		const event_count = readFileSync(join(directory, 'events.jsonl'), 'utf8').trim().split(/\r?\n/).length;
+		const retry = await post_json(base, payload);
+		assert.equal(retry.status, 200);
+		assert.equal(readFileSync(join(directory, 'events.jsonl'), 'utf8').trim().split(/\r?\n/).length, event_count);
+		const retried_state = await retry.json();
+		assert.equal(retried_state.interviews.cards.length, 3);
+		assert.equal(retried_state.interviews.cards.find((card) => card.id === 'sc_tcp_existing').reviewCount, 2);
+		assert.equal(retried_state.interviews.cards.find((card) => card.id === saved_session.questions.find((question) => question.id === 'iq_good').studyCardId).reviewCount, 1);
+		assert.equal(retried_state.interviews.cards.find((card) => card.id === saved_session.questions.find((question) => question.id === 'iq_missed').studyCardId).reviewCount, 1);
+		const edited_session = retried_state.interviews.sessions[0];
+		edited_session.summary = '下次需要补好虚函数表知识';
+		edited_session.questions[1].rating = 'partial';
+		const edited = await post_json(base, { type: 'interviewSessionEdit', sessionId: edited_session.id, data: edited_session });
+		assert.equal(edited.status, 200);
+		const edited_state = (await edited.json()).interviews;
+		const improved_card = edited_state.cards.find((card) => card.id === edited_session.questions[1].studyCardId);
+		assert.equal(improved_card.reviewCount, 2);
+		assert.equal(improved_card.reviews.at(-1).rating, 'hard');
+		assert.equal(edited_state.sessions[0].questions[1].reviewedRating, 'partial');
+		const prior_card_id=edited_state.sessions[0].questions[1].studyCardId;
+		const corrected_session=edited_state.sessions[0];
+		corrected_session.questions[1].question='虚函数表在对象构造的哪个阶段建立？';
+		const corrected=await post_json(base,{type:'interviewSessionEdit',sessionId:corrected_session.id,data:corrected_session});
+		assert.equal(corrected.status,200);
+		const corrected_state=(await corrected.json()).interviews;
+		const corrected_question=corrected_state.sessions[0].questions[1];
+		assert.notEqual(corrected_question.studyCardId,prior_card_id);
+		assert.equal(corrected_question.reviewedRating,'partial');
+		assert.equal(corrected_state.cards.find((card)=>card.id===corrected_question.studyCardId).question,'虚函数表在对象构造的哪个阶段建立？');
+		assert.equal(corrected_state.cards.find((card)=>card.id===prior_card_id).question,'虚函数表何时建立？');
+	});
+});
+
+test('算法题可保存多个算法方向，不写入普通知识方向并加入题库标签',async()=>{
+	await with_server(async({base})=>{
+		const response=await post_json(base,{type:'interviewSession',sessionId:'is_algorithm_categories',data:{company:'算法面试公司',title:'算法工程师',stage:'first_round',status:'completed',questions:[{id:'iq_multi_category',question:'合并两个有序链表',questionType:'算法题',category:'C++',algorithmCategories:['链表','双指针与滑动窗口'],rating:'missed'}]}});
+		assert.equal(response.status,200);
+		const state=await response.json();
+		const question=state.interviews.sessions[0].questions[0];
+		assert.equal(question.category,'算法题');
+		assert.deepEqual(question.algorithmCategories,['链表','双指针与滑动窗口']);
+		const card=state.interviews.cards.find((item)=>item.id===question.studyCardId);
+		assert.ok(card.tags.includes('链表'));
+		assert.ok(card.tags.includes('双指针与滑动窗口'));
+	});
 });
 
 test('题卡要求问题和回答重点，并限制异常内容', () => {
@@ -86,6 +190,29 @@ test('Markdown 保留标题末尾的 C# 并让显式分类覆盖标题分类', (
 	assert.equal(parsed.cards.length, 1);
 	assert.equal(parsed.cards[0].question, 'C#');
 	assert.equal(parsed.cards[0].category, '.NET');
+});
+
+test('题库导出再导入保留方向、答案、追问、标签和来源', () => {
+	const markdown = exportStudyMarkdown([{ question: 'TCP 如何建立连接？', answer: 'SYN、SYN ACK、ACK。', explanation: '双方都要确认初始序列号。', followUps: ['为什么不是两次？'], pitfalls: '避免把 ACK 当作业务确认。', example: '抓包观察三次报文。', category: '计算机网络', tags: ['TCP', '握手'], source: '真实面试记录', difficulty: '深入' }]);
+	const parsed = parseStudyMarkdown(markdown);
+	assert.equal(parsed.cards.length, 1);
+	assert.equal(parsed.cards[0].question, 'TCP 如何建立连接？');
+	assert.equal(parsed.cards[0].category, '计算机网络');
+	assert.equal(parsed.cards[0].answer, 'SYN、SYN ACK、ACK。');
+	assert.equal(parsed.cards[0].explanation, '双方都要确认初始序列号。');
+	assert.deepEqual(parsed.cards[0].followUps, ['为什么不是两次？']);
+	assert.equal(parsed.cards[0].pitfalls, '避免把 ACK 当作业务确认。');
+	assert.equal(parsed.cards[0].example, '抓包观察三次报文。');
+	assert.deepEqual(parsed.cards[0].tags, ['TCP', '握手']);
+	assert.equal(parsed.cards[0].source, '真实面试记录');
+});
+
+test('Markdown 预览提示超长字段并保留题目来源行号', () => {
+	const parsed = parseStudyMarkdown(`# 操作系统\n\n## ${'超长标题'.repeat(510)}\n\n**回答重点**\n${'答案'.repeat(6100)}`);
+	assert.equal(parsed.cards[0].sourceLine, 3);
+	assert.deepEqual(parsed.cards[0].fieldWarnings, ['题目超过 2000 字', '回答重点超过 12000 字']);
+	assert.equal(parsed.cards[0].question.length, 2000);
+	assert.equal(parsed.cards[0].answer.length, 12000);
 });
 
 test('Markdown 合并重复问题时保留单题允许的全部追问', () => {
@@ -323,6 +450,63 @@ test('Markdown 批量导入保留空答案题且不把它们安排复习，重�
 		const current = await (await fetch(`${base}/api/interviews`)).json();
 		assert.equal(current.cards.length, 2);
 		assert.equal(current.cards[0].source, 'personal.md');
+	});
+});
+
+test('题库导入预览标出来源行、已有题和文件重复，并只保存确认选择的修改项', async () => {
+	await with_server(async ({ base }) => {
+		await post_json(base, { type: 'studyCard', cardId: 'sc_preview_existing', data: { question: '已有网络题', answer: '原答案', category: '计算机网络' } });
+		const markdown = ['# 计算机网络', '## 已有网络题', '**回答重点**', '文件答案', '## 新网络题', '- 追问：如何验证？', '## 新网络题？'].join('\n');
+		const preview_response = await post_json(base, '/api/interviews/import-preview', { markdown, filename: 'network.md' });
+		assert.equal(preview_response.status, 200);
+		const preview = await preview_response.json();
+		assert.equal(preview.totalCount, 3);
+		assert.equal(preview.cards.length, 2);
+		assert.equal(preview.cards[0].importStatus, '已有题目');
+		assert.equal(preview.cards[0].sourceLine, 2);
+		assert.equal(preview.cards[1].importStatus, '文件内重复');
+		assert.equal(preview.cards[1].category, '计算机网络');
+		assert.equal(preview.cards[1].sourceLine, 5);
+		assert.deepEqual(preview.cards[1].duplicateLines, [7]);
+		const saved = await post_json(base, { type: 'studyCardImport', filename: 'network.md', markdown, selectedCards: [{ sourceQuestion: '新网络题', question: '新网络题（已核对）', answer: '核对后的答案', explanation: '', followUps: ['如何验证？'], pitfalls: '', example: '', category: '计算机网络', tags: [], source: '', difficulty: '进阶' }] });
+		assert.equal(saved.status, 200);
+		const state = await saved.json();
+		assert.deepEqual(state.importResult, { added: 1, skipped: 2 });
+		assert.ok(state.interviews.cards.some((card) => card.question === '新网络题（已核对）' && card.answer === '核对后的答案'));
+	});
+});
+
+test('Markdown 在 180 KB 文件限制内时，JSON 换行转义超过 256 KB 仍可预览和确认', async () => {
+	await with_server(async ({ base }) => {
+		const markdown = `## 换行较多的题目\n${'\n'.repeat(140_000)}`;
+		assert.ok(Buffer.byteLength(markdown, 'utf8') < 180 * 1024);
+		assert.ok(Buffer.byteLength(JSON.stringify({ markdown }), 'utf8') > 256 * 1024);
+		const preview = await post_json(base, '/api/interviews/import-preview', { markdown, filename: 'blank-lines.md' });
+		assert.equal(preview.status, 200);
+		const saved = await post_json(base, { type: 'studyCardImport', markdown, filename: 'blank-lines.md', selectedCards: [{ sourceQuestion: '换行较多的题目', question: '换行较多的题目', answer: '', category: '技术基础', followUps: [] }] });
+		assert.equal(saved.status, 200);
+		assert.equal((await saved.json()).interviews.cards.length, 1);
+	});
+});
+
+test('题库批量归档与恢复一次提交，保留复习记录并拒绝过期选择', async () => {
+	await with_server(async ({ base }) => {
+		await post_json(base, { type: 'studyCard', cardId: 'sc_bulk_a', data: { question: '题目甲', answer: '答案甲' } });
+		await post_json(base, { type: 'studyCard', cardId: 'sc_bulk_b', data: { question: '题目乙', answer: '答案乙' } });
+		await post_json(base, { type: 'studyReview', cardId: 'sc_bulk_a', reviewId: 'rv_bulk_a', rating: 'good' });
+		const archived = await post_json(base, { type: 'studyCardsArchive', cardIds: ['sc_bulk_a', 'sc_bulk_b'] });
+		assert.equal(archived.status, 200);
+		const archived_state = (await archived.json()).interviews;
+		assert.equal(archived_state.cards.length, 0);
+		assert.equal(archived_state.archivedCards.length, 2);
+		assert.equal(archived_state.archivedCards.find((card) => card.id === 'sc_bulk_a').reviewCount, 1);
+		assert.equal((await post_json(base, { type: 'studyCardsRestore', cardIds: ['sc_bulk_a', 'sc_bulk_a'] })).status, 400);
+		const restored = await post_json(base, { type: 'studyCardsRestore', cardIds: ['sc_bulk_a', 'sc_bulk_b'] });
+		assert.equal(restored.status, 200);
+		const restored_state = (await restored.json()).interviews;
+		assert.equal(restored_state.cards.length, 2);
+		assert.equal(restored_state.cards.find((card) => card.id === 'sc_bulk_a').reviewCount, 1);
+		assert.equal((await post_json(base, { type: 'studyCardsArchive', cardIds: ['missing_card'] })).status, 400);
 	});
 });
 

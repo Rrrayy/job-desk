@@ -1847,33 +1847,85 @@ dialog menu {
 .recent-panel{padding-bottom:12px;}
 .full-panel{min-height:390px;}
 .interview-session-card{display:flex;justify-content:space-between;gap:18px;padding:17px 2px;border-top:1px solid var(--rule-soft);}
-.interview-session-main{display:grid;justify-items:start;gap:6px;min-width:0;padding:0;border:0;background:transparent;color:var(--ink);text-align:left;cursor:pointer;}
-.interview-session-main>b{font-size:16px;}
-.interview-session-main>i{color:var(--ink-3);font-size:var(--t-sm);font-style:normal;}
-.interview-session-main>p{max-width:760px;margin-top:3px;color:var(--ink-2);font-size:var(--t-md);white-space:pre-wrap;}
+.interview-session-main{display:grid;justify-items:start;align-content:start;gap:6px;min-width:0;}
+.interview-session-open{display:grid;justify-items:start;gap:6px;min-width:0;padding:0;border:0;background:transparent;color:var(--ink);text-align:left;cursor:pointer;}
+.interview-session-open>b{font-size:16px;}
+.interview-session-open>i{color:var(--ink-3);font-size:var(--t-sm);font-style:normal;}
+.interview-session-open>p{max-width:760px;margin-top:3px;color:var(--ink-2);font-size:var(--t-md);white-space:pre-wrap;}
 .interview-question-count{margin-top:2px;color:var(--ink-3);font-size:11px;}
+.interview-question-categories{max-width:760px;color:var(--seal);font-size:11px;line-height:1.5;}
+.interview-session-questions{display:grid;gap:8px;width:min(820px,100%);margin-top:5px;padding:10px 12px;border:1px solid var(--rule-soft);border-radius:8px;background:var(--paper-sunk);}
+.interview-session-questions>summary{color:var(--seal);font-size:var(--t-sm);font-weight:700;cursor:pointer;}
+.interview-session-question{display:grid;gap:5px;padding-top:9px;border-top:1px solid var(--rule-soft);}
+.interview-session-question-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;}
+.interview-session-question-head>b{font-size:var(--t-md);line-height:1.5;}
+.interview-session-question>p{color:var(--ink-3);font-size:var(--t-sm);}
+.interview-session-question .interview-session-answer{color:var(--ink-2);white-space:pre-wrap;}
+.interview-session-question .interview-session-link{color:var(--seal);font-weight:650;}
+.interview-rating-pill{flex-shrink:0;padding:3px 8px;border-radius:99px;background:var(--paper-sunk);color:var(--ink-3);font-size:10px;font-weight:700;}
+.interview-rating-pill.rating-missed{background:var(--bad-soft);color:var(--bad);}
+.interview-rating-pill.rating-partial{background:var(--warn-soft);color:var(--warn);}
+.interview-rating-pill.rating-good{background:var(--ok-soft);color:var(--ok);}
+.interview-rating-pill.rating-reviewed{background:var(--ok-soft);color:var(--ok);}
 .interview-session-actions{display:flex;flex-shrink:0;align-items:flex-start;gap:12px;}
 .interview-empty-large,.review-finished{display:grid;justify-items:center;align-content:center;min-height:300px;padding:28px;text-align:center;}
 .interview-empty-large h4,.review-finished h2{font-size:19px;}
 .interview-empty-large p,.review-finished p{margin:8px 0 18px;color:var(--ink-3);}
 .interview-filters{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 14px;color:var(--ink-3);font-size:var(--t-sm);}
+.interview-filters label{min-width:0;}
 .interview-filters label{display:flex;align-items:center;gap:9px;}
 .interview-filters select{max-width:230px;min-height:34px;padding:0 30px 0 10px;border:1px solid var(--rule);border-radius:7px;background:var(--paper);color:var(--ink);font:inherit;}
-.interview-card-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
-.study-card{display:flex;flex-direction:column;min-height:220px;padding:16px;border:1px solid var(--rule);border-radius:11px;background:var(--paper);transition:border-color var(--t-fast),transform var(--t-fast);}
-.study-card:hover{border-color:var(--rule-strong);transform:translateY(-2px);}
+.study-import-preview{display:grid;gap:12px;margin:0 0 18px;padding:15px;border:1px solid var(--rule-strong);border-radius:10px;background:var(--paper-sunk);}
+.study-import-head,.study-import-actions,.study-import-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;}
+.study-import-head h4{font-size:15px;}
+.study-import-head p,.study-import-actions>span{margin-top:4px;color:var(--ink-3);font-size:var(--t-sm);}
+.study-import-actions{justify-content:flex-start;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--rule-soft);border-bottom:1px solid var(--rule-soft);}
+.study-import-actions>span{margin:0 auto 0 0;color:var(--ink-2);}
+.study-import-list{display:grid;gap:9px;max-height:680px;overflow:auto;overscroll-behavior:contain;padding-right:3px;}
+.study-import-item{display:grid;gap:9px;padding:12px;border:1px solid var(--rule);border-radius:8px;background:var(--paper);}
+.study-import-item.is-existing{background:var(--paper-sunk);}
+.study-import-item.has-import-warning{border-color:var(--warn);}
+.study-import-warning{color:var(--warn);font-size:var(--t-sm);}
+.study-import-item-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.study-import-item-head>label{display:flex;align-items:center;gap:7px;color:var(--ink);font-size:var(--t-sm);font-weight:700;}
+.study-import-status,.study-import-line{color:var(--ink-3);font-size:10px;}
+.study-import-status.status-new{color:var(--ok);}
+.study-import-status.status-merged{color:var(--warn);}
+.study-import-status.status-existing{color:var(--ink-3);}
+.study-import-item>label,.study-import-fields label{display:grid;gap:5px;min-width:0;color:var(--ink-2);font-size:var(--t-sm);font-weight:650;}
+.study-import-item textarea,.study-import-item input,.study-import-item select{width:100%;min-height:36px;padding:7px 9px;border:1px solid var(--rule);border-radius:6px;background:var(--paper);color:var(--ink);font:inherit;font-size:var(--t-md);}
+.study-import-item textarea{resize:vertical;}
+.study-import-fields{display:grid;grid-template-columns:minmax(0,1fr) 140px;gap:9px;}
+.study-import-footer{justify-content:flex-end;padding-top:10px;border-top:1px solid var(--rule-soft);}
+.interview-card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px;align-items:start;}
+.study-card{display:flex;flex-direction:column;min-height:156px;padding:12px;border:1px solid var(--rule);border-radius:9px;background:var(--paper);transition:border-color var(--t-fast);}
+.study-card:hover{border-color:var(--rule-strong);}
 .study-card-meta{display:flex;align-items:center;justify-content:space-between;gap:10px;}
+.study-card-select{display:flex;align-items:center;gap:7px;color:var(--ink-3);font-size:var(--t-sm);}
+.study-card-select input{accent-color:var(--seal);}
+.danger-action{border-color:color-mix(in srgb,var(--bad) 45%,var(--rule));color:var(--bad);}
 .study-difficulty{color:var(--ink-3);font-size:10px;}
-.study-card h4{margin:13px 0 8px;font-size:15px;line-height:1.45;}
-.study-answer-preview{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:3;color:var(--ink-2);font-size:var(--t-md);}
+.study-card h4{display:-webkit-box;overflow:hidden;margin:9px 0 5px;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:14px;line-height:1.4;}
+.study-answer-preview{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;color:var(--ink-2);font-size:var(--t-md);}
 .study-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;color:var(--ink-3);font-size:10px;}
 .study-tags span{padding:3px 7px;border:1px solid var(--rule-soft);border-radius:999px;}
-.study-card-foot{display:flex;align-items:center;gap:10px;margin-top:auto;padding-top:14px;color:var(--ink-3);font-size:10px;}
+.study-card-foot{display:flex;align-items:center;gap:8px;margin-top:auto;padding-top:9px;color:var(--ink-3);font-size:10px;}
 .study-card-foot>span{flex:1;}
 .review-workspace{max-width:930px;margin:0 auto;padding:clamp(20px,4vw,38px);}
 .review-heading{max-width:560px;margin-bottom:24px;}
 .review-heading h3{font-size:25px;letter-spacing:-.035em;}
 .review-heading>p:last-child{margin-top:7px;color:var(--ink-3);font-size:var(--t-md);}
+.practice-builder{display:grid;gap:12px;margin:0 0 15px;padding:14px;border:1px solid var(--rule);border-radius:10px;background:var(--paper);}
+.practice-builder h4{font-size:14px;}
+.practice-builder>div:first-child p{margin-top:4px;color:var(--ink-3);font-size:var(--t-sm);}
+.practice-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:end;gap:10px;}
+.practice-filters>label{display:grid;gap:5px;min-width:0;color:var(--ink-2);font-size:var(--t-sm);font-weight:650;}
+.practice-filters select{width:100%;min-height:36px;padding:0 9px;border:1px solid var(--rule);border-radius:7px;background:var(--paper);color:var(--ink);font:inherit;font-size:var(--t-md);}
+.practice-filters .practice-weak-toggle{display:flex;align-items:center;gap:7px;min-height:36px;white-space:nowrap;}
+.practice-weak-toggle input{accent-color:var(--seal);}
+.practice-builder-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:10px;border-top:1px solid var(--rule-soft);}
+.practice-builder-foot>span{color:var(--ink-3);font-size:var(--t-sm);}
+.practice-builder-foot>div{display:flex;gap:8px;}
 .review-card{overflow:hidden;border:1px solid var(--rule);border-radius:12px;background:var(--paper);}
 .review-progress{display:flex;align-items:center;gap:12px;padding:11px 17px;border-bottom:1px solid var(--rule-soft);color:var(--ink-3);font-size:11px;}
 .review-progress b{color:var(--ink);}
@@ -1900,6 +1952,10 @@ dialog menu {
 .interview-dialog-form{display:flex;flex-direction:column;max-height:min(90vh,900px);}
 .interview-dialog-head,.interview-dialog-foot{display:flex;align-items:center;justify-content:space-between;gap:13px;padding:17px 21px;border-bottom:1px solid var(--rule-soft);}
 .interview-dialog-head h2{font-size:21px;}
+.interview-learning-switch{display:flex;gap:4px;width:max-content;margin:0 0 15px;padding:3px;border:1px solid var(--rule);border-radius:8px;background:var(--paper-sunk);}
+.interview-learning-switch button{display:flex;align-items:center;gap:7px;min-height:32px;padding:0 11px;border:0;border-radius:6px;background:transparent;color:var(--ink-3);font:inherit;font-size:var(--t-sm);cursor:pointer;}
+.interview-learning-switch button[aria-pressed="true"]{background:var(--paper);color:var(--ink);box-shadow:0 1px 3px rgba(20,25,20,.1);}
+.interview-learning-switch button span{color:var(--ink-3);font-size:10px;}
 .dialog-close{width:32px;height:32px;border:1px solid var(--rule);border-radius:8px;background:transparent;color:var(--ink-2);font-size:23px;line-height:1;cursor:pointer;}
 .interview-dialog-scroll{overflow:auto;padding:19px 21px 23px;overscroll-behavior:contain;}
 .interview-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;}
@@ -1913,12 +1969,33 @@ dialog menu {
 .question-editor{margin-top:23px;padding-top:18px;border-top:1px solid var(--rule-soft);}
 .question-editor-head,.question-item-head{display:flex;align-items:center;justify-content:space-between;gap:10px;}
 .question-editor-head h3{font-size:16px;}
+.question-editor-subhead{margin-top:4px;color:var(--ink-3);font-size:var(--t-sm);font-weight:400;}
 .question-editor-head h3 span{margin-left:4px;color:var(--ink-3);font-size:12px;font-weight:500;}
-.question-editor-list{display:grid;gap:12px;margin-top:12px;}
-.question-editor-item{display:grid;gap:11px;padding:13px;border:1px solid var(--rule);border-radius:9px;background:var(--paper-sunk);}
-.question-item-head{font-size:var(--t-md);}
+.question-editor-list{display:grid;gap:7px;max-height:390px;overflow:auto;margin-top:10px;padding-right:3px;overscroll-behavior:contain;}
+.question-editor-item{display:grid;gap:0;padding:0;border:1px solid var(--rule);border-radius:8px;background:var(--paper-sunk);}
+.question-editor-item-open{padding:11px;}
+.question-editor-item-body{display:grid;gap:10px;padding-top:10px;}
+.question-categorization{grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;}
+.algorithm-direction-field{grid-column:span 2;display:grid;gap:7px;color:var(--ink-2);font-size:var(--t-sm);font-weight:700;}
+.algorithm-direction-help{margin-top:-3px;color:var(--ink-3);font-size:10px;font-weight:400;}
+.algorithm-direction-chips{display:flex;flex-wrap:wrap;gap:6px;}
+.algorithm-category-chip{min-height:29px;padding:0 9px;border:1px solid var(--rule);border-radius:999px;background:var(--paper);color:var(--ink-2);font:inherit;font-size:10px;cursor:pointer;transition:background-color var(--t-fast),border-color var(--t-fast),color var(--t-fast);}
+.algorithm-category-chip:hover{border-color:var(--rule-strong);}
+.algorithm-category-chip.algorithm-category-selected{border-color:var(--seal);background:var(--seal);color:#fff;}
+.question-item-head{min-width:0;font-size:var(--t-md);}
+.question-item-toggle{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:8px;flex:1;min-width:0;min-height:47px;padding:7px 9px;border:0;background:transparent;color:var(--ink);text-align:left;cursor:pointer;}
+.question-item-toggle>span:nth-child(2){display:grid;gap:2px;min-width:0;}
+.question-item-toggle b{color:var(--ink-3);font-size:11px;}
+.question-item-toggle strong{overflow:hidden;font-size:var(--t-md);font-weight:650;text-overflow:ellipsis;white-space:nowrap;}
+.question-item-toggle small{color:var(--ink-3);font-size:10px;white-space:nowrap;}
+.question-item-chevron{display:grid;width:20px;height:20px;place-items:center;border:1px solid var(--rule);border-radius:50%;color:var(--seal);font-size:16px;line-height:1;}
+.question-item-head>.danger-text{flex:none;margin:0 9px;}
 .question-item-controls{display:grid;grid-template-columns:1fr 1.3fr auto;align-items:end;gap:10px;}
 .question-item-controls select{min-height:35px;}
+.interview-question-outcome{display:grid;grid-template-columns:minmax(220px,.9fr) minmax(0,1.5fr) auto;align-items:center;gap:10px;padding:10px;border:1px solid var(--rule);border-radius:8px;background:var(--paper);}
+.interview-question-outcome>label{display:grid;gap:5px;color:var(--ink-2);font-size:var(--t-sm);font-weight:700;}
+.interview-question-outcome select{width:100%;min-height:37px;padding:6px 9px;border:1px solid var(--rule);border-radius:7px;background:var(--paper);color:var(--ink);font:inherit;font-size:var(--t-md);}
+.interview-question-outcome-note{color:var(--ink-3);font-size:var(--t-sm);line-height:1.5;}
 .question-editor-hint{margin-top:12px;color:var(--ink-3);font-size:var(--t-md);}
 .interview-dialog-foot{position:sticky;bottom:0;justify-content:flex-end;border-top:1px solid var(--rule-soft);border-bottom:0;background:var(--paper);}
 .interview-dialog-foot>span{flex:1;color:var(--ink-3);font-size:10px;}
@@ -1949,6 +2026,17 @@ dialog menu {
   .interview-card-grid{grid-template-columns:minmax(0,1fr);}
   .interview-session-row{grid-template-columns:68px minmax(0,1fr) 16px;gap:9px;}
   .interview-session-card{display:grid;gap:6px;}
+  .interview-question-outcome{grid-template-columns:minmax(0,1fr);}
+  .interview-learning-switch{max-width:100%;}
+  .interview-filters{align-items:flex-start;flex-wrap:wrap;}
+  .question-categorization{grid-template-columns:minmax(0,1fr);}
+  .algorithm-direction-field{grid-column:auto;}
+  .study-import-preview{padding:11px;}
+  .study-import-fields{grid-template-columns:minmax(0,1fr);}
+  .study-import-footer{align-items:stretch;flex-direction:column-reverse;}
+  .practice-filters{grid-template-columns:minmax(0,1fr);}
+  .practice-builder-foot{align-items:stretch;flex-direction:column;}
+  .practice-builder-foot>div{display:grid;}
   .interview-session-actions{justify-content:flex-end;}
   .interview-dialog-head,.interview-dialog-foot{padding:13px;}
   .interview-dialog-scroll{padding:14px;}
@@ -2056,6 +2144,33 @@ dialog menu {
 .resume-layout-options .toolbar { flex-wrap:wrap; } /* 窄屏不会把输入框挤出预览区。 */
 .resume-studio-grid { display:grid; grid-template-columns:minmax(285px,.75fr) minmax(0,1.25fr); gap:20px; align-items:start; } /* 为白纸预览保留较大的列宽。 */
 .resume-form-pane { min-width:0; border:1px solid var(--rule); padding:16px; background:var(--paper); } /* 正文表单沿用台账底色。 */
+.resume-workspace-tabs { display:flex; gap:4px; margin:0 0 14px; padding:3px; border-bottom:1px solid var(--rule-soft); } /* 内容、版式、检查是编辑器的主要工作区。 */
+.resume-workspace-tab { min-height:36px; padding:0 13px; border:0; border-bottom:2px solid transparent; background:transparent; color:var(--ink-3); font:inherit; font-size:var(--t-sm); cursor:pointer; } /* 轻量切换不挤占纸面。 */
+.resume-workspace-tab[aria-pressed="true"] { border-color:var(--signal); color:var(--ink); font-weight:700; } /* 当前模式清晰可见。 */
+.resume-mode-panel { display:grid; gap:12px; } /* 版式和检查内容使用一致的信息节奏。 */
+.resume-mode-panel>h3 { color:var(--ink); font-size:17px; } /* 模式标题建立层级。 */
+.resume-mode-panel>p { color:var(--ink-3); font-size:var(--t-sm); line-height:1.6; } /* 解释控制在一行到两行。 */
+.resume-layout-cards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; } /* 三种已有版式直接比较。 */
+.resume-layout-card { display:grid; gap:7px; min-width:0; padding:9px; border:1px solid var(--rule); border-radius:7px; background:var(--paper); color:var(--ink); text-align:left; cursor:pointer; } /* 模板用自己的说明呈现用途。 */
+.resume-layout-card-active { border-color:var(--seal); box-shadow:inset 0 0 0 1px var(--seal); } /* 选中态不靠颜色单独表达。 */
+.resume-layout-card>b { font-size:var(--t-sm); } /* 模板名称维持易读。 */
+.resume-layout-card>small { color:var(--ink-3); font-size:10px; line-height:1.45; } /* 帮助用户按投递目的选择。 */
+.resume-layout-swatch { position:relative; display:block; height:62px; overflow:hidden; border:1px solid var(--rule-soft); background:var(--paper-sunk); } /* 小纸张图形帮助辨认布局结构。 */
+.resume-layout-swatch::before,.resume-layout-swatch::after { position:absolute; top:10px; bottom:8px; border:1px solid var(--rule); background:var(--paper); content:""; } /* 使用线条呈现纸面轮廓。 */
+.resume-layout-swatch::before { left:22%; width:56%; } /* 默认简洁模板的单栏纸张。 */
+.resume-layout-swatch::after { left:30%; width:40%; border-left:5px solid var(--seal); } /* 项目版式用侧向强调线提示。 */
+.resume-layout-swatch.onepage::before { left:27%; width:46%; } /* 紧凑版的页面缩窄并减小留白。 */
+.resume-layout-swatch.onepage::after { left:34%; width:32%; border-left-width:2px; } /* 紧凑版保持轻量页面细节。 */
+.resume-design-tip { padding:11px; border-left:2px solid var(--signal); background:var(--paper-sunk); } /* 版式调整建议与选项分开。 */
+.resume-design-tip p { margin-top:4px; color:var(--ink-3); font-size:var(--t-sm); } /* 说明参数位置。 */
+.resume-check-list { display:grid; gap:6px; padding:0; list-style:none; } /* 每条检查结果能单独扫描。 */
+.resume-check-list li { display:grid; grid-template-columns:24px minmax(0,1fr); align-items:start; gap:9px; padding:10px; border:1px solid var(--rule-soft); border-radius:7px; background:var(--paper); } /* 问题与成功项保持一致结构。 */
+.resume-check-mark { display:grid; width:20px; height:20px; place-items:center; border-radius:50%; background:var(--paper-sunk); color:var(--ink-3); font-size:12px; font-weight:750; } /* 检查状态使用明确符号。 */
+.resume-check-ok .resume-check-mark { background:color-mix(in srgb,var(--ok) 13%,var(--paper)); color:var(--ok); } /* 已通过项使用状态色。 */
+.resume-check-warning .resume-check-mark { background:color-mix(in srgb,var(--warn) 14%,var(--paper)); color:var(--warn); } /* 待处理项使用警示色。 */
+.resume-check-list li>span:last-child { display:grid; gap:3px; } /* 标题和解释分行。 */
+.resume-check-list b { color:var(--ink); font-size:var(--t-sm); } /* 检查项标题。 */
+.resume-check-list small { color:var(--ink-3); font-size:10px; line-height:1.45; } /* 描述告诉用户下一步。 */
 .resume-form-tools { flex-wrap:wrap; margin-bottom:12px; } /* 工具入口在窄屏可换行。 */
 .resume-fields,
 .resume-entry { display:grid; gap:10px; } /* 为当前模块提供紧凑而明确的节奏。 */
@@ -2073,9 +2188,30 @@ dialog menu {
 .resume-profile-option p { white-space:pre-wrap; overflow-wrap:anywhere; } /* 长链接和多行资料照常换行。 */
 .resume-profile-option { display:flex; align-items:start; gap:8px; margin:8px 0; } /* 明确勾选与资料的对应关系。 */
 .resume-profile-option p { margin:2px 0; color:var(--ink-2); } /* 在确认前读到实际将导入的值。 */
-.resume-import-review { margin-bottom:18px; } /* 导入核对区与档案卡片分隔。 */
-.resume-import-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:12px 0; } /* 并排核对原文与提取结果。 */
-.resume-import-columns pre,.resume-original pre { max-height:270px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; } /* 长文档在面板内滚动。 */
+.resume-import-review { margin-bottom:18px; padding:18px; } /* 导入核对成为独立工作区。 */
+.resume-import-title { display:flex; align-items:flex-start; justify-content:space-between; gap:18px; padding-bottom:14px; border-bottom:1px solid var(--rule-soft); } /* 文件信息与隐私提示各自清楚。 */
+.resume-import-title h3 { margin:3px 0 5px; color:var(--ink); font-size:19px; } /* 标出当前导入文件。 */
+.resume-import-title p { margin:0; color:var(--ink-3); font-size:var(--t-sm); } /* 说明结构识别结果。 */
+.resume-import-title .resume-import-step { color:var(--signal); font-size:11px; font-weight:750; } /* 明确当前处于导入核对阶段。 */
+.resume-import-local-badge { flex:none; padding:6px 9px; border:1px solid var(--rule); border-radius:999px; color:var(--ink-2); font-size:10px; } /* 数据位置说明靠近导入文件。 */
+.resume-import-notice { margin:11px 0 0; color:var(--ink-2); font-size:var(--t-sm); } /* 保留格式识别边界。 */
+.resume-import-columns { display:grid; grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr); align-items:start; gap:14px; margin:14px 0; } /* 原件和可编辑字段形成连续核对视线。 */
+.resume-import-columns>section { min-width:0; } /* 长字段不撑开核对面板。 */
+.resume-import-columns h4 { margin-bottom:9px; color:var(--ink); font-size:14px; } /* 两侧标题统一。 */
+.resume-import-columns pre,.resume-original pre { max-height:270px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; } /* 长原文在自己的面板内滚动。 */
+.resume-import-source { position:sticky; top:10px; } /* 长解析字段向下滚动时保留原 PDF。 */
+.resume-import-fields { max-height:min(78vh,900px); overflow:auto; padding:13px; border:1px solid var(--rule); background:var(--paper); overscroll-behavior:contain; } /* 分析后的内容可以就地核对与修正。 */
+.resume-import-edit-hint { margin:-3px 0 12px; color:var(--ink-3); font-size:var(--t-sm); } /* 写明保存影响范围。 */
+.resume-import-personal { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; padding-bottom:13px; border-bottom:1px solid var(--rule-soft); } /* 个人信息字段对齐，不再堆成一段。 */
+.resume-import-personal>.resume-field:nth-last-child(-n+2) { grid-column:1/-1; } /* 链接和说明允许自然换行。 */
+.resume-import-sections { display:grid; gap:7px; margin-top:12px; } /* 分区折叠，内容量大时易定位。 */
+.resume-import-section { padding:9px 10px; border:1px solid var(--rule-soft); border-radius:7px; } /* 每个简历模块可单独展开校对。 */
+.resume-import-section>summary { color:var(--ink); font-size:var(--t-sm); font-weight:700; cursor:pointer; } /* 模块名称可直接扫描。 */
+.resume-import-section[open] { display:grid; gap:9px; } /* 展开后保持规则字段间距。 */
+.resume-import-entry { margin-top:2px; background:var(--paper-sunk); } /* 重复经历用轻量分组区分。 */
+.resume-pdf-review { min-width:0; } /* PDF 预览独立占据核对栏。 */
+.resume-pdf-review-head { display:flex; align-items:center; justify-content:space-between; gap:8px; } /* 预览标题与新窗口入口并列。 */
+.resume-pdf-frame { display:block; width:100%; height:min(70vh,760px); min-height:420px; border:1px solid var(--rule); background:#fff; } /* 使用浏览器原生 PDF 查看器显示原件。 */
 .resume-mobile-mode { display:none; } /* 桌面可同时使用编辑区与纸面。 */
 .resume-preview-pane { min-width:0; padding:12px; background:var(--paper-sunk); border:1px solid var(--rule); } /* 在台账中形成独立的纸面空间。 */
 .resume-paper-tools { display:flex; gap:8px; flex-wrap:wrap; align-items:end; padding-bottom:10px; } /* 把紧凑的排版控件放在纸面上方。 */
@@ -2092,7 +2228,11 @@ dialog menu {
 	.resume-mobile-mode { display:flex; gap:6px; margin-bottom:12px; } /* 预览切换始终在编辑区上方。 */
 	.resume-studio:not(.resume-mobile-preview) .resume-preview-pane,
 	.resume-mobile-preview .resume-form-pane { display:none; } /* 窄屏用单面板切换减少滚动。 */
-	.resume-import-columns { grid-template-columns:minmax(0,1fr); } /* 窄屏按原文、结果顺序阅读。 */
+.resume-import-columns { grid-template-columns:minmax(0,1fr); } /* 窄屏先看原件，再核对识别字段。 */
+.resume-import-source { position:static; } /* 手机滚动时不遮挡表单。 */
+.resume-import-fields { max-height:none; overflow:visible; } /* 手机上由页面统一滚动。 */
+.resume-import-personal { grid-template-columns:minmax(0,1fr); } /* 手机字段逐项阅读。 */
+.resume-import-personal>.resume-field:nth-last-child(-n+2) { grid-column:auto; } /* 长字段保持单列。 */
 }
 @media (min-width:1001px) { /* 在宽屏上同时保留表单和预览。 */
 	.resume-form-pane { max-height:calc(100dvh - 175px); overflow:auto; } /* 长章节在左栏独立滚动。 */

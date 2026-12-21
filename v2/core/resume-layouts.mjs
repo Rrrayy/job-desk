@@ -185,7 +185,7 @@ export function parseResume(markdown) {
   flushItem();
 
   // 联系方式：把「手机 / 邮箱 / 城市」这类短行从副标题里分出来
-  const contactPattern = /[@]|1[3-9]\d{9}|电话|邮箱|微信|GitHub|github|linkedin|http|：/;
+  const contactPattern = /[@]|1[3-9]\d{9}|电话|邮箱|微信|GitHub|github|linkedin|http|[:：]/;
   const rest = [];
   for (const line of model.subtitleLines) {
     if (contactPattern.test(line)) model.contacts.push(line);

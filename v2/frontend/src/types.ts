@@ -50,10 +50,16 @@ export interface ApplicationState {
 export interface InterviewQuestion {
 	id: string;
 	question: string;
+	questionType: string;
+	category: string;
+	algorithmCategory: string;
+	algorithmCategories?: string[];
 	answer: string;
 	followUps: string[];
 	studyCardId: string;
 	rating: string;
+	reviewId: string;
+	reviewedRating: string;
 }
 
 export interface InterviewSession {
@@ -90,9 +96,10 @@ export interface StudyCard {
 	lapses: number;
 	intervalDays: number;
 	dueDate: string;
-	reviews: Array<{ id: string; at: string; rating: string; intervalDays: number }>;
+	reviews: Array<{ id: string; at: string; rating: string; intervalDays: number; sessionId?: string; questionId?: string; source?: string }>;
 	createdAt: string;
 	updatedAt: string;
+	archivedAt?: string;
 }
 
 export interface InterviewState {

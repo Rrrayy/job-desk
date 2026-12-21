@@ -1,5 +1,6 @@
 import { newId } from '../store/log.mjs';
 import { isCalendarDate, shiftDay } from './todo.mjs';
+export { exportStudyMarkdown } from './interview-markdown.mjs';
 
 export const INTERVIEW_STAGES = {
 	written_test: '笔试 / 测评',
@@ -12,6 +13,12 @@ export const INTERVIEW_STAGES = {
 };
 
 export const STUDY_RATINGS = ['again', 'hard', 'good'];
+
+export const INTERVIEW_QUESTION_TYPES = ['算法题', '专业知识', '项目深挖', '系统设计', '岗位实操', '行为面试', 'HR / 沟通', '其他'];
+
+export const ALGORITHM_CATEGORIES = ['数组与字符串', '双指针与滑动窗口', '哈希表', '链表', '栈与队列', '二叉树与递归', '堆与优先队列', '图与搜索', '二分查找', '回溯', '贪心', '动态规划', '排序', '位运算', '数学与概率', '数据结构设计', '并发编程题', '其他算法题'];
+
+export const INTERVIEW_RATING_TO_REVIEW = { good: 'good', partial: 'hard', missed: 'again' };
 
 function clean_text(value, limit) {
 	return String(value ?? '').trim().slice(0, limit);
@@ -56,13 +63,21 @@ export function parseInterviewSession(input, applications = [], { allow_missing_
 		const id = clean_text(item?.id, 120) || newId('iq');
 		if (question_ids.has(id)) return { error: '面试问题编号重复，请刷新后重试' };
 		question_ids.add(id);
+		const question_type=INTERVIEW_QUESTION_TYPES.includes(clean_text(item?.questionType,40))?clean_text(item?.questionType,40):'其他';
+		const algorithm_categories=question_type==='算法题'?[...new Set([...(Array.isArray(item?.algorithmCategories)?item.algorithmCategories:[]),item?.algorithmCategory].map((value)=>clean_text(value,100)).filter((value)=>ALGORITHM_CATEGORIES.includes(value)))]:[];
 		normalized_questions.push({
 			id,
 			question,
+			questionType:question_type,
+			category:question_type==='算法题'?'算法题':clean_text(item?.category,100)||'未分类',
+			algorithmCategory:algorithm_categories[0]??'',
+			algorithmCategories:algorithm_categories,
 			answer: clean_text(item?.answer, 6000),
 			followUps: split_lines(item?.followUps, 1000, 30),
 			studyCardId: clean_text(item?.studyCardId, 120),
 			rating: ['good', 'partial', 'missed'].includes(item?.rating) ? item.rating : '',
+			reviewId: clean_text(item?.reviewId, 120),
+			reviewedRating: ['good', 'partial', 'missed'].includes(item?.reviewedRating) ? item.reviewedRating : '',
 		});
 	}
 	return {
@@ -125,10 +140,10 @@ export function parseStudyMarkdown(markdown) {
 		else if (field === 'category') card[field] = value;
 		else card[field] = `${card[field] ? `${card[field]}\n` : ''}${value}`;
 	};
-	const add_heading_card = (heading, category) => { // 新格式和旧格式共用题卡结构。
+	const add_heading_card = (heading, category, source_line) => { // 新格式和旧格式共用题卡结构。
 		const question = heading.text.replace(/^(?:Q\s*\d+\s*[:：.、-]?|\d+\s*[.、）)]\s*)/i, '').replace(/^\*\*(.+?)\*\*(.*)$/, '$1$2').trim();
 		if (!question) return false;
-		current_card = { question, answer: '', explanation: '', followUps: [], pitfalls: '', example: '', category: category || '技术基础', tags: [], source: '', difficulty: '进阶' };
+		current_card = { question, sourceLine: source_line, duplicateLines: [], answer: '', explanation: '', followUps: [], pitfalls: '', example: '', category: category || '技术基础', tags: [], source: '', difficulty: '进阶' };
 		cards.push(current_card);
 		active_field = '';
 		fenced_code = false;
@@ -141,7 +156,7 @@ export function parseStudyMarkdown(markdown) {
 		const category = (day ?? text).replace(/[（(]\s*\d+\s*题[）)]\s*$/, '').trim();
 		return is_section_heading(category) || /^Day\s*\d+(?:\s|$)/i.test(category) || /面试必背清单/.test(category) ? '' : category;
 	};
-	for (const raw_line of source.split(/\r?\n/)) {
+	for (const [line_index, raw_line] of source.split(/\r?\n/).entries()) {
 		const line = raw_line.trim();
 		if (/^(?:```|~~~)/.test(line)) {
 			if (current_card) append_value(current_card, active_field || 'answer', raw_line);
@@ -162,7 +177,7 @@ export function parseStudyMarkdown(markdown) {
 				numbered_question_section = false;
 				let category = '';
 				for (let parent_level = level - 1; parent_level > 0; parent_level -= 1) category ||= parent_categories.get(parent_level) ?? '';
-				add_heading_card({ level, text }, category);
+				add_heading_card({ level, text }, category, line_index + 1);
 				if (cards.length > 250) return { error: '单次最多导入 250 道题目' };
 				continue;
 			}
@@ -185,7 +200,7 @@ export function parseStudyMarkdown(markdown) {
 			const question_text = numbered_text;
 			let category = '';
 			for (let parent_level = 6; parent_level > 0; parent_level -= 1) category ||= parent_categories.get(parent_level) ?? '';
-			add_heading_card({ text: question_text }, category);
+			add_heading_card({ text: question_text }, category, line_index + 1);
 			if (cards.length > 250) return { error: '单次最多导入 250 道题目' };
 			continue;
 		}
@@ -216,9 +231,21 @@ export function parseStudyMarkdown(markdown) {
 	}
 	if (!cards.length) return { error: '没有识别到题目，请使用「## 问题」或「#### 1. 问题」格式' };
 	for (const item of cards) {
+		const field_warnings=[];
+		if(item.question.length>2000) field_warnings.push('题目超过 2000 字');
+		if(item.answer.length>12000) field_warnings.push('回答重点超过 12000 字');
+		if(item.explanation.length>24000) field_warnings.push('详细解释超过 24000 字');
+		if(item.pitfalls.length>6000) field_warnings.push('易错点超过 6000 字');
+		if(item.example.length>6000) field_warnings.push('个人例子超过 6000 字');
+		if(item.category.length>100) field_warnings.push('知识方向超过 100 字');
+		if(item.followUps.length>30) field_warnings.push('追问超过 30 条');
+		if(item.followUps.some((follow_up)=>follow_up.length>1000)) field_warnings.push('追问超过 1000 字');
+		if(item.tags.length>30||item.tags.some((tag)=>tag.length>60)) field_warnings.push('标签超过 30 个或单个标签超过 60 字');
+		if(item.source.length>1000) field_warnings.push('资料来源超过 1000 字');
 		const parsed = parseStudyCard(item, { allow_missing_answer: true });
 		if (parsed.error) return { error: `「${item.question.slice(0, 80)}」${parsed.error}` };
 		Object.assign(item, parsed.card);
+		item.fieldWarnings=field_warnings;
 	}
 	const normalized_questions = new Map();
 	const duplicates = [];
@@ -230,6 +257,8 @@ export function parseStudyMarkdown(markdown) {
 			continue;
 		}
 		duplicates.push(card.question);
+		if (card.sourceLine) original.duplicateLines.push(card.sourceLine);
+		original.fieldWarnings=[...new Set([...(original.fieldWarnings??[]),...(card.fieldWarnings??[])])];
 		for (const field of ['answer', 'explanation', 'pitfalls', 'example', 'source']) if (!original[field] && card[field]) original[field] = card[field];
 		original.followUps = [...new Set([...original.followUps, ...card.followUps])].slice(0, 30);
 		original.tags = [...new Set([...original.tags, ...card.tags])].slice(0, 30);
@@ -340,7 +369,7 @@ export function foldInterview(events, applications = [], today = new Date()) {
 			const review_day = Number.isNaN(review_date.getTime()) ? day : `${review_date.getFullYear()}-${String(review_date.getMonth() + 1).padStart(2, '0')}-${String(review_date.getDate()).padStart(2, '0')}`;
 			current.dueDate = shiftDay(review_day, interval_days);
 			current.updatedAt = event.at;
-			current.reviews.push({ id: event.reviewId, at: event.at, rating: event.rating, intervalDays: interval_days });
+			current.reviews.push({ id: event.reviewId, at: event.at, rating: event.rating, intervalDays: interval_days, ...(event.sessionId?{sessionId:event.sessionId}:{}), ...(event.questionId?{questionId:event.questionId}:{}), ...(event.source?{source:clean_text(event.source,500)}:{}) });
 			current.reviews = current.reviews.slice(-20);
 		}
 	}

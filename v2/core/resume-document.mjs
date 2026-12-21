@@ -42,25 +42,71 @@ export function normalizeDocument(value={}){
 	};
 }
 
+function structurePlainResume(markdown){
+	let text=String(markdown??'').replace(/\u00ad/g,'').replace(/[\t\u00a0]+/g,' ').trim(); // 清理 PDF 常见空白与软连字符并保留原标点。
+	if(/^#{1,3}\s/m.test(text)) return text; // 已有 Markdown 标题时保留作者写好的结构。
+	text=text.replace(/(?<=[^\s])(?=https?:\/\/)/gi,'\n'); // 先拆紧贴前文的网址，避免网址尾字母挡住下一个章节识别。
+	text=text.replace(/(https?:\/\/[^\s\u00b7|｜]+?)(?=[\u4e00-\u9fff])/gi,'$1\n'); // URL 后紧接中文时结束链接字段。
+	const headings=['个人信息','教育背景','教育经历','工作经历','实习经历','项目经历','专业技能','技能清单','校园经历','获奖经历','荣誉奖项','自我评价','个人总结','证书资质','科研经历']; // 覆盖常见中文简历章节名。
+	for(const heading of headings){ // 先把挤在同一行的章节标题拆开。
+		const pattern=new RegExp(`(?<![#\\w])${heading}(?=[:：\\s\\u4e00-\\u9fffA-Za-z0-9/]|$)`,'g'); // 只拆独立章节词，不匹配更长普通词。
+		text=text.replace(pattern,`\n## ${heading}\n`); // Markdown 解析器据此建立分区。
+	}
+	text=text.replace(/([^\s\n])(?=1[3-9]\d{9}(?!\d))/g,'$1\n'); // 从姓名或文字前拆出连续手机号。
+	text=text.replace(/([^\s\n])(?=https?:\/\/)/gi,'$1\n'); // 拆出紧贴前文的网址。
+	text=text.replace(/(?<=[^\s])(?=1[3-9]\d{9}(?!\d))/g,'\n'); // 中文姓名和职位后也能拆出手机号。
+	text=text.replace(/(1[3-9]\d{9})(?=[A-Z0-9._%+-]+@)/gi,'$1\n'); // 手机号后紧接邮箱时切开两个字段。
+	text=text.replace(/(?<![A-Z0-9._%+-])(?=[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/gi,'\n'); // 确保邮箱前有独立边界，不从邮箱中间切开。
+	text=text.replace(/(?<![#\w])(求职方向|求职意向|目标岗位)(?![:：])/g,'\n$1：'); // 分开粘连在教育文字后的求职目标并补齐标签分隔。
+	text=text.replace(/(求职方向|求职意向|目标岗位)(?![:：])/g,'$1：'); // 让无标点目标标签进入同一识别规则。
+	return text.replace(/\n{3,}/g,'\n\n').trim(); // 收掉解析产生的多余空行。
+}
+
 export function documentFromMarkdown(markdown){
-	const model=parseResume(markdown); // 读取可识别的 Markdown 标题、正文和要点。
-	const has_structure=/^#{1,3}\s/m.test(markdown)||Boolean(model.name||model.contacts.length||model.sections.length); // 有可识别字段的纯文本同样进入结构化表单。
-	const extra_header=String(markdown).split(/^##\s/m)[0].split(/\r?\n/).filter((line)=>/^\s*[-*]\s/.test(line)); // 收录旧档案首段未识别的列表。
-	const personal={name:model.name,target:'',notes:''}; // 先等带标签的字段解析完成，再回退到普通副标题。
+	const structured_markdown=structurePlainResume(markdown); // PDF 提取文字常没有换行，先恢复常见章节和联系方式边界。
+	const model=parseResume(structured_markdown); // 读取可识别的 Markdown 标题、正文和要点。
+	const has_structure=/^#{1,3}\s/m.test(structured_markdown)||Boolean(model.name||model.contacts.length||model.sections.length); // 有可识别字段的纯文本同样进入结构化表单。
+	const extra_header=structured_markdown.split(/^##\s/m)[0].split(/\r?\n/).filter((line)=>/^\s*[-*]\s/.test(line)); // 收录旧档案首段未识别的列表。
+	const first_line=structured_markdown.split(/\r?\n/).map(clean).find(Boolean)??''; // 没有姓名标题时检查独立姓名行。
+	const standalone_name=/^[\p{Script=Han}]{2,5}$/u.test(first_line)?first_line:''; // 整行只有常见中文姓名时直接采纳。
+	const attached_name=/^([\p{Script=Han}]{2,5})(?=[A-Z0-9+])/u.exec(first_line)?.[1]??''; // PDF 把姓名和英文岗位粘连时取开头姓名。
+	const inferred_name=standalone_name||attached_name; // 保留能够明确识别的姓名候选。
+	const personal={name:model.name||inferred_name,target:'',notes:''}; // 先等带标签的字段解析完成，再回退到普通副标题。
 	const extra=[]; // 收录不能准确映射到独立字段的联系方式。
 	for(const part of model.contacts.flatMap((line)=>line.split(/\s+[|｜·]\s+/))){
 		const value=part.trim(); // 先保留原始片段，未知内容仍可找回。
-		const labeled=/^(姓名|求职意向|应聘岗位|目标岗位|电话|手机号|手机|邮箱|电子邮箱|e-?mail|城市|所在城市|个人链接|个人主页|github|主页|网站)\s*[:：]\s*(.*)$/i.exec(value); // 识别常见简历字段标签。
+		const labeled=/^(姓名|求职方向|求职意向|应聘岗位|目标岗位|电话|手机号|手机|邮箱|电子邮箱|e-?mail|城市|所在城市|个人链接|个人主页|github|主页|网站)\s*[:：]\s*(.*)$/i.exec(value); // 识别常见简历字段标签。
 		const label=labeled?.[1]?.toLowerCase()??''; // 统一英文标签大小写后再映射。
-		const labeled_key=/^(求职意向|应聘岗位|目标岗位)$/.test(label)?'target':/^(电话|手机号|手机)$/.test(label)?'phone':/^(邮箱|电子邮箱|e-?mail)$/.test(label)?'email':/^(城市|所在城市)$/.test(label)?'city':/^(个人链接|个人主页|github|主页|网站)$/.test(label)?'links':label==='姓名'?'name':''; // 标签只能写入明确对应的字段。
-		const candidate=labeled?labeled[2].trim():value; // 标签后内容才进入结构化字段。
+		const labeled_key=/^(求职方向|求职意向|应聘岗位|目标岗位)$/.test(label)?'target':/^(电话|手机号|手机)$/.test(label)?'phone':/^(邮箱|电子邮箱|e-?mail)$/.test(label)?'email':/^(城市|所在城市)$/.test(label)?'city':/^(个人链接|个人主页|github|主页|网站)$/.test(label)?'links':label==='姓名'?'name':''; // 标签只能写入明确对应的字段。
+		let candidate=labeled?labeled[2].trim():value; // 标签后内容才进入结构化字段。
+		const embedded_phone=/1[3-9]\d{9}/.exec(candidate); // PDF 阅读顺序错误时手机号可能粘在姓名和岗位后。
+		if(embedded_phone){
+			const prefix=candidate.slice(0,embedded_phone.index).trim(); // 手机号前的短文本可能是姓名和求职方向。
+			const person_prefix=/^([\p{Script=Han}]{2,4})(.*)$/u.exec(prefix); // 只从开头提取常见中文姓名形状。
+			if(person_prefix&&!personal.name){
+				personal.name=person_prefix[1]; // 优先补全空白姓名。
+				if(!personal.target&&person_prefix[2].trim()) personal.target=person_prefix[2].trim(); // 余下英文或技术文字作为目标岗位候选。
+			}else if(!personal.target&&prefix) personal.target=prefix; // 有姓名时继续保留完整目标岗位候选。
+			if(!personal.phone) personal.phone=embedded_phone[0]; // 只取合法长度的手机号。
+			candidate=candidate.replace(embedded_phone[0],'').trim(); // 其他未知文字仍进入可核对说明。
+		}
 		const key=labeled_key||(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate)?'email':/^\+?[\d ()-]{7,20}$/.test(candidate)?'phone':/^(https?:\/\/|github\.com|linkedin\.com)/i.test(candidate)?'links':''); // 兼容没有标签的邮箱、电话和链接。
 		if(key&&candidate&&!personal[key]) personal[key]=candidate; // 避免覆盖已有字段，并去掉识别出的标签。
-		else extra.push(value); // 未知或重复片段按原样保留。
+		else if(candidate) extra.push(candidate); // 未知或重复片段按原样保留，不重复写已提取的手机号。
 	}
-	if(!personal.target) personal.target=model.subtitleLines[0]??''; // 没有带标签的求职意向时沿用旧版首行规则。
-	const remaining_subtitle=personal.target===model.subtitleLines[0]?model.subtitleLines.slice(1):model.subtitleLines; // 保留带标签意向以外的普通原文。
-	personal.notes=[...remaining_subtitle,...extra_header,...extra].filter(Boolean).join('\n'); // 将剩余内容放在可编辑字段中。
+	const subtitle_lines=model.subtitleLines.flatMap((line)=>line===inferred_name?[]:attached_name&&line.startsWith(attached_name)?[line.slice(attached_name.length).trim()]:[line]).filter(Boolean); // 去掉粘连姓名并保留后面的岗位信息。
+	const city_names=['北京','上海','天津','重庆','南京','苏州','无锡','常州','南通','扬州','杭州','宁波','温州','合肥','福州','厦门','济南','青岛','郑州','武汉','长沙','广州','深圳','珠海','东莞','成都','西安','沈阳','大连','长春','哈尔滨','南昌','昆明','南宁','太原','石家庄']; // 只识别常见且独立出现的城市名。
+	const clean_fragment=(value)=>String(value??'').replace(/^[\s·•|｜,，;；]+|[\s·•|｜,，;；]+$/g,'').trim(); // 去掉 PDF 文字串连接符。
+	const normalized_subtitles=subtitle_lines.map(clean_fragment).filter(Boolean); // 清理合并布局遗留的分隔符。
+	if(!personal.target) personal.target=normalized_subtitles.find((line)=>line!==inferred_name)??''; // 没有明确标签时保留岗位意向候选。
+	const remaining_subtitle=normalized_subtitles.filter((line)=>line!==personal.target&&line!==inferred_name); // 保留未识别为意向的普通内容。
+	const location_lines=[...remaining_subtitle,...extra.map(clean_fragment)]; // PDF 可能把省份和城市连在同一段。
+	const province_names='江苏|浙江|广东|山东|安徽|福建|湖北|湖南|四川|陕西|辽宁|吉林|黑龙江|云南|山西|河北|河南|江西|贵州|甘肃'; // 仅识别常见省名开头。
+	const city_match=location_lines.flatMap((line)=>city_names.map((city)=>({line,city}))).find(({line,city})=>line===city||new RegExp(`^(?:${province_names})(?:省)?${city}(?:$|[\u4e00-\u9fff])`).test(line)); // 识别独立城市或省市组合前缀。
+	const section_city_match=model.sections.flatMap((section)=>[section.note,...section.items.flatMap((item)=>[item.title,item.meta,...item.bullets])].filter(Boolean)).flatMap((value)=>city_names.map((city)=>({value,city}))).find(({value,city})=>new RegExp(`^(?:${province_names})(?:省)?${city}(?=[\u4e00-\u9fff])`).test(value)); // 地点有时会粘在教育学校名称前。
+	if(!personal.city&&city_match) personal.city=city_match.city; // 补全清晰且边界完整的城市文字。
+	if(!personal.city&&section_city_match) personal.city=section_city_match.city; // 保留教育等内容，同时拆出明显的省市前缀。
+	personal.notes=location_lines.filter((line)=>line!==city_match?.line).filter(Boolean).join('\n'); // 剩余内容可供用户人工核对。
 	return normalizeDocument({ // 在打开旧档案时生成编辑模型。
 		personal:has_structure?personal:{}, // 无结构原文以完整段落展示。
 		sections:has_structure?model.sections.map((section)=>({ // 自定义分区也可以进入表单。

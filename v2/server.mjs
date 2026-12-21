@@ -44,7 +44,7 @@ import { nextWindow, recruitPhase } from './core/timeline.mjs';
 import { DIRECTIONS } from './core/direction.mjs';
 import { foldTodos, parseTodo, todoDigest } from './core/todo.mjs';
 import { parseCalendarDate } from './core/date.mjs';
-import { foldInterview, INTERVIEW_STAGES, normalizeStudyQuestion, parseInterviewSession, parseStudyCard, parseStudyMarkdown, STUDY_RATINGS } from './core/interview.mjs';
+import { foldInterview, INTERVIEW_RATING_TO_REVIEW, INTERVIEW_STAGES, normalizeStudyQuestion, parseInterviewSession, parseStudyCard, parseStudyMarkdown, STUDY_RATINGS } from './core/interview.mjs';
 
 /**
  * 前端文件所在目录。
@@ -575,6 +575,23 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
         json(res, 200, { day, reviewDue: review_due });
         return;
       }
+
+		if(req.method==='POST'&&url.pathname==='/api/interviews/import-preview'){
+			const body=await readJsonBody(req,res,1024*1024,'题库预览请求过大，请拆分文件后重试'); // JSON 换行转义会扩大合法 Markdown 的传输体积。
+			if(!body) return;
+			const parsed=parseStudyMarkdown(body.markdown);
+			if(parsed.error){json(res,400,{error:parsed.error});return;}
+			const events=readEvents(logFile).events;
+			const current=foldInterview(events,fold(events));
+			const active=new Set(current.cards.map((card)=>normalizeStudyQuestion(card.question)));
+			const archived=new Set(current.archivedCards.map((card)=>normalizeStudyQuestion(card.question)));
+			const cards=parsed.cards.map((card)=>{
+				const normalized=normalizeStudyQuestion(card.question);
+				return {...card,sourceQuestion:card.question,importStatus:active.has(normalized)?'已有题目':archived.has(normalized)?'已归档':card.duplicateLines?.length?'文件内重复':'待导入'};
+			});
+			json(res,200,{cards,totalCount:parsed.totalCount,uniqueCount:cards.length,duplicates:parsed.duplicates,filename:String(body.filename??'').trim().slice(0,200)});
+			return;
+		}
 
       if (req.method === 'GET' && url.pathname === '/api/leads') {
         json(res, 200, buildLeads(dataDir));
@@ -1541,7 +1558,7 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
       }
 
       if (req.method === 'POST' && url.pathname === '/api/events') {
-        const raw = await readBody(req);
+        const raw = await readBody(req,1024*1024);
         let body;
         try {
           body = JSON.parse(raw);
@@ -1581,6 +1598,11 @@ export function startServer({ port = 5178, logFile, dataDir, printPdf=htmlToPdf,
 					const parsed = parseStudyMarkdown(body.markdown);
 					const added = records.find((record) => record.type === 'studyCardImport')?.cards.length ?? 0;
 					response_body.importResult = { added, skipped: parsed.totalCount - added };
+				}
+				if(body.type==='interviewSession'||body.type==='interviewSessionEdit'){
+					const session=response_body.interviews.sessions.find((item)=>item.id===body.sessionId);
+					const marked_questions=session?.questions.filter((question)=>question.rating)??[];
+					response_body.interviewResult={marked:marked_questions.length,linked:marked_questions.filter((question)=>question.studyCardId).length,scheduled:records.interviewResult?.reviewed??0,added:records.interviewResult?.added??0};
 				}
 				json(res, 200, response_body);
           } catch (error) {
@@ -1718,6 +1740,18 @@ function planStudyCardImport(parsed, existing_cards) {
 	return { cards, skipped: parsed.totalCount - cards.length };
 }
 
+function same_interview_draft(existing, incoming) {
+	if(!existing||!incoming) return false;
+	const session_fields=['appId','company','title','stage','status','scheduledDate','time','format','result','summary'];
+	if(session_fields.some((field)=>String(existing[field]??'')!==String(incoming[field]??''))) return false;
+	if(existing.questions.length!==incoming.questions.length) return false;
+	return existing.questions.every((question,index)=>{
+		const candidate=incoming.questions[index];
+		const fields=['id','question','questionType','category','algorithmCategory','answer','rating'];
+		return fields.every((field)=>String(question[field]??'')===String(candidate[field]??''))&&JSON.stringify(question.algorithmCategories??[])===JSON.stringify(candidate.algorithmCategories??[])&&JSON.stringify(question.followUps)===JSON.stringify(candidate.followUps);
+	});
+}
+
 /** 写入前的校验：只信任事件，不信任网页传来的状态。 */
 export function validateEvent(body, logFile) {
   if (!body || typeof body !== 'object') return '事件必须是对象';
@@ -1732,10 +1766,11 @@ export function validateEvent(body, logFile) {
     if (body.type === 'interviewSession' || body.type === 'interviewSessionEdit') {
       if (!body.sessionId) return '面试记录缺少编号';
       const existing = [...current.sessions, ...current.archivedSessions].find((item) => item.id === body.sessionId);
-      if (body.type === 'interviewSession' && existing) return '面试记录编号已存在，请刷新后重试';
+	  const parsed = parseInterviewSession(body.data, applications, { allow_missing_application: Boolean(existing && body.data?.appId === existing.appId) });
+	  if (parsed.error) return parsed.error;
+	  if (body.type === 'interviewSession' && existing && !same_interview_draft(existing, parsed.session)) return '面试记录编号已存在，请刷新后重试';
+      if (body.type === 'interviewSession' && existing?.archivedAt) return '这条面试记录已归档，请刷新后重试';
       if (body.type === 'interviewSessionEdit' && (!existing || existing.archivedAt)) return '找不到可编辑的面试记录';
-      const parsed = parseInterviewSession(body.data, applications, { allow_missing_application: Boolean(existing && body.data?.appId === existing.appId) });
-      if (parsed.error) return parsed.error;
       const card_ids = new Set([...current.cards, ...current.archivedCards].map((card) => card.id));
       if (parsed.session.questions.some((item) => item.studyCardId && !card_ids.has(item.studyCardId))) return '关联的题目不存在或已归档';
       return null;
@@ -1773,6 +1808,21 @@ export function validateEvent(body, logFile) {
     if (body.type === 'studyCardImport') {
       const parsed = parseStudyMarkdown(body.markdown);
       if (parsed.error) return parsed.error;
+	  if(body.selectedCards!==undefined){
+		if(!Array.isArray(body.selectedCards)||body.selectedCards.length>250) return '导入题目选择无效，请重新核对文件';
+		const source_questions=new Set(parsed.cards.map((card)=>normalizeStudyQuestion(card.question)));
+		const selected_questions=new Set();
+		const existing_questions=new Set(current.cards.map((card)=>normalizeStudyQuestion(card.question)));
+		for(const item of body.selectedCards){
+			const source_question=normalizeStudyQuestion(item?.sourceQuestion);
+			const has_overflow=String(item?.question??'').length>2000||String(item?.answer??'').length>12000||String(item?.explanation??'').length>24000||String(item?.pitfalls??'').length>6000||String(item?.example??'').length>6000||String(item?.category??'').length>100||String(item?.source??'').length>1000||(Array.isArray(item?.followUps)&&(item.followUps.length>30||item.followUps.some((value)=>String(value).length>1000)))||(Array.isArray(item?.tags)&&(item.tags.length>30||item.tags.some((value)=>String(value).length>60)));
+			const checked=parseStudyCard(item,{allow_missing_answer:true});
+			if(!source_question||!source_questions.has(source_question)||checked.error||has_overflow) return '导入题目内容无效或超过字段长度，请重新核对文件';
+			const selected_question=normalizeStudyQuestion(checked.card.question);
+			if(selected_questions.has(selected_question)||existing_questions.has(selected_question)) return '导入选择包含重复题目，请刷新后重试';
+			selected_questions.add(selected_question);
+		}
+	  }
       return null;
     }
     if (body.type === 'studyCardArchive' || body.type === 'studyCardRestore') {
@@ -1785,6 +1835,19 @@ export function validateEvent(body, logFile) {
       }
       return null;
     }
+    if(body.type==='studyCardsArchive'||body.type==='studyCardsRestore'){
+		const ids=body.cardIds;
+		if(!Array.isArray(ids)||!ids.length||ids.length>250||new Set(ids).size!==ids.length) return '请选择 1 到 250 道不重复的题目';
+		const source=body.type==='studyCardsArchive'?current.cards:current.archivedCards;
+		const target=body.type==='studyCardsArchive'?current.archivedCards:current.cards;
+		if(ids.some((id)=>!source.some((card)=>card.id===id))) return body.type==='studyCardsArchive'?'部分题目已变化，请刷新后重试':'部分归档题目已变化，请刷新后重试';
+		if(body.type==='studyCardsRestore'){
+			const selected=source.filter((card)=>ids.includes(card.id));
+			const normalized=selected.map((card)=>normalizeStudyQuestion(card.question));
+			if(normalized.some((question,index)=>target.some((card)=>normalizeStudyQuestion(card.question)===question)||normalized.indexOf(question)!==index)) return '恢复选择中存在重复题目，请先处理后重试';
+		}
+		return null;
+	}
     if (body.type === 'studyReview') {
       if (!body.cardId || !body.reviewId) return '复习记录缺少编号';
       if (!STUDY_RATINGS.includes(body.rating)) return '请选择有效的复习评价';
@@ -1911,8 +1974,61 @@ function buildInterviewRecords(body, logFile) {
 		const parsed = parseInterviewSession(body.data, applications, { allow_missing_application: Boolean(existing && body.data?.appId === existing.appId) });
 		if (parsed.error) throw new Error(parsed.error);
 		const session = { ...parsed.session };
-		add_schedule_update(session, body.sessionId, existing);
-		add({ type: body.type, sessionId: body.sessionId, data: session });
+		for(const question of session.questions){
+			const old_question=existing?.questions.find((item)=>item.id===question.id);
+			const same_question=Boolean(old_question&&normalizeStudyQuestion(old_question.question)===normalizeStudyQuestion(question.question));
+			if(old_question&&!same_question&&question.studyCardId===old_question.studyCardId) question.studyCardId='';
+			if(old_question&&same_question&&!question.studyCardId) question.studyCardId=old_question.studyCardId;
+			if(same_question&&question.rating===old_question.rating){
+				question.reviewedRating=old_question.reviewedRating;
+				question.reviewId=old_question.reviewId;
+			}else if(same_question&&question.rating===old_question.reviewedRating){
+				question.reviewedRating=old_question.reviewedRating;
+				question.reviewId=old_question.reviewId;
+			}else{
+				question.reviewedRating='';
+				question.reviewId='';
+			}
+		}
+		const same_draft=Boolean(existing&&same_interview_draft(existing,session));
+		const needs_review_link=session.questions.some((question)=>question.rating&&(!question.studyCardId||question.reviewedRating!==question.rating));
+		if(same_draft&&!needs_review_link) return records;
+		if(body.type==='interviewSession'&&existing&&!same_draft) throw new Error('面试记录编号已存在，请刷新后再试');
+		if(!same_draft){
+			add_schedule_update(session, body.sessionId, existing);
+			add({ type: body.type, sessionId: body.sessionId, data: session });
+		}
+		const known_cards=new Map([...current.cards,...current.archivedCards].map((card)=>[normalizeStudyQuestion(card.question),card]));
+		let linked_count=0;
+		let reviewed_count=0;
+		let added_count=0;
+		for(const question of session.questions){
+			if(!question.rating) continue;
+			let card=question.studyCardId?[...current.cards,...current.archivedCards].find((item)=>item.id===question.studyCardId):known_cards.get(normalizeStudyQuestion(question.question));
+			if(card?.archivedAt){add({type:'studyCardRestore',cardId:card.id});card={...card,archivedAt:''};}
+			if(!card){
+				added_count+=1;
+				const card_id=newId('sc');
+				const source=`面试记录 · ${session.company} · ${session.title} · ${INTERVIEW_STAGES[session.stage]}`;
+				const card_data=parseStudyCard({question:question.question,answer:question.answer,followUps:question.followUps,category:question.category,tags:[question.questionType,...(question.algorithmCategories??[]),session.company,session.title].filter(Boolean),source,difficulty:'进阶'},{allow_missing_answer:true});
+				if(card_data.error) throw new Error(card_data.error);
+				add({type:'studyCardImport',cards:[{id:card_id,...card_data.card}]});
+				card={id:card_id,...card_data.card};
+				known_cards.set(normalizeStudyQuestion(card.question),card);
+			}
+			question.studyCardId=card.id;
+			linked_count+=1;
+			if(question.reviewedRating!==question.rating){
+				question.reviewId=newId('rv');
+				question.reviewedRating=question.rating;
+				add({type:'studyReview',cardId:card.id,reviewId:question.reviewId,rating:INTERVIEW_RATING_TO_REVIEW[question.rating],sessionId:body.sessionId,questionId:question.id,source:`${session.company} · ${session.title} · ${INTERVIEW_STAGES[session.stage]}`});
+				reviewed_count+=1;
+			}
+		}
+		if(linked_count){
+			add({type:'interviewSessionEdit',sessionId:body.sessionId,data:session});
+			records.interviewResult={linked:linked_count,reviewed:reviewed_count,added:added_count};
+		}
 		return records;
 	}
 	if (body.type === 'interviewSessionArchive') {
@@ -1953,7 +2069,19 @@ function buildInterviewRecords(body, logFile) {
 		const parsed = parseStudyMarkdown(body.markdown);
 		if (parsed.error) throw new Error(parsed.error);
 		const filename = String(body.filename ?? '').trim().slice(0, 200);
-		const plan = planStudyCardImport(parsed, [...current.cards, ...current.archivedCards]);
+		let import_source=parsed;
+		if(Array.isArray(body.selectedCards)){
+			const source_questions=new Set(parsed.cards.map((card)=>normalizeStudyQuestion(card.question)));
+			const selected_cards=[];
+			for(const item of body.selectedCards){
+				if(!source_questions.has(normalizeStudyQuestion(item?.sourceQuestion))) throw new Error('导入题目不属于当前文件，请重新核对');
+				const checked=parseStudyCard(item,{allow_missing_answer:true});
+				if(checked.error) throw new Error(checked.error);
+				selected_cards.push(checked.card);
+			}
+			import_source={...parsed,cards:selected_cards,totalCount:selected_cards.length};
+		}
+		const plan = planStudyCardImport(import_source, [...current.cards, ...current.archivedCards]);
 		if (!plan.cards.length) return records;
 		const imported_cards = plan.cards.map((card) => ({
 			id: newId('sc'),
@@ -1965,6 +2093,10 @@ function buildInterviewRecords(body, logFile) {
 	}
 	if (body.type === 'studyCardArchive') {
 		add({ type: 'studyCardArchive', cardId: body.cardId });
+		return records;
+	}
+	if(body.type==='studyCardsArchive'||body.type==='studyCardsRestore'){
+		for(const card_id of body.cardIds) add({type:body.type==='studyCardsArchive'?'studyCardArchive':'studyCardRestore',cardId:card_id});
 		return records;
 	}
 	if (body.type === 'studyCardRestore') {

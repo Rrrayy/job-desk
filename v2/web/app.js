@@ -2397,6 +2397,8 @@ let suggested_resume_role=null; // 岗位详情提供的可选推荐。
 let fit_job=null; // 从岗位详情进入匹配时保留岗位身份。
 let template_job=null; // 普通模板库与岗位入口分别创建草稿。
 let pending_import=null; // 解析后的文件由用户核对后才进入档案库。
+let pending_import_url=''; // 临时 PDF 地址只在导入核对阶段有效。
+window.addEventListener('pagehide',()=>{if(pending_import_url) URL.revokeObjectURL(pending_import_url);pending_import_url='';},{once:true}); // 离开页面时释放尚未确认的 PDF 预览地址。
 let import_loading=false; // 上传期间禁用重复选择。
 
 async function loadMine(){
@@ -2424,10 +2426,11 @@ function resumeImportControl(label,{disabled=false,home=false}={}){
 		if(!file||import_loading) return; // 取消和重复选择无需处理。
 		event.target.value=''; // 允许选择同一文件重试。
 		if(file.size>12*1024*1024) return toast('简历文件不能超过 12 MB，请压缩后重试',true); // 在编码上传前告知上限。
+		if(pending_import_url) URL.revokeObjectURL(pending_import_url);pending_import_url='';pending_import=null; // 新导入开始时清理上次核对数据。
 		import_loading=true; // 切换页面前锁住并行导入。
 		if(home){resume_tab='mine';switchView('resume');} // 首页上传直接进入简历核对页。
 		else render(); // 工作台内刷新解析状态。
-		try{pending_import=await postJson('/api/resume/import',{name:file.name,data:await fileToBase64(file)});}catch(error){toast(error instanceof TypeError&&error.status===undefined?'无法连接本机工作台，请确认服务已启动后重试':error.message,true);} // 保留接口的具体解析错误。
+		try{pending_import=await postJson('/api/resume/import',{name:file.name,data:await fileToBase64(file)});if(pending_import_url) URL.revokeObjectURL(pending_import_url);pending_import_url=file.name.toLowerCase().endsWith('.pdf')?URL.createObjectURL(file):'';pending_import.previewUrl=pending_import_url;}catch(error){if(pending_import_url) URL.revokeObjectURL(pending_import_url);pending_import_url='';toast(error instanceof TypeError&&error.status===undefined?'无法连接本机工作台，请确认服务已启动后重试':error.message,true);} // 保留接口的具体解析错误和 PDF 原件。
 		finally{import_loading=false;render();} // 成功展示核对面板，失败时可重试。
 	}});
 	return el('label',{class:'btn resume-import'+(disabled?' is-disabled':'')},[import_loading?'正在读取简历…':label,file_input]); // 共享首页和工作台导入流程。
@@ -2825,21 +2828,34 @@ function renderResumeLibrary(){
 }
 
 function renderImportReview(value,disabled){
-	const parsed=[...Object.values(value.document.personal),...value.document.sections.flatMap((section)=>[section.title,section.note,...section.items.flatMap((item)=>[item.title,item.meta,item.details])])].filter(Boolean).join('\n'); // 展示识别出的字段与文字。
+	const personal_labels={name:'姓名',target:'求职方向',phone:'手机号',email:'邮箱',city:'所在城市',links:'个人链接',notes:'其他说明'}; // 对照编辑器统一使用的个人信息名称。
+	const personal_fields=Object.entries(personal_labels).map(([key,label])=>resumeField(label,value.document.personal[key],(content)=>{value.document.personal[key]=content;},{tag:key==='links'||key==='notes'?'textarea':'input'})); // 用户可在创建档案前校正解析结果。
+	const section_fields=value.document.sections.map((section,index)=>el('details',{class:'resume-import-section',open:index===0},[
+		el('summary',{text:section.title||'未命名模块'}),
+		resumeField('模块名称',section.title,(content)=>{section.title=content;}),
+		resumeField('模块说明',section.note,(content)=>{section.note=content;},{tag:'textarea'}),
+		section.items.map((item,item_index)=>el('fieldset',{class:'resume-entry resume-import-entry'},[
+			el('legend',{text:'条目 '+(item_index+1)}),
+			resumeField('名称',item.title,(content)=>{item.title=content;}),
+			resumeField('时间 / 角色 / 技术栈',item.meta,(content)=>{item.meta=content;}),
+			resumeField('经历与成果（每行一条）',item.details,(content)=>{item.details=content;},{tag:'textarea'}),
+		])),
+	])); // 分区折叠，长简历核对时保持清楚。
+	const contact_count=['phone','email','links'].filter((key)=>value.document.personal[key]).length; // 提示联系人信息的识别情况。
 	return el('section',{class:'resume-profile resume-import-review'},[
-		el('h3',{text:'核对导入 · '+value.name}),
-		value.notice?el('p',{text:value.notice}):null, // 把格式限制放在确认操作旁。
+		el('div',{class:'resume-import-title'},[el('div',{},[el('p',{class:'resume-import-step',text:'导入核对'}),el('h3',{text:value.name}),el('p',{text:'识别到 '+value.document.sections.length+' 个内容模块 · '+contact_count+' 项联系方式或链接。请核对右侧原件并修正字段。'})]),el('span',{class:'resume-import-local-badge',text:'原文件保留在本机'})]),
+		value.notice?el('p',{class:'resume-import-notice',text:value.notice}):null, // 如实说明 PDF 文字顺序可能需要校对。
 		el('div',{class:'resume-import-columns'},[
-			el('section',{},[el('h4',{text:'提取原文'}),el('pre',{text:value.markdown})]), // 保留可用于校对的原文。
-			el('section',{},[el('h4',{text:'已识别的简历内容'}),el('pre',{text:parsed})]), // 可在创建后继续修订。
+			el('section',{class:'resume-import-source'},[value.format==='pdf'&&value.previewUrl?el('section',{class:'resume-pdf-review'},[el('div',{class:'resume-pdf-review-head'},[el('h4',{text:'原始 PDF'}),el('a',{class:'text-button',href:value.previewUrl,target:'_blank',rel:'noopener',text:'新窗口打开'})]),el('iframe',{class:'resume-pdf-frame',src:value.previewUrl,title:value.name+' 原件预览'})]):el('section',{},[el('h4',{text:'原始内容'}),el('pre',{text:value.markdown})]),el('details',{class:'resume-original'},[el('summary',{text:'查看提取到的原文'}),el('pre',{text:value.markdown})])]),
+			el('section',{class:'resume-import-fields'},[el('h4',{text:'识别结果 · 可直接修改'}),el('p',{class:'resume-import-edit-hint',text:'确认后会新建一份简历。不会写入或替换求职档案。'}),el('div',{class:'resume-import-personal'},personal_fields),el('div',{class:'resume-import-sections'},section_fields)]),
 		]),
 		el('div',{class:'toolbar'},[
 			el('button',{class:'btn primary',text:'确认导入并编辑',disabled,onclick:()=>createOrImportResume(async()=>{
 				const saved=await postJson('/api/resume/mine',{title:value.name.replace(/\.[^.]+$/,''),layout:'clean',document:value.document,originalMarkdown:value.markdown,source:'imported',importedFrom:value.format}); // 原文随档案保留。
-				pending_import=null; // 成功后关闭核对区。
+				if(pending_import_url) URL.revokeObjectURL(pending_import_url);pending_import_url='';pending_import=null; // 成功后关闭核对区并释放本地预览。
 				return saved; // 打开新的表单。
 			})}),
-			el('button',{class:'btn',text:'取消导入',disabled:mineBusy,onclick:()=>{pending_import=null;render();}}), // 取消不产生档案。
+			el('button',{class:'btn',text:'取消导入',disabled:mineBusy,onclick:()=>{if(pending_import_url) URL.revokeObjectURL(pending_import_url);pending_import_url='';pending_import=null;render();}}), // 取消不产生档案并释放预览。
 		]),
 	]);
 }
@@ -2979,8 +2995,35 @@ async function chooseProfileFields(draft){
 	}
 }
 
+function resumeCheckItems(document_model){
+	const sections=document_model.sections.filter((section)=>section.note||section.items.some((item)=>item.title||item.meta||item.details)); // 只检查会出现在纸面上的章节。
+	const experience=sections.some((section)=>/教育|经历|项目|工作|实习|技能/i.test(section.title)); // 核对是否有主要简历内容。
+	const has_contact=Boolean(document_model.personal.phone||document_model.personal.email); // 至少需要一种有效联系方式。
+	const placeholders=[document_model.personal.name,document_model.personal.target,document_model.personal.notes,...sections.flatMap((section)=>[section.note,...section.items.flatMap((item)=>[item.title,item.meta,item.details])])].some((value)=>/(待填写|示例姓名|example|lorem ipsum|xxx)/i.test(value||'')); // 检查常见模板占位字样。
+	return [
+		{label:'姓名',ok:Boolean(document_model.personal.name.trim()),detail:document_model.personal.name.trim()?'已填写':'补上简历姓名'},
+		{label:'联系方式',ok:has_contact,detail:has_contact?'至少填写了手机号或邮箱':'补上手机号或邮箱'},
+		{label:'求职方向',ok:Boolean(document_model.personal.target.trim()),detail:document_model.personal.target.trim()?'已填写':'写明目标岗位，方便招聘方快速判断'},
+		{label:'主要内容',ok:experience,detail:experience?'已包含教育、经历、项目或技能内容':'至少补充一个主要简历模块'},
+		{label:'占位内容',ok:!placeholders,detail:placeholders?'发现像模板提示的内容，请逐项核对':'没有发现常见占位字样'},
+	]; // 只报告能从当前文档确认的事项。
+}
+
+async function checkResumePdf(draft){
+	const revision=draft.revision; // 只显示本次检查对应的版本。
+	draft.checking=true; // 阻止重复打印。
+	draft.pdfReport=null; // 清除上次结果。
+	render(); // 显示检查状态。
+	try{
+		const report=await postJson('/api/resume/export',{document:draft.document,layout:draft.layout,title:draft.title,format:'check'}); // 读取实际 PDF 的文字层。
+		if(draft.revision===revision) draft.pdfReport=report; // 内容变化时不展示旧结果。
+	}catch(error){toast(error.message,true);} // 检查失败保留正文。
+	finally{draft.checking=false;if(mineEditing===draft) render();} // 释放打印状态。
+}
+
 function renderResumeEditor(draft){
 	const document_model=draft.document; // 本页所有输入都编辑同一个结构化文档。
+	draft.workspaceMode??='write'; // 旧草稿默认进入正文编辑模式。
 	const change=()=>changeResumeDraft(draft); // 共享保存与预览触发逻辑。
 	const mutate=(action)=>{action();change();render();}; // 增删排序需要刷新表单结构。
 	const sections=document_model.sections; // 模块顺序同时决定纸面顺序。
@@ -3084,22 +3127,49 @@ function renderResumeEditor(draft){
 			el('button',{class:'resume-module','aria-pressed':String(Boolean(draft.mobilePreview)),text:'A4 预览',onclick:()=>{draft.mobilePreview=true;render();window.scrollTo?.(0,0);}}), // 不必滚过整张表单。
 		]),
 	].filter(Boolean)); // 更新编辑器顶部。
-	form.replaceChildren(...[
-				el('div',{class:'toolbar resume-form-tools'},[
-					el('button',{class:'btn',text:'从我的求职档案填充',onclick:()=>chooseProfileFields(draft)}), // 显式选择资料来源。
-					!draft.profileEditor&&(draft.profileLoaded||draft.profileMissing)?el('button',{class:'btn',text:draft.profileMissing?'填写求职档案':'编辑求职档案',onclick:()=>openProfileEditor(draft)}):null, // 需要复用资料时才出现。
-					el('button',{class:'btn',text:'添加模块',onclick:()=>mutate(()=>{sections.push({title:'自定义模块',note:'',items:[]});draft.section=sections.length-1;})}), // 支持额外章节。
-				]),
-				draft.profileMissing&&!draft.profileEditor?el('p',{class:'hint-line',text:'你可以直接填写简历，也可以先保存一份求职档案，供其他简历复用。'}):null, // 填档案由用户自行选择。
-				renderProfileEditor(draft), // 档案编辑独立于简历保存。
-				renderProfilePicker(draft), // 在写入前审核真实资料。
-				el('nav',{class:'resume-module-nav','aria-label':'简历模块'},[
-					el('button',{class:'resume-module','aria-pressed':draft.section===-1?'true':'false',text:'个人信息',onclick:()=>{draft.section=-1;render();}}), // 从模块返回个人信息。
-					module_buttons, // 其余模块依照文档顺序排列。
-				]),
-				el('div',{class:'resume-fields'},fields), // 当前区域的字段。
-				draft.originalMarkdown?el('details',{class:'resume-original'},[el('summary',{text:'查看导入或迁移前的原文'}),el('pre',{text:draft.originalMarkdown})]):null, // 提供无损核对入口。
-	].filter(Boolean)); // 更新表单，不移动右侧纸面。
+	const workspace_tabs=[['write','内容'],['design','版式'],['check','检查']].map(([key,label])=>el('button',{class:'resume-workspace-tab',type:'button','aria-pressed':draft.workspaceMode===key?'true':'false',text:label,onclick:()=>{draft.workspaceMode=key;render();}})); // 三个模式各自负责一类工作。
+	const write_content=[
+		el('div',{class:'toolbar resume-form-tools'},[
+			el('button',{class:'btn',text:'从我的求职档案填充',onclick:()=>chooseProfileFields(draft)}), // 显式选择资料来源。
+			!draft.profileEditor&&(draft.profileLoaded||draft.profileMissing)?el('button',{class:'btn',text:draft.profileMissing?'填写求职档案':'编辑求职档案',onclick:()=>openProfileEditor(draft)}):null, // 需要复用资料时才出现。
+			el('button',{class:'btn',text:'添加模块',onclick:()=>mutate(()=>{sections.push({title:'自定义模块',note:'',items:[]});draft.section=sections.length-1;})}), // 支持额外章节。
+		]),
+		draft.profileMissing&&!draft.profileEditor?el('p',{class:'hint-line',text:'你可以直接填写简历，也可以先保存一份求职档案，供其他简历复用。'}):null, // 填档案由用户自行选择。
+		renderProfileEditor(draft), // 档案编辑独立于简历保存。
+		renderProfilePicker(draft), // 在写入前审核真实资料。
+		el('nav',{class:'resume-module-nav','aria-label':'简历模块'},[
+			el('button',{class:'resume-module','aria-pressed':draft.section===-1?'true':'false',text:'个人信息',onclick:()=>{draft.section=-1;render();}}), // 从模块返回个人信息。
+			module_buttons, // 其余模块依照文档顺序排列。
+		]),
+		el('div',{class:'resume-fields'},fields), // 当前区域的字段。
+		draft.originalMarkdown?el('details',{class:'resume-original'},[el('summary',{text:'查看导入或迁移前的原文'}),el('pre',{text:draft.originalMarkdown})]):null, // 提供无损核对入口。
+	].filter(Boolean);
+	const design_content=[
+		el('section',{class:'resume-mode-panel'},[
+			el('h3',{text:'选择简历版式'}),
+			el('p',{text:'同一份内容可以切换版式。切换后检查分页和信息顺序，再导出 PDF。'}),
+			el('div',{class:'resume-layout-cards'},resume_presets.map((item)=>el('button',{class:'resume-layout-card'+(draft.layout===item.key?' resume-layout-card-active':''),type:'button','aria-pressed':draft.layout===item.key?'true':'false',onclick:()=>{draft.layout=item.key;change();render();}},[
+				el('span',{class:'resume-layout-swatch '+item.key,'aria-hidden':'true'}),
+				el('b',{text:item.title}),
+				el('small',{text:item.key==='clean'?'标准单栏，适合大多数在线投递':item.key==='modern'?'突出项目经历，适合项目导向岗位':'压缩间距，适合内容较多的单页简历'}),
+			]))),
+			el('div',{class:'resume-design-tip'},[el('b',{text:'版式微调'}),el('p',{text:'字号、行距和页边距可以在右侧预览上方的“排版细节”中调整。'})]),
+		]),
+	];
+	const checks=resumeCheckItems(document_model);
+	const check_content=[
+		el('section',{class:'resume-mode-panel resume-check-panel'},[
+			el('h3',{text:'投递前检查'}),
+			el('p',{text:'检查只反馈能从简历本身确认的项目，不替你编造经历或承诺筛选结果。'}),
+			el('ul',{class:'resume-check-list'},checks.map((item)=>el('li',{class:item.ok?'resume-check-ok':'resume-check-warning'},[
+				el('span',{class:'resume-check-mark','aria-hidden':'true',text:item.ok?'✓':'!'}),
+				el('span',{},[el('b',{text:item.label}),el('small',{text:item.detail})]),
+			]))),
+			el('button',{class:'btn',disabled:draft.checking,text:draft.checking?'正在检查 PDF…':'检查 PDF 实际文字',onclick:()=>checkResumePdf(draft)}),
+			draft.pdfReport?el('details',{class:'resume-original'},[el('summary',{text:draft.pdfReport.hasTextLayer?'PDF 文字已提取，可核对顺序':'PDF 没有读到文字层'}),el('pre',{text:draft.pdfReport.text})]):null,
+		]),
+	];
+	form.replaceChildren(el('nav',{class:'resume-workspace-tabs','aria-label':'简历工作区模式'},workspace_tabs),...(draft.workspaceMode==='write'?write_content:draft.workspaceMode==='design'?design_content:check_content)); // 模式切换只更新左栏，A4 预览保持挂载。
 	toolbar.replaceChildren(
 					el('label',{class:'resume-field'},[
 						el('span',{text:'版式'}), // 换版式只更新渲染配置。
