@@ -64,25 +64,26 @@ flowchart LR
 
 | 验证项 | 结果 | 说明 |
 |---|---|---|
-| `npm run verify` | 通过 | 2026-12-24 v3.4.4 发布复核：`audit:secrets`、`vue-tsc --noEmit`、702 项自动测试、MCP 审计 12/12 均通过 |
-| 全量测试（`node --test "test/*.test.mjs"`） | 通过 | 2026-12-24 运行 67 个测试文件、702 项，0 失败；`test:inline` 702 项 0 失败；v3.4.3 发布时为 595 项，v3.4.4 开发工作区曾为 697 项 |
+| `npm run verify` | 通过 | 2026-12-24 v3.4.4 发布复核：`audit:secrets`、`vue-tsc --noEmit`、703 项自动测试、MCP 审计 12/12 均通过 |
+| 全量测试（`node --test "test/*.test.mjs"`） | 通过 | 2026-12-24 运行 67 个测试文件、703 项，0 失败；`test:inline` 703 项 0 失败；v3.4.3 发布时为 595 项，v3.4.4 开发工作区曾为 697 项 |
 | `npm.cmd run build` | 通过 | Vue 类型检查通过，Vite 生产资源构建成功；仅生成 `build/frontend` |
 | `git diff --check` | 通过 | 2026-12-10 复核时无差异空白错误 |
 | 岗位池数据审计 | 合成夹具通过 | 在系统临时目录建立单条虚构岗位，字段、日期、城市、薪资、JD 和重复项均无错误或警告 |
 | 打包清单自动检查 | 通过 | 全量测试覆盖静态资源清单、便携构建原子替换逻辑和打包资源存在性 |
 | Windows 实际产物构建 | 通过 | 2026-12-24 重建便携版、`jobdesk-3.4.4-win-x64.zip` 与 `jobdesk.exe`；三者均通过 `--help`、`demo`、`check` 冒烟，构建日志在本地 `build/` |
-| Ubuntu `.deb` 构建 | 由 CI 产出 | 当前环境是 Windows 工作区，无法本机构建 Debian 包；由 GitHub Actions `ubuntu-package` job 在 ubuntu-24.04 上构建 `jobdesk_3.4.4_amd64.deb` 并作为发行资产，结果以 Release 资产为准 |
+| Ubuntu `.deb` 构建 | 由 CI 产出 | 当前环境是 Windows 工作区，无法本机构建 Debian 包；由 GitHub Actions `ubuntu-package` job 在 ubuntu-24.04 上构建 `jobdesk_3.4.4_amd64.deb` 并作为发行资产，结果以 Release 资产为准。首次运行因安装冒烟脚本断言根页引 `/app.js` 失败（v3.4.4 根页改为 Vue 外壳），脚本改为校验 `/_vue/assets/`、`/board` 与 `/today?embedded=1` 的 `/app.js` 后该 job 通过 |
 | 真实用户数据审计 | 未执行 | 默认 `data/` 包含个人资料，使用者需明确选择数据后再单独审计 |
 | 真实招聘源访问 | MCP 审计已执行 | MCP 检查中的扫描只写入其临时数据目录，不触碰默认 `data/` |
 
-> 历史记录：本表 2026-12-10 复核时的测试口径为 **595 项**（v3.4.3 发布时）；2026-12-24 v3.4.4 发布前的工作区复核为 **697 项**（66 个文件），发布时补入 1 个测试文件与 5 条测试后为 **702 项**（67 个 `test/*.test.mjs` 文件）；v3.4.4 新增的 8 个测试文件与覆盖点见 `docs/TEST-REPORT.md` 第九、十节。
+> 历史记录：本表 2026-12-10 复核时的测试口径为 **595 项**（v3.4.3 发布时）；2026-12-24 v3.4.4 发布前的工作区复核为 **697 项**（66 个文件），发布时补入 1 个测试文件与 5 条测试，发布前 CI 暴露编号碰撞后再补 1 条，共 **703 项**（67 个 `test/*.test.mjs` 文件）；v3.4.4 新增的 8 个测试文件与覆盖点见 `docs/TEST-REPORT.md` 第九、十节。
 
 ### 2026-12-24 v3.4.4 发布复核
 
 - 版本与提交：`package.json` 与 `package-lock.json` 为 `3.4.4`；已提交并推送 `main`，标签 `v3.4.4`，GitHub Release `Job Desk v3.4.4`（Latest），资产 `jobdesk-3.4.4-win-x64.zip` 与 `jobdesk_3.4.4_amd64.deb`。
-- 自动化：`npm run verify`（`audit:secrets`、`vue-tsc --noEmit`、702 项测试、MCP 12/12）通过；`test:inline` 702 项 0 失败；测试分布 67 个 `test/*.test.mjs` 文件。
+- 自动化：`npm run verify`（`audit:secrets`、`vue-tsc --noEmit`、703 项测试、MCP 12/12）通过；`test:inline` 703 项 0 失败；测试分布 67 个 `test/*.test.mjs` 文件。
 - 改动范围：统一 Vue 导航外壳（六个旧页以 iframe 嵌入）、面经快速补录、AI 岗位准备与题库整理接口、简历工作室五步流程、题库学习界面（高密度行、详情弹窗、今日复习）、看板「进行中 / 需要行动 / 结果与历史」分组、PDF 文本按坐标恢复换行。
 - 发布前修复：嵌入统一外壳时点击「为此岗位准备简历」后 iframe 重建导致岗位上下文丢失，简历页回到默认视图。已改为岗位编号随路由进入地址栏（`/resume?job=<key>`），旧页启动时回读 `/api/leads/detail` 恢复；`test/web-render.test.mjs` 新增两条嵌入交互测试，`test/unified-shell.test.mjs` 断言外壳透传与恢复入口。
+- 发布前第二处修复：首次推送后 CI 的 Node 22 job 间歇失败于「898 道外部题库导入」（得到 897 张，Node 24 job 通过）。原因是 `store/log.mjs` 的 `newId()` 随机段只有 4 位 base36，同一毫秒批量生成 898 个编号时约四分之一概率撞号，撞号题卡读取时互相覆盖且不报错。改为 48 位密码学随机并在导入循环重抽保证同批唯一；新增 `test/interview.test.mjs` 编号唯一性测试；重建便携版后经真实 HTTP 导入 898 题得到 898 张唯一题卡。
 - 真实浏览器补验（2026-12-24，隔离数据 + 便携版 `release/portable` + Playwright + Edge + 本地假 OpenAI 兼容模型）：4 项全部通过——简历五步流程（岗位入口 → `/resume?job=demo:2` 五步渲染 → 编辑岗位版本创建定向稿并进入编辑器）；今日复习完整一轮（到期题 → 显示回答 → 答得顺 → 下次 +4 天、今日到期归零 → 题库行与详情显示「已复习 1 次」与「答得顺」）；AI 题库整理（导入预览 → 分类建议 → 采用 → 确认导入后题卡带 C++ 与对象模型分类）；AI 岗位准备（带来源建议 → 勾选 1 项 → 确认后写入 1 条待办，含「AI 建议 · 25 分钟 · 依据：岗位描述」）。控制台 0 报错；验收脚本与截图在本地 `build/`（被 Git 忽略）。
 - 首轮 QA（同日、同一工作区，9 路由与降级路径）：9 个路由全部通过（6 个旧页 iframe 嵌入不重复显示旧侧栏/标题栏，`/board`、`/interviews`、`/funnel` 为 Vue 视图），导航与 `aria-current` 正确，快速补录 3 题拆成 3 道，看板三模式分组，AI 无 key 降级提示与保存幂等，打包 exe 内复跑 9 路由正常。
 - 仍未完成：R3.1（六个旧页未迁为 Vue 视图）、R5.2（分列口径待确认，Vue 看板为按投递日期降序的紧凑表格）、R6.1（匹配缺口与按简历证据标注）。

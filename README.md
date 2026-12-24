@@ -81,7 +81,7 @@ Ubuntu 版默认数据目录为 `${XDG_DATA_HOME:-$HOME/.local/share}/jobdesk`�
 - **面经与题库**。面经支持一次粘贴多道题的快速补录；题库改为高密度题目行与居中详情弹窗，详情显示答案解释、复习状态与复习历史；「今日复习」完成一轮后按自评结果安排下次日期。
 - **AI 辅助建议**。岗位档案可从职位描述、投递简历快照、面经与关联题生成带来源的准备建议，逐项确认后才写入今天待办；题库导入可由模型给出分类与重复建议，采用与否由用户决定。无来源依据或无法解析的建议会被拒绝，未配置模型时保留原有手工流程。
 - **看板与今天页**。看板分为「进行中」「需要行动」「结果与历史」，Offer、已挂、放弃和归档默认收进历史视图；卡片优先显示下一场面试。今天页给出当前最值得做的一步。
-- v3.4.4 通过 702 项自动化测试和 MCP 审计 12/12；真实浏览器补验了简历五步流程、今日复习完整一轮与 AI 辅助成功路径。下载见 [GitHub Releases（Latest）](https://github.com/Rrrayy/job-desk/releases/latest)，发布说明见 [v2/docs/RELEASE-v3.4.4.md](v2/docs/RELEASE-v3.4.4.md)。
+- v3.4.4 通过 703 项自动化测试和 MCP 审计 12/12；真实浏览器补验了简历五步流程、今日复习完整一轮与 AI 辅助成功路径。下载见 [GitHub Releases（Latest）](https://github.com/Rrrayy/job-desk/releases/latest)，发布说明见 [v2/docs/RELEASE-v3.4.4.md](v2/docs/RELEASE-v3.4.4.md)。
 
 ## 3.4.3 有哪些变化
 

@@ -8,6 +8,7 @@
 - **AI 辅助建议**。岗位档案可从职位描述、最近投递简历快照、面经问题与关联题卡生成带来源的准备建议，逐项勾选确认后才写入今天待办；题库导入可由模型给出分类与重复建议，是否采用由用户逐题决定。建议只允许引用服务端提供的材料来源，无来源依据或无法解析的回复会被拒绝；未配置模型时保留原有手工流程。
 - **看板与今天页**。看板分为「进行中」「需要行动」「结果与历史」，Offer、已挂、放弃和归档默认收进历史视图，卡片优先显示下一场面试安排；今天页给出当前最值得做的一步。
 - **修复**：嵌入统一外壳时，岗位池点击「为此岗位准备简历」后页面重建会丢失岗位上下文，简历页回到默认视图。现在岗位编号随地址栏保留（`/resume?job=<岗位编号>`），进入、刷新或返回后仍停留在该岗位的五步工作室。
+- **修复（大量题卡导入）**：新记录编号的随机部分原只有 4 位，同一毫秒内连续生成时容易撞号；批量导入几百上千道题时，撞号的题卡会被当成同一条记录，导入结果悄悄少一张。现在编号使用 48 位随机，导入时再逐张确认编号未被占用。
 
 ## 升级步骤
 
@@ -19,13 +20,13 @@
 
 ## 验证
 
-- `npm run verify`：`audit:secrets`、`vue-tsc --noEmit`、**702 项自动测试**、MCP 审计 **12/12** 全部通过；`test:inline` 702 项、0 失败。测试分布在 67 个 `test/*.test.mjs` 文件。
-- 相对 v3.4.3 的 595 项，v3.4.4 新增 8 个测试文件（`unified-shell`、`interview-quick-entry`、`ai-assist`、`resume-workflow-ui`、`study-library-ui`、`pdf-text`、`board-experience`、`review-round`）与多条交互 / 异常测试：嵌入外壳的岗位简历入口携带岗位编号、带 `job` 地址重载后恢复五步流程、今日复习一轮的间隔与幂等、模型返回不可解析内容时两项 AI 辅助返回 502 且不写入。
-- 构建：`npm run build:portable` 重建 `release/portable` 与 `jobdesk-3.4.4-win-x64.zip`（32.0 MB）；`npm run build:exe` 重建 `jobdesk.exe`（84.4 MB）；均通过 `--help` / `demo` / `check` 冒烟。
+- `npm run verify`：`audit:secrets`、`vue-tsc --noEmit`、**703 项自动测试**、MCP 审计 **12/12** 全部通过；`test:inline` 703 项、0 失败。测试分布在 67 个 `test/*.test.mjs` 文件。
+- 相对 v3.4.3 的 595 项，v3.4.4 新增 8 个测试文件（`unified-shell`、`interview-quick-entry`、`ai-assist`、`resume-workflow-ui`、`study-library-ui`、`pdf-text`、`board-experience`、`review-round`）与多条交互 / 异常测试：嵌入外壳的岗位简历入口携带岗位编号、带 `job` 地址重载后恢复五步流程、今日复习一轮的间隔与幂等、模型返回不可解析内容时两项 AI 辅助返回 502 且不写入、同一毫秒批量生成的 5000 个新编号互不重复。
+- 构建：`npm run build:portable` 重建 `release/portable` 与 `jobdesk-3.4.4-win-x64.zip`（32.0 MB，app.cjs 614 KB）；`npm run build:exe` 重建 `jobdesk.exe`（84.4 MB，bundle 614 KB）；均通过 `--help` / `demo` / `check` 冒烟。新便携版另以隔离数据起服务复核入口路由，并经真实 HTTP 导入 898 道题，得到 898 张编号互不重复的题卡。
 - 真实浏览器补验（隔离数据 + 便携版 + Playwright + Edge + 本地假 OpenAI 兼容模型）4 项全部通过：简历工作室五步流程与创建定向稿进入编辑器；今日复习完整一轮（显示回答 → 答得顺 → 下次 +4 天 → 题库行与详情显示复习记录）；AI 题库整理成功路径（采用分类建议后导入带分类）；AI 岗位准备成功路径（带来源建议经勾选确认后写入 1 条待办）。控制台 0 报错。
 - 同日首轮 QA（同一工作区）另确认：9 个路由、导航切换与 `aria-current`、旧页内导航桥接、快速补录 3 题拆分、看板三模式分组、AI 无 key 降级与保存幂等，以及打包 exe 内复跑 9 路由正常。
 - 数据核对：`v2/data` 真实投递数据未被改动（构建与验收全程使用隔离目录）。
-- 平台验收范围：Windows x64（便携版 + ZIP + 单文件 exe）。Ubuntu 24.04 amd64 的 `jobdesk_3.4.4_amd64.deb` 由 GitHub Actions `ubuntu-package` job 在 ubuntu-24.04 上构建并作为发行资产上传。
+- 平台验收范围：Windows x64（便携版 + ZIP + 单文件 exe）。Ubuntu 24.04 amd64 的 `jobdesk_3.4.4_amd64.deb` 由 GitHub Actions `ubuntu-package` job 在 ubuntu-24.04 上构建并作为发行资产上传。该 job 的安装冒烟脚本已适配 v3.4.4 的统一外壳入口：根页校验 `/_vue/assets/`，并确认 `/board` 可达、嵌入页 `/today?embedded=1` 仍加载 `/app.js`。
 - 仍未完成、继续记录在路线中的事项：R3.1（六个旧页未逐页迁为 Vue 视图）、R5.2（Vue 看板以按投递日期降序的紧凑表格替代分列，分列口径待产品确认）、R6.1（匹配缺口与按简历证据标注）。
 
 ## 下载

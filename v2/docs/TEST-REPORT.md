@@ -2,7 +2,7 @@
 
 > 2026-12-10 · 被测版本 `v3.4.3`（提交 `a76fa60` 之后的工作区）· 环境 Windows 11 / Node ≥ 22.12 · 测试框架 `node:test`
 >
-> **阅读说明**：第一至八节保留 v3.4.3 发布时的 **595 项**测试快照和当时的结论，数值不按现状改写。第九节是 2026-12-24 v3.4.4 发布前工作区的验证快照（**697 项**、66 个测试文件）；v3.4.4 发布验收（**702 项**、67 个测试文件、发布前修复与浏览器缺口补验）见第十节。
+> **阅读说明**：第一至八节保留 v3.4.3 发布时的 **595 项**测试快照和当时的结论，数值不按现状改写。第九节是 2026-12-24 v3.4.4 发布前工作区的验证快照（**697 项**、66 个测试文件）；v3.4.4 发布验收（**703 项**、67 个测试文件、发布前修复与浏览器缺口补验）见第十节。
 
 ## 一、测了什么，怎么测的
 
@@ -183,25 +183,25 @@ JD 覆盖 1047 / 1995（52%）
 
 ## 十、v3.4.4 发布验收（2026-12-24）
 
-> 被测版本 `v3.4.4`（`package.json` 与 `package-lock.json` 均为 3.4.4），Windows 11，Node v24.20.0。本节为 v3.4.4 发布口径；第九节的 697 项 / 66 个文件保留为发布前工作区快照。
+> 被测版本 `v3.4.4`（`package.json` 与 `package-lock.json` 均为 3.4.4），Windows 11，Node v22.23.4。本节为 v3.4.4 发布口径；第九节的 697 项 / 66 个文件保留为发布前工作区快照。
 
 | 验证项 | 结果 |
 | :--- | :--- |
-| `node --test "test/*.test.mjs"` | **702 项，0 失败**（67 个 `test/*.test.mjs` 文件） |
-| `npm run test:inline` | **702 项，0 失败** |
-| `npm run verify` | 通过：`audit:secrets`、`vue-tsc --noEmit`、702 项测试、`audit:mcp` 12/12 |
-| `npm run build:portable` | 通过：重建 `release/portable`（node.exe 83.0 MB、app.cjs 613 KB、6 个旧版文件 + 3 个 Vue 文件）、`jobdesk-3.4.4-win-x64.zip`（32.0 MB）；`--help` / `demo` / `check` 冒烟通过 |
-| `npm run build:exe` | 通过：`release/jobdesk.exe` 84.4 MB（bundle 613 KB）；`--help` / `demo` / `check` 冒烟通过 |
-| Ubuntu 24.04 amd64 | 本机无 Linux 构建环境；`jobdesk_3.4.4_amd64.deb` 由 GitHub Actions `ubuntu-package` job 产出并上传为 Release 资产 |
+| `node --test "test/*.test.mjs"` | **703 项，0 失败**（67 个 `test/*.test.mjs` 文件） |
+| `npm run test:inline` | **703 项，0 失败** |
+| `npm run verify` | 通过：`audit:secrets`、`vue-tsc --noEmit`、703 项测试、`audit:mcp` 12/12 |
+| `npm run build:portable` | 通过：重建 `release/portable`（node.exe 83.0 MB、app.cjs 614 KB、6 个旧版文件 + 3 个 Vue 文件）、`jobdesk-3.4.4-win-x64.zip`（32.0 MB）；`--help` / `demo` / `check` 冒烟通过；隔离数据起服务复核 `/` 引 `/_vue/assets/`、`/today?embedded=1` 引 `/app.js`、`/board` 与 `/app.js` 均 200，并经真实 HTTP 导入 898 道题得到 898 张不重复题卡 |
+| `npm run build:exe` | 通过：`release/jobdesk.exe` 84.4 MB（bundle 614 KB）；`--help` / `demo` / `check` 冒烟通过 |
+| Ubuntu 24.04 amd64 | 本机无 Linux 构建环境；`jobdesk_3.4.4_amd64.deb` 由 GitHub Actions `ubuntu-package` job 产出并上传为 Release 资产。该 job 的安装冒烟脚本原断言根页引 `/app.js`，v3.4.4 根页改为 Vue 外壳后改为校验 `/_vue/assets/`、`/board` 可达、`/today?embedded=1` 仍引 `/app.js` 且 `/app.js` 可访问 |
 | 真实数据 | `v2/data/events.jsonl` 未改动，sha256 与发布前一致 |
 
-### 相对第九节新增的测试（697 → 702）
+### 相对第九节新增的测试（697 → 703）
 
 | 位置 | 覆盖点 |
 | :--- | :--- |
 | `test/review-round.test.mjs`（新文件） | 今日复习完整一轮：新题当天到期、读取答案正文、`again → hard → good` 三次自评后 `reviewCount`、`intervalDays`、`dueDate`（`shiftDay` + `reviewInterval`）与历史条目顺序；仅「没答出」累计 `lapses`；三轮后 `reviewDue` 归零；重复 `reviewId` 返回 400 且不追加事件 |
 | `test/web-render.test.mjs` | 已有岗位定向稿时第四步「编辑岗位版本」为已完成并显示「已创建独立定向稿」，第五步「核对并绑定」打开岗位档案；嵌入外壳时岗位简历入口发出的路由携带 `job` 参数；重载到 `/resume?embedded=1&job=<key>` 时回读 `/api/leads/detail` 并恢复五步流程 |
-| `test/interview.test.mjs` | 本地兼容模型返回不可解析内容时，`/api/interviews/import-assist` 与 `/api/interviews/job-prep` 均返回 502 与「有效 JSON」提示，不产生题卡或待办 |
+| `test/interview.test.mjs` | 本地兼容模型返回不可解析内容时，`/api/interviews/import-assist` 与 `/api/interviews/job-prep` 均返回 502 与「有效 JSON」提示，不产生题卡或待办；同一毫秒内连续生成 5000 个 `newId('sc')` 互不重复（回归大批量题卡导入撞号） |
 | `test/unified-shell.test.mjs` | 外壳 `legacyPage` 透传 `job`、`searchParams.get('job')` 进入路由、旧页 `restoreJobResumeFromLocation` 恢复入口存在 |
 
 ### 发布前发现并修复的缺陷
@@ -209,6 +209,8 @@ JD 覆盖 1047 / 1995（52%）
 首轮浏览器补验发现：嵌入统一 Vue 外壳时，旧页内点击「为此岗位准备简历」只调用 `postMessage` 让外壳切换路由；外壳把 iframe 重建为 `/resume?embedded=1`，旧页内存中的 `fit_job` / `resume_tab` 丢失，简历页回到默认列表而不是该岗位的五步工作室。
 
 修复：岗位简历流程通过路由把岗位编号带进地址栏（`/resume?job=<key>`）；`LegacyPageView` 在白名单校验后把 `job` 写入 query 并传给 iframe；旧页 `boot()` 在 `leadsState` 加载后读取 `job`，调用 `/api/leads/detail` 回读岗位并恢复 `fit_job`、`jdInput`、`jdResult` 与 `resume_tab='fit'`。回归：`test/web-render.test.mjs` 两条嵌入交互测试 + `test/unified-shell.test.mjs` 结构断言 + 真浏览器验收。
+
+推送后 CI 的 Node 22 job 还暴露一处间歇性失败：`898 道外部题库走预览与确认导入闭环` 得到 897 张而不是 898 张，同一提交的 Node 24 job 却通过。定位到 `store/log.mjs` 的 `newId()` 随机段只有 4 位 base36（约 168 万种），批量导入在同一毫秒内连续生成 898 个编号时生日碰撞概率约四分之一；撞号的两张题卡在读取层按 id 合并，导入不报错却悄悄少一张。修复：`newId()` 改用 48 位密码学随机（`randomBytes(6)`），`server.mjs` 的题卡导入循环再记录已占用编号并重抽，保证同批唯一。回归：`test/interview.test.mjs` 新增「同一毫秒批量生成的新记录编号不碰撞」（5000 个编号全部唯一）；重建后的便携版经真实 HTTP 导入 898 道题，`added=898`、题卡 898 张且编号全部唯一。
 
 ### 浏览器缺口补验（隔离数据 + 便携版 + Playwright + Edge + 本地假模型）
 

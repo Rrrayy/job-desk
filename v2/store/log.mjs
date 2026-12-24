@@ -11,6 +11,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { randomBytes } from 'node:crypto';
 
 /**
  * 认得的事件类型。
@@ -88,9 +89,15 @@ export function appendEvent(file, event, now = new Date().toISOString()) {
   return record;
 }
 
-/** 生成一个短 id（不引入 uuid 依赖，碰撞概率足够低）。 */
+/**
+ * 生成一个短 id（不引入 uuid 依赖）。
+ *
+ * 随机段必须用密码学随机源并按批留足位数：批量导入 898 道题时，
+ * 旧实现只有 4 位 base36 随机（约 168 万种），同一毫秒内生日碰撞概率约四分之一，
+ * 撞号的两张题卡会被当成同一条记录，导入结果悄悄少一张。现在用 48 位随机。
+ */
 export function newId(prefix = 'a') {
   const t = Date.now().toString(36);
-  const r = Math.random().toString(36).slice(2, 6);
+  const r = randomBytes(6).toString('hex');
   return `${prefix}_${t}${r}`;
 }

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { shiftDay } from '../core/todo.mjs';
 import { exportStudyMarkdown, foldInterview, normalizeStudyQuestion, parseInterviewSession, parseStudyCard, parseStudyMarkdown, reviewInterval } from '../core/interview.mjs';
+import { newId } from '../store/log.mjs';
 import { startServer } from '../server.mjs';
 
 async function with_server(run) {
@@ -174,6 +175,11 @@ test('Markdown 清单题库可导入大量问题并继承分章节分类',()=>{
 	assert.equal(parsed.cards[0].category,'现代 C++'); // 子章节分类正确继承。
 	assert.equal(parsed.cards[897].question,'示例 C++ 题目 898？'); // 末尾题目不丢失。
 	assert.equal(parseStudyMarkdown(Array.from({length:1001},(_,index)=>`- [ ] 题目 ${index+1}`).join('\n')).error,'单次最多导入 1000 道题目，请拆分文件后重试'); // 超限时给出清楚反馈。
+});
+
+test('同一毫秒批量生成的新记录编号不碰撞',()=>{
+	const ids=Array.from({length:5000},()=>newId('sc')); // 大题库导入会在同一毫秒内连续生成上千个编号。
+	assert.equal(new Set(ids).size,5000); // 旧实现只有 4 位 base36 随机，这里会有大量撞号并悄悄丢题。
 });
 
 test('898 道外部题库走预览与确认导入闭环，不自动生成复习记录',async()=>{

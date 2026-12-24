@@ -2222,6 +2222,7 @@ function buildInterviewRecords(body, logFile) {
 		}
 		const active=new Map(current.cards.map((card)=>[normalizeStudyQuestion(card.question),card])); // Duplicate imports only merge organization metadata into active cards.
 		const archived=new Set(current.archivedCards.map((card)=>normalizeStudyQuestion(card.question))); // Archived questions are never silently restored by import.
+		const taken_ids=new Set([...current.cards,...current.archivedCards].map((card)=>card.id)); // 导入的每张新卡都必须拿到未被占用的编号，否则读回时会互相覆盖。
 		const imported_cards=[];
 		let linked=0;
 		let skipped=0;
@@ -2238,8 +2239,11 @@ function buildInterviewRecords(body, logFile) {
 				continue;
 			}
 			if(archived.has(normalized)){skipped+=1;continue;}
+			let card_id=newId('sc');
+			while(taken_ids.has(card_id)) card_id=newId('sc'); // 极端情况下重抽，保证同批题卡编号唯一。
+			taken_ids.add(card_id);
 			imported_cards.push({
-			id: newId('sc'),
+			id: card_id,
 			...card,
 			source: card.source || filename,
 			});
