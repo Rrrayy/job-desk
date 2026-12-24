@@ -60,7 +60,10 @@ test "$(cat "$temp/browser-url")" = "$JOBDESK_TEST_URL"
 
 # Confirm static assets, Chinese PDF export and its actual text layer.
 curl -fsS "$JOBDESK_TEST_URL/" -o "$temp/index.html"
-grep -q '/app.js' "$temp/index.html"
+grep -q '/_vue/assets/' "$temp/index.html" # v3.4.4 起根路径由统一 Vue 外壳提供。
+curl -fsS "$JOBDESK_TEST_URL/board" -o /dev/null
+curl -fsS "$JOBDESK_TEST_URL/today?embedded=1" -o "$temp/embedded.html"
+grep -q '/app.js' "$temp/embedded.html" # 嵌入外壳的旧版页面仍加载 app.js。
 curl -fsS "$JOBDESK_TEST_URL/app.js" -o /dev/null
 if [[ "${JOBDESK_TEST_PDF:-1}" == 1 ]]; then
 	node --input-type=module <<'EOF'
