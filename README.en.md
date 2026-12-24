@@ -38,11 +38,9 @@ On Ubuntu 24.04 x86_64, use the official Node.js 22+ distribution to run `cd v2 
 
 ![Application funnel overview](docs/screenshots/funnel.png)
 
-## Current source-tree changes
+## Version 3.4.4
 
-The current workspace includes a Vue interview workspace, batch job capture, a Markdown question bank with spoken recall, and clearer daily actions. Motion feedback covers navigation, answer reveal, saves, statistics, and dialogs, while respecting the operating system’s reduced-motion preference. Screenshots use isolated fictional demo data.
-
-The latest GitHub Release is still v3.4.3. These workspace changes are not included in the published installers. See the [development guide](v2/README.md).
+Today, the job pool, calendar, resumes, the daily digest, and settings now share one Vue router and sidebar shell, with their page content still rendered by the legacy front end inside the shell; the funnel, board, interviews, and question bank are Vue views. The per-job resume flow writes the job key into the address bar, so entering, refreshing, or returning keeps the five-step resume studio in that job's context. The resume studio moves through pick the job, choose a base resume, review fit gaps, edit the role-specific version, and confirm and bind, and marks steps from saved state only. Interview notes support pasting several numbered or bulleted questions at once; the question bank uses dense rows with a centered detail dialog showing answers, review status, and review history, and a completed review round schedules the next date from your self-rating. AI job-preparation suggestions may only cite server-provided sources and are written to Today tasks only after you tick the plans; question-bank import suggestions for categories and duplicates are optional, and unsourced or unparsable replies are rejected while manual flows stay available without a model. The board separates active work, items needing action, and results and history, with history states tucked into the history view. At release, v3.4.4 passed 702 automated tests and a 12/12 MCP audit, and real-browser checks covered the five-step resume flow, a full review round, and successful AI-assisted paths. Downloads are on [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest).
 
 ## Version 3.4.3
 
@@ -64,6 +62,6 @@ The job detail view now loads the original description when available. PDF print
 
 The server listens on loopback (127.0.0.1) by default and keeps records in the local data directory. There are no accounts and no cloud service. AI diagnostics are optional: you supply your own provider address and API key in Settings, and the relevant resume, job description, or profile is sent only to the provider you configure. The tool does not score resumes, does not apply on your behalf, and your key is stored locally and never echoed back in full. PDF generation uses an installed copy of Edge or Chrome, and scanned documents need a text layer. Job coverage, description completeness, and source availability change as upstream sites change. The current UI is primarily Simplified Chinese.
 
-Run `npm run verify` from `v2`: it performs a secret scan, type check, the current automated test suite, and the 12/12 MCP audit. The 595-test count above describes the v3.4.3 release.
+Run `npm run verify` from `v2`: it performs a secret scan, type check, the current automated test suite, and the 12/12 MCP audit. The v3.4.4 release passed 702 automated tests; the 595-test count above describes the v3.4.3 release.
 
 [CLI and development guide](v2/README.md) · [Contributing](CONTRIBUTING.md) · [Report a security issue](SECURITY.md)

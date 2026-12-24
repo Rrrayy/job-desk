@@ -104,6 +104,9 @@ export function parseStudyCard(input, { allow_missing_answer = false } = {}) {
 	if (!question) return { error: '题目不能为空' };
 	if (!answer && !allow_missing_answer) return { error: '请补充回答重点，方便之后复习' };
 	const tags = split_lines(input?.tags, 60, 30).flatMap((tag) => tag.split(/[,，]/).map((item) => clean_text(item, 60))).filter(Boolean).slice(0, 30);
+	const category_values=Array.isArray(input?.categories)&&input.categories.length?input.categories:String(input?.category??'').split(/[,，\n]/); // 有多分类时以其为准，避免旧兼容字段把已删除分类加回来。
+	const categories=[...new Set(category_values.map((value)=>clean_text(value,100)).filter((value)=>value&&value!=='未分类'))].slice(0,20); // 统一清理并去重分类名称。
+	const companies=[...new Set((Array.isArray(input?.companies)?input.companies:[]).map((value)=>clean_text(value,160)).filter(Boolean))].slice(0,20); // 公司关系独立保存，不混入标签。
 	return {
 		card: {
 			question,
@@ -112,7 +115,9 @@ export function parseStudyCard(input, { allow_missing_answer = false } = {}) {
 			followUps: split_lines(input?.followUps, 1000, 30),
 			pitfalls: clean_text(input?.pitfalls, 6000),
 			example: clean_text(input?.example, 6000),
-			category: clean_text(input?.category, 100) || '技术基础',
+			category: categories[0]??(clean_text(input?.category,100)||'技术基础'),
+			categories: categories.length?categories:[clean_text(input?.category,100)||'技术基础'],
+			companies,
 			tags,
 			source: clean_text(input?.source, 1000),
 			difficulty: ['基础', '进阶', '深入'].includes(input?.difficulty) ? input.difficulty : '进阶',
@@ -128,7 +133,7 @@ export function parseStudyMarkdown(markdown) {
 	const parent_categories = new Map(); // 分类标题按 Markdown 层级继承。
 	const fields = new Map([
 		['回答重点', 'answer'], ['答案', 'answer'], ['详细解释', 'explanation'], ['追问', 'followUps'],
-		['易错点', 'pitfalls'], ['个人例子', 'example'], ['分类', 'category'], ['标签', 'tags'], ['来源', 'source'],
+		['易错点', 'pitfalls'], ['个人例子', 'example'], ['分类', 'category'], ['公司', 'companies'], ['标签', 'tags'], ['来源', 'source'],
 	]);
 	let current_card = null; // 当前正在读取的题目。
 	let active_field = ''; // 粗体字段或追问列表的归属。
@@ -137,26 +142,31 @@ export function parseStudyMarkdown(markdown) {
 	const append_value = (card, field, value) => { // 统一收集文本和列表字段。
 		if (!value) return;
 		if (field === 'followUps' || field === 'tags') card[field].push(value);
-		else if (field === 'category') card[field] = value;
+		else if(field==='companies') card.companies.push(...value.split(/[,，]/).map((item)=>item.trim()).filter(Boolean));
+		else if (field === 'category') {card[field] = value.split(/[,，]/)[0].trim();card.categories=value.split(/[,，]/).map((item)=>item.trim()).filter(Boolean);}
 		else card[field] = `${card[field] ? `${card[field]}\n` : ''}${value}`;
 	};
 	const add_heading_card = (heading, category, source_line) => { // 新格式和旧格式共用题卡结构。
 		const question = heading.text.replace(/^(?:Q\s*\d+\s*[:：.、-]?|\d+\s*[.、）)]\s*)/i, '').replace(/^\*\*(.+?)\*\*(.*)$/, '$1$2').trim();
 		if (!question) return false;
-		current_card = { question, sourceLine: source_line, duplicateLines: [], answer: '', explanation: '', followUps: [], pitfalls: '', example: '', category: category || '技术基础', tags: [], source: '', difficulty: '进阶' };
+		const card_categories=(category||'技术基础').split(/[,，]/).map((item)=>item.trim()).filter(Boolean); // 标题分类允许一次导入多个方向。
+		current_card = { question, sourceLine: source_line, duplicateLines: [], answer: '', explanation: '', followUps: [], pitfalls: '', example: '', category: card_categories[0]??'技术基础', categories:card_categories,companies:[],tags: [], source: '', difficulty: '进阶' };
 		cards.push(current_card);
 		active_field = '';
 		fenced_code = false;
 		return true;
 	};
 	const is_section_heading = (text) => /^(?:P\d+(?:\s|[·.：:]|$)|补充(?:题目)?(?:\s|[·（(：:]|$)|附录(?:\s|$)|目录(?:\s|$)|说明(?:\s|$)|验收(?:\s|$)|题库(?:\s|$)|明确不看|\d+\s*天怎么用|优先级标准)/i.test(text.trim());
-	const is_question_heading = (level, text) => /^(?:Q\s*\d+\s*[:：.、-]?|\d+\s*[.、）)]\s*)\S/i.test(text) || (level === 2 && !is_section_heading(text));
+	const is_container_heading = (_level,text) => /^[一二三四五六七八九十]+[、.]/.test(text.trim());
+	const is_subsection_heading = (level,text) => level>=2&&/^\d+(?:\.\d+)+\s/.test(text.trim());
+	const is_question_heading = (level, text) => !is_section_heading(text)&&!is_container_heading(level,text)&&!is_subsection_heading(level,text)&&(/^(?:Q\s*\d+\s*[:：.、-]?|\d+\s*[.、）)]\s*)\S/i.test(text) || level === 2);
 	const section_category = (text) => {
 		const day = text.match(/^Day\s*\d+\s*[·•:：-]\s*(.+)$/i)?.[1];
 		const category = (day ?? text).replace(/[（(]\s*\d+\s*题[）)]\s*$/, '').trim();
-		return is_section_heading(category) || /^Day\s*\d+(?:\s|$)/i.test(category) || /面试必背清单/.test(category) ? '' : category;
+		return is_section_heading(category) || /^[一二三四五六七八九十]+[、.]/.test(category) || /^Day\s*\d+(?:\s|$)/i.test(category) || /面试必背清单/.test(category) ? '' : category;
 	};
-	for (const [line_index, raw_line] of source.split(/\r?\n/).entries()) {
+	const source_lines=source.split(/\r?\n/); // 允许识别紧跟在章节标题下的 checkbox 题单。
+	for (const [line_index, raw_line] of source_lines.entries()) {
 		const line = raw_line.trim();
 		if (/^(?:```|~~~)/.test(line)) {
 			if (current_card) append_value(current_card, active_field || 'answer', raw_line);
@@ -171,14 +181,16 @@ export function parseStudyMarkdown(markdown) {
 		if (heading_match) {
 			const level = heading_match[1].length;
 			const text = heading_match[2].trim();
+			const next_content=source_lines.slice(line_index+1).find((candidate)=>candidate.trim())?.trim()??''; // 空行不打断章节标题与清单题的关系。
+			const checklist_category=level>=2&&/^[-*+]\s+\[[ xX]\]\s+/.test(next_content); // 标题后直接列题时把标题当分类。
 			const field = fields.get(text.replace(/^\*\*(.+)\*\*$/, '$1').trim());
 			if (field && current_card) { active_field = field; continue; }
-			if (is_question_heading(level, text)) {
+			if (!checklist_category&&is_question_heading(level, text)) {
 				numbered_question_section = false;
 				let category = '';
 				for (let parent_level = level - 1; parent_level > 0; parent_level -= 1) category ||= parent_categories.get(parent_level) ?? '';
 				add_heading_card({ level, text }, category, line_index + 1);
-				if (cards.length > 250) return { error: '单次最多导入 250 道题目' };
+				if (cards.length > 1000) return { error: '单次最多导入 1000 道题目，请拆分文件后重试' };
 				continue;
 			}
 			current_card = null;
@@ -201,7 +213,7 @@ export function parseStudyMarkdown(markdown) {
 			let category = '';
 			for (let parent_level = 6; parent_level > 0; parent_level -= 1) category ||= parent_categories.get(parent_level) ?? '';
 			add_heading_card({ text: question_text }, category, line_index + 1);
-			if (cards.length > 250) return { error: '单次最多导入 250 道题目' };
+			if (cards.length > 1000) return { error: '单次最多导入 1000 道题目，请拆分文件后重试' };
 			continue;
 		}
 		const category_heading = line.match(/^\*\*([^*]{1,100})\*\*$/);
@@ -213,6 +225,15 @@ export function parseStudyMarkdown(markdown) {
 			}
 			current_card = null;
 			active_field = '';
+			continue;
+		}
+		const checklist_question=line.match(/^[-*+]\s+\[([ xX])\]\s+(.+)$/); // 支持 AI 与 Markdown 常用的待办清单题库格式。
+		if(checklist_question){
+			const question=checklist_question[2].trim(); // 保留题目原文，不把勾选状态混进题干。
+			let category=''; // 优先使用最近的章节分类。
+			for(let parent_level=6;parent_level>0;parent_level-=1) category||=parent_categories.get(parent_level)??'';
+			add_heading_card({text:question},category,line_index+1); // 每条清单题独立进入预览。
+			if(cards.length>1000) return {error:'单次最多导入 1000 道题目，请拆分文件后重试'};
 			continue;
 		}
 		if (!current_card || !line || /^---+$/.test(line)) continue;
@@ -259,6 +280,8 @@ export function parseStudyMarkdown(markdown) {
 		duplicates.push(card.question);
 		if (card.sourceLine) original.duplicateLines.push(card.sourceLine);
 		original.fieldWarnings=[...new Set([...(original.fieldWarnings??[]),...(card.fieldWarnings??[])])];
+		original.categories=[...new Set([...(original.categories??[original.category]),...(card.categories??[card.category])])];
+		original.companies=[...new Set([...(original.companies??[]),...(card.companies??[])])];
 		for (const field of ['answer', 'explanation', 'pitfalls', 'example', 'source']) if (!original[field] && card[field]) original[field] = card[field];
 		original.followUps = [...new Set([...original.followUps, ...card.followUps])].slice(0, 30);
 		original.tags = [...new Set([...original.tags, ...card.tags])].slice(0, 30);
@@ -305,7 +328,7 @@ export function foldInterview(events, applications = [], today = new Date()) {
 			continue;
 		}
 		if (event.type === 'studyCard') {
-			const parsed = parseStudyCard(event.data);
+			const parsed = parseStudyCard(event.data, { allow_missing_answer: true }); // 面经题可先入库，答案留待复习补充。
 			if (!event.cardId || parsed.error || cards.has(event.cardId)) continue;
 			cards.set(event.cardId, {
 				id: event.cardId,
@@ -336,6 +359,13 @@ export function foldInterview(events, applications = [], today = new Date()) {
 					reviews: [],
 				});
 			}
+			continue;
+		}
+		if(event.type==='studyCardMetadataEdit'){
+			const current=cards.get(event.cardId); // 分类维护允许更新归档题卡的分类关系。
+			const parsed=parseStudyCard(event.data,{allow_missing_answer:true});
+			if(!current||parsed.error) continue;
+			cards.set(event.cardId,{...current,...parsed.card,updatedAt:event.at});
 			continue;
 		}
 		if (event.type === 'studyCardEdit') {
@@ -372,6 +402,29 @@ export function foldInterview(events, applications = [], today = new Date()) {
 			current.reviews.push({ id: event.reviewId, at: event.at, rating: event.rating, intervalDays: interval_days, ...(event.sessionId?{sessionId:event.sessionId}:{}), ...(event.questionId?{questionId:event.questionId}:{}), ...(event.source?{source:clean_text(event.source,500)}:{}) });
 			current.reviews = current.reviews.slice(-20);
 		}
+	}
+	const linked_categories=new Map(); // 收集面经为题库中旧的未分类题卡提供的可信分类。
+	for(const session of sessions.values()){
+		for(const question of session.questions){
+			if(!question.studyCardId) continue; // 未关联题卡的面经问题不影响复习分类。
+			const card=cards.get(question.studyCardId); // 仅处理仍存在的关联题卡。
+			if(!card||card.archivedAt) continue; // 归档题卡保留原关联但不进入当前浏览视图。
+			card.companies=[...new Set([...(card.companies??[]),session.company])]; // 历史面经可为旧题卡补上明确的公司关系。
+			if(card.category!=='未分类') continue; // 保留用户已设置的题库分类。
+			const directions=question.questionType==='算法题'?(question.algorithmCategories??[]).filter(Boolean):[question.category].filter((category)=>category&&category!=='未分类'); // 算法题使用算法方向，其他题型使用知识方向。
+			if(!directions.length) continue; // 没有明确方向时继续显示未分类。
+			const current=linked_categories.get(card.id)??{primary:new Set(),tags:new Set()}; // 同一题卡可能被多轮面试复用。
+			current.primary.add(directions[0]); // 多方向算法题以第一个方向作为题库主分类。
+			for(const direction of directions) current.tags.add(direction); // 其余算法方向继续保留为题卡标签。
+			linked_categories.set(card.id,current); // 等处理完关联面经后再判断分类是否冲突。
+		}
+	}
+	for(const [card_id,directions] of linked_categories){
+		if(directions.primary.size!==1) continue; // 多轮面经给出冲突方向时不擅自猜分类。
+		const card=cards.get(card_id); // 获取待补全分类的题卡。
+		card.category=[...directions.primary][0]; // 用唯一且明确的面经方向补全旧题卡。
+		card.categories=[...new Set([...(card.categories??[]).filter((category)=>category!=='未分类'),card.category])]; // 旧题卡升级为兼容多分类字段。
+		card.tags=[...new Set([...card.tags,...directions.tags])].slice(0,30); // 算法题多个方向继续保存在标签中。
 	}
 	return {
 		sessions: [...sessions.values()].filter((session) => !session.archivedAt).sort((left, right) => `${left.scheduledDate || '9999'} ${left.time || '99:99'}`.localeCompare(`${right.scheduledDate || '9999'} ${right.time || '99:99'}`)),

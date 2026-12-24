@@ -44,14 +44,16 @@ export function normalizeDocument(value={}){
 
 function structurePlainResume(markdown){
 	let text=String(markdown??'').replace(/\u00ad/g,'').replace(/[\t\u00a0]+/g,' ').trim(); // 清理 PDF 常见空白与软连字符并保留原标点。
-	if(/^#{1,3}\s/m.test(text)) return text; // 已有 Markdown 标题时保留作者写好的结构。
+	if(/^#{1,3}\s/m.test(text)) return normalizeImportedLines(text); // 已有 Markdown 标题时保留作者写好的结构。
 	text=text.replace(/(?<=[^\s])(?=https?:\/\/)/gi,'\n'); // 先拆紧贴前文的网址，避免网址尾字母挡住下一个章节识别。
 	text=text.replace(/(https?:\/\/[^\s\u00b7|｜]+?)(?=[\u4e00-\u9fff])/gi,'$1\n'); // URL 后紧接中文时结束链接字段。
-	const headings=['个人信息','教育背景','教育经历','工作经历','实习经历','项目经历','专业技能','技能清单','校园经历','获奖经历','荣誉奖项','自我评价','个人总结','证书资质','科研经历']; // 覆盖常见中文简历章节名。
+	const headings=['个人信息','个人简介','教育背景','教育经历','教育情况','工作经历','工作经验','实习经历','实习经验','项目经历','项目经验','专业技能','核心技能','技能清单','技能特长','校园经历','校园实践','获奖经历','荣誉奖项','证书资质','证书','自我评价','自我介绍','个人总结','科研经历','研究经历','竞赛经历','开源经历']; // 覆盖更多常见中文简历章节名。
 	for(const heading of headings){ // 先把挤在同一行的章节标题拆开。
 		const pattern=new RegExp(`(?<![#\\w])${heading}(?=[:：\\s\\u4e00-\\u9fffA-Za-z0-9/]|$)`,'g'); // 只拆独立章节词，不匹配更长普通词。
 		text=text.replace(pattern,`\n## ${heading}\n`); // Markdown 解析器据此建立分区。
 	}
+	text=text.replace(/(?<!\n)(?=(?:姓名|求职方向|求职意向|应聘岗位|目标岗位|联系电话|手机号|手机|电话|电子邮箱|邮箱|E-?mail|所在城市|期望城市|城市|个人主页|个人链接|GitHub|微信)\s*[:：])/gi,'\n'); // PDF 把联系方式标签连在一起时恢复字段边界。
+	text=text.replace(/(?<!\n)\s*[•●▪◦◆]\s*/g,'\n- '); // 把常见项目符号恢复成独立要点。
 	text=text.replace(/([^\s\n])(?=1[3-9]\d{9}(?!\d))/g,'$1\n'); // 从姓名或文字前拆出连续手机号。
 	text=text.replace(/([^\s\n])(?=https?:\/\/)/gi,'$1\n'); // 拆出紧贴前文的网址。
 	text=text.replace(/(?<=[^\s])(?=1[3-9]\d{9}(?!\d))/g,'\n'); // 中文姓名和职位后也能拆出手机号。
@@ -59,7 +61,51 @@ function structurePlainResume(markdown){
 	text=text.replace(/(?<![A-Z0-9._%+-])(?=[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/gi,'\n'); // 确保邮箱前有独立边界，不从邮箱中间切开。
 	text=text.replace(/(?<![#\w])(求职方向|求职意向|目标岗位)(?![:：])/g,'\n$1：'); // 分开粘连在教育文字后的求职目标并补齐标签分隔。
 	text=text.replace(/(求职方向|求职意向|目标岗位)(?![:：])/g,'$1：'); // 让无标点目标标签进入同一识别规则。
-	return text.replace(/\n{3,}/g,'\n\n').trim(); // 收掉解析产生的多余空行。
+	return normalizeImportedLines(text); // 清理多栏提取常见的空白和重复换行。
+}
+
+function normalizeImportedLines(text){
+	return String(text??'').replace(/[\r\t\u00a0]+/g,' ').replace(/[ \u3000]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim(); // 保留逐行结构并统一 PDF 空白。
+}
+
+function recoverSectionItems(section){
+	if(section.items.some((item)=>item.title)||(!section.note&&!section.items.length)) return section; // 已有明确条目结构时不重排用户内容。
+	const source_lines=[...section.note.split(/\r?\n/),...section.items.flatMap((item)=>(Array.isArray(item.bullets)?item.bullets:[]).map((bullet)=>`- ${bullet}`))].map((line)=>line.trim()).filter(Boolean); // 合并 PDF 原文与尚未归属标题的要点。
+	const date_pattern=/(?:19|20)\d{2}[年./-]\d{1,2}(?:月)?\s*(?:至|到|[-–—])\s*(?:(?:19|20)\d{2}[年./-]\d{1,2}(?:月)?|至今|现在)/; // 只识别常见的起止年月格式。
+	const has_structure=source_lines.some((line)=>/^[-*•●▪◦]\s*/.test(line)||date_pattern.test(line)); // 没有项目符号或时间范围时不猜条目边界。
+	if(!has_structure) return section; // 不确定时把原文留在说明区。
+	const items=[]; // 按确定的项目符号与时间范围分组。
+	let current=null; // 保存正在累积的经历条目。
+	const flush=()=>{if(current) items.push(current);current=null;}; // 收口当前条目并保持原始顺序。
+	for(const source_line of source_lines){
+		const bullet=/^[-*•●▪◦]\s*(.*)$/.exec(source_line); // 识别项目符号要点。
+		if(bullet){
+			if(!current) current={title:'',meta:'',details:''}; // PDF 可能先输出要点再输出标题。
+			current.details=[current.details,bullet[1].trim()].filter(Boolean).join('\n'); // 保留每一条职责或成果。
+			continue;
+		}
+		const date_match=date_pattern.exec(source_line); // 从合并在同一行的经历文字中提取时间范围。
+		if(date_match){
+			const title=source_line.replace(date_match[0],'').replace(/[|｜·,，;；]+/g,' ').trim(); // 将时间与机构或项目名称拆开。
+			if(current?.title&&current.meta){flush();} // 一行出现新标题和日期时开启新经历。
+			if(!current) current={title:'',meta:'',details:''}; // 接受单独成行的日期。
+			if(title) current.title=title; // 保留日期前后的机构或项目文本。
+			current.meta=date_match[0].trim(); // 将日期写入独立的时间字段。
+			continue;
+		}
+		if(!current){
+			current={title:source_line,meta:'',details:''}; // 第一行作为经历名称候选，供用户核对。
+			continue;
+		}
+		if(!current.title){
+			current.title=source_line; // 为前置要点补上后续识别到的条目名称。
+			continue;
+		}
+		current.details=[current.details,source_line].filter(Boolean).join('\n'); // 其余原文作为经历描述，不丢弃内容。
+	}
+	flush(); // 保存最后一条经历。
+	if(!items.length) return section; // 没有可恢复内容时保留原分区。
+	return {...section,note:'',items}; // 结构化结果完整承接原分区文字。
 }
 
 export function documentFromMarkdown(markdown){
@@ -73,12 +119,12 @@ export function documentFromMarkdown(markdown){
 	const inferred_name=standalone_name||attached_name; // 保留能够明确识别的姓名候选。
 	const personal={name:model.name||inferred_name,target:'',notes:''}; // 先等带标签的字段解析完成，再回退到普通副标题。
 	const extra=[]; // 收录不能准确映射到独立字段的联系方式。
-	for(const part of model.contacts.flatMap((line)=>line.split(/\s+[|｜·]\s+/))){
+	for(const part of model.contacts.flatMap((line)=>line.split(/\s*[|｜]\s*/))){
 		const value=part.trim(); // 先保留原始片段，未知内容仍可找回。
-		const labeled=/^(姓名|求职方向|求职意向|应聘岗位|目标岗位|电话|手机号|手机|邮箱|电子邮箱|e-?mail|城市|所在城市|个人链接|个人主页|github|主页|网站)\s*[:：]\s*(.*)$/i.exec(value); // 识别常见简历字段标签。
+		const labeled=/^(姓名|求职方向|求职意向|应聘岗位|目标岗位|联系电话|电话|手机号|手机|邮箱|电子邮箱|e-?mail|城市|所在城市|期望城市|个人链接|个人主页|github|主页|网站|微信)\s*[:：]\s*(.*)$/i.exec(value); // 识别常见简历字段标签。
 		const label=labeled?.[1]?.toLowerCase()??''; // 统一英文标签大小写后再映射。
-		const labeled_key=/^(求职方向|求职意向|应聘岗位|目标岗位)$/.test(label)?'target':/^(电话|手机号|手机)$/.test(label)?'phone':/^(邮箱|电子邮箱|e-?mail)$/.test(label)?'email':/^(城市|所在城市)$/.test(label)?'city':/^(个人链接|个人主页|github|主页|网站)$/.test(label)?'links':label==='姓名'?'name':''; // 标签只能写入明确对应的字段。
-		let candidate=labeled?labeled[2].trim():value; // 标签后内容才进入结构化字段。
+		const labeled_key=/^(求职方向|求职意向|应聘岗位|目标岗位)$/.test(label)?'target':/^(联系电话|电话|手机号|手机)$/.test(label)?'phone':/^(邮箱|电子邮箱|e-?mail)$/.test(label)?'email':/^(城市|所在城市|期望城市)$/.test(label)?'city':/^(个人链接|个人主页|github|主页|网站)$/.test(label)?'links':label==='姓名'?'name':''; // 标签只能写入明确对应的字段。
+		let candidate=labeled&&label!=='微信'?labeled[2].trim():value; // 未提供专用字段的联系方式保留原标签供用户核对。
 		const embedded_phone=/1[3-9]\d{9}/.exec(candidate); // PDF 阅读顺序错误时手机号可能粘在姓名和岗位后。
 		if(embedded_phone){
 			const prefix=candidate.slice(0,embedded_phone.index).trim(); // 手机号前的短文本可能是姓名和求职方向。
@@ -104,6 +150,7 @@ export function documentFromMarkdown(markdown){
 	const province_names='江苏|浙江|广东|山东|安徽|福建|湖北|湖南|四川|陕西|辽宁|吉林|黑龙江|云南|山西|河北|河南|江西|贵州|甘肃'; // 仅识别常见省名开头。
 	const city_match=location_lines.flatMap((line)=>city_names.map((city)=>({line,city}))).find(({line,city})=>line===city||new RegExp(`^(?:${province_names})(?:省)?${city}(?:$|[\u4e00-\u9fff])`).test(line)); // 识别独立城市或省市组合前缀。
 	const section_city_match=model.sections.flatMap((section)=>[section.note,...section.items.flatMap((item)=>[item.title,item.meta,...item.bullets])].filter(Boolean)).flatMap((value)=>city_names.map((city)=>({value,city}))).find(({value,city})=>new RegExp(`^(?:${province_names})(?:省)?${city}(?=[\u4e00-\u9fff])`).test(value)); // 地点有时会粘在教育学校名称前。
+	model.sections=model.sections.map(recoverSectionItems); // 用项目符号和时间边界恢复 PDF 经历条目。
 	if(!personal.city&&city_match) personal.city=city_match.city; // 补全清晰且边界完整的城市文字。
 	if(!personal.city&&section_city_match) personal.city=section_city_match.city; // 保留教育等内容，同时拆出明显的省市前缀。
 	personal.notes=location_lines.filter((line)=>line!==city_match?.line).filter(Boolean).join('\n'); // 剩余内容可供用户人工核对。
@@ -111,7 +158,7 @@ export function documentFromMarkdown(markdown){
 		personal:has_structure?personal:{}, // 无结构原文以完整段落展示。
 		sections:has_structure?model.sections.map((section)=>({ // 自定义分区也可以进入表单。
 			title:section.heading,note:section.note, // 映射分区标题和说明。
-			items:section.items.map((item)=>({title:item.title,meta:item.meta,details:item.bullets.join('\n')})), // 将要点保留为多行。
+			items:section.items.map((item)=>({title:item.title,meta:item.meta,details:Array.isArray(item.bullets)?item.bullets.join('\n'):item.details??''})), // 将解析与恢复后的要点保留为多行。
 		})):[{title:'导入内容',note:markdown}], // 对非标准 Markdown 保留全文。
 	});
 }

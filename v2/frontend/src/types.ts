@@ -92,6 +92,8 @@ export interface StudyCard {
 	tags: string[];
 	source: string;
 	difficulty: string;
+	categories: string[];
+	companies: string[];
 	reviewCount: number;
 	lapses: number;
 	intervalDays: number;

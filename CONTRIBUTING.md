@@ -7,14 +7,14 @@
 ```bash
 git clone https://github.com/Rrrayy/job-desk && cd job-desk/v2
 node bin/jobdesk.mjs demo     # 灌一批演示数据（全是虚构的）
-npm test                      # 595 项
+npm test                      # 702 项
 node bin/jobdesk.mjs serve    # http://127.0.0.1:5178
 ```
 
 Node ≥ 22.12。**运行时依赖是 0**，无需为运行安装任何包；前端构建工具（Vue、Vite、TypeScript 等）只在 `devDependencies`。
 
 - 提 PR 前 `npm test` 必须全绿。
-- 改动涉及前端构建、类型或全部发布检查时跑 `npm run verify`：秘密扫描 + 类型检查（`vue-tsc`）+ 595 项测试 + MCP 审计 12/12，全部通过才算过。
+- 改动涉及前端构建、类型或全部发布检查时跑 `npm run verify`：秘密扫描 + 类型检查（`vue-tsc`）+ 全部自动测试（当前 702 项）+ MCP 审计 12/12，全部通过才算过。
 - 有 bug 或想法？先开 Issue。
 - **不要**在 PR 里顺手格式化整个文件、升级无关依赖、改别人写的文案。
 

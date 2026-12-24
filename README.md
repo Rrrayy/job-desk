@@ -4,7 +4,7 @@
 
 **把散落的岗位、简历和投递记录，放进一个本地工作台。**
 
-[![Version](https://img.shields.io/badge/version-3.4.3-235346)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.4.4-235346)](CHANGELOG.md)
 [![CI](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml/badge.svg)](https://github.com/Rrrayy/job-desk/actions/workflows/v2.yml)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -74,11 +74,14 @@ Ubuntu 版默认数据目录为 `${XDG_DATA_HOME:-$HOME/.local/share}/jobdesk`�
 
 > 演示使用虚构岗位和简历。模板只使用示例资料，点「从我的求职档案填充」后，可以逐项核对、选中自己的资料。
 
-## 当前源码工作区的开发进展
+## 3.4.4 有哪些变化
 
-当前工作区包含 Vue 面试准备工作台、批量岗位录入、Markdown 面经题库和口述复习，并改进今天页的行动提示。全站动效覆盖页面切换、面试答案揭示、操作反馈、数据统计和弹窗，同时尊重系统“减少动态效果”设置。截图使用独立的虚构演示资料。
-
-GitHub 最新发行版仍是 v3.4.3，发行下载尚未包含这些工作区开发改动。发布版本的安装包和历史变更以 [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest) 为准，开发说明见 [v2/README.md](v2/README.md)。
+- **统一导航外壳**。今天、岗位池、日历、简历、日报和设置进入同一套 Vue 路由与侧栏导航，页面内容仍由旧版前端在外壳内嵌入；漏斗、投递看板、面试与题库为 Vue 视图。岗位简历流程会把岗位编号写入地址栏，进入、刷新或返回后仍停留在该岗位的简历工作室。
+- **简历工作室**。按「确定岗位 → 选择基础简历 → 检查匹配差距 → 编辑岗位版本 → 核对并绑定」推进，进度只来自已保存的岗位、诊断和定向稿；已有岗位定向稿时第四步标为完成，可回到岗位档案核对绑定。
+- **面经与题库**。面经支持一次粘贴多道题的快速补录；题库改为高密度题目行与居中详情弹窗，详情显示答案解释、复习状态与复习历史；「今日复习」完成一轮后按自评结果安排下次日期。
+- **AI 辅助建议**。岗位档案可从职位描述、投递简历快照、面经与关联题生成带来源的准备建议，逐项确认后才写入今天待办；题库导入可由模型给出分类与重复建议，采用与否由用户决定。无来源依据或无法解析的建议会被拒绝，未配置模型时保留原有手工流程。
+- **看板与今天页**。看板分为「进行中」「需要行动」「结果与历史」，Offer、已挂、放弃和归档默认收进历史视图；卡片优先显示下一场面试。今天页给出当前最值得做的一步。
+- v3.4.4 通过 702 项自动化测试和 MCP 审计 12/12；真实浏览器补验了简历五步流程、今日复习完整一轮与 AI 辅助成功路径。下载见 [GitHub Releases（Latest）](https://github.com/Rrrayy/job-desk/releases/latest)，发布说明见 [v2/docs/RELEASE-v3.4.4.md](v2/docs/RELEASE-v3.4.4.md)。
 
 ## 3.4.3 有哪些变化
 

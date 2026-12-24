@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { shiftDay } from '../core/todo.mjs';
@@ -134,7 +135,7 @@ test('面经评分在同一次保存中创建或关联题卡并安排复习，�
 });
 
 test('算法题可保存多个算法方向，不写入普通知识方向并加入题库标签',async()=>{
-	await with_server(async({base})=>{
+	await with_server(async({base,directory})=>{
 		const response=await post_json(base,{type:'interviewSession',sessionId:'is_algorithm_categories',data:{company:'算法面试公司',title:'算法工程师',stage:'first_round',status:'completed',questions:[{id:'iq_multi_category',question:'合并两个有序链表',questionType:'算法题',category:'C++',algorithmCategories:['链表','双指针与滑动窗口'],rating:'missed'}]}});
 		assert.equal(response.status,200);
 		const state=await response.json();
@@ -142,9 +143,20 @@ test('算法题可保存多个算法方向，不写入普通知识方向并加�
 		assert.equal(question.category,'算法题');
 		assert.deepEqual(question.algorithmCategories,['链表','双指针与滑动窗口']);
 		const card=state.interviews.cards.find((item)=>item.id===question.studyCardId);
-		assert.ok(card.tags.includes('链表'));
-		assert.ok(card.tags.includes('双指针与滑动窗口'));
+		assert.ok(card.categories.includes('链表'));
+		assert.ok(card.categories.includes('双指针与滑动窗口'));
 	});
+});
+
+test('复习题卡从已关联面经补全唯一方向，保留多算法方向标签并避开冲突猜测',()=>{
+	const make_session=(id,category,algorithm_categories,card_id)=>({type:'interviewSession',sessionId:id,at:'2026-12-20T10:00:00.000Z',data:{company:'示例公司',title:'研发工程师',stage:'first_round',status:'completed',questions:[{id:`q_${id}`,question:'示例题目？',questionType:category==='算法题'?'算法题':'专业知识',category,algorithmCategories:algorithm_categories,studyCardId:card_id,rating:'missed'}]}}); // 构造已完成并关联题卡的面经。
+	const card_event={type:'studyCardImport',at:'2026-12-20T10:00:00.000Z',cards:[{id:'sc_linked',question:'示例题目？',answer:'',category:'未分类',tags:[]}]}; // 模拟此前已存在的未分类题卡。
+	const classified=foldInterview([card_event,make_session('is_unique','算法题',['哈希表','双指针与滑动窗口'],'sc_linked')],[],new Date(2026,11,20)); // 单条题卡方向明确时从面经读模型修复分类。
+	assert.equal(classified.cards[0].category,'哈希表'); // 第一个算法方向作为题库主分类。
+	assert.ok(classified.cards[0].tags.includes('哈希表')); // 主方向也保留在标签中。
+	assert.ok(classified.cards[0].tags.includes('双指针与滑动窗口')); // 其他算法方向不丢失。
+	const conflicted=foldInterview([card_event,make_session('is_first','专业知识',[],'sc_linked'),make_session('is_second','Linux',[],'sc_linked')],[],new Date(2026,11,20)); // 同题卡分类冲突时不能擅自选择。
+	assert.equal(conflicted.cards[0].category,'未分类'); // 不一致的面经标签继续等待用户核对。
 });
 
 test('题卡要求问题和回答重点，并限制异常内容', () => {
@@ -153,6 +165,91 @@ test('题卡要求问题和回答重点，并限制异常内容', () => {
 	assert.equal(parsed.card.question, '什么是线程池？');
 	assert.deepEqual(parsed.card.followUps, ['核心参数', '拒绝策略']);
 	assert.deepEqual(parsed.card.tags, ['线程池', '并发']);
+});
+
+test('Markdown 清单题库可导入大量问题并继承分章节分类',()=>{
+	const questions=Array.from({length:898},(_,index)=>`- [ ] 示例 C++ 题目 ${index+1}？`).join('\n'); // 覆盖用户真实文件的题量和 checkbox 格式。
+	const parsed=parseStudyMarkdown(`# C++ 核心题库\n\n## 现代 C++\n\n${questions}`); // 标题作为分类，清单项作为独立题卡。
+	assert.equal(parsed.cards.length,898); // 大于旧 250 道限制也能进入核对。
+	assert.equal(parsed.cards[0].category,'现代 C++'); // 子章节分类正确继承。
+	assert.equal(parsed.cards[897].question,'示例 C++ 题目 898？'); // 末尾题目不丢失。
+	assert.equal(parseStudyMarkdown(Array.from({length:1001},(_,index)=>`- [ ] 题目 ${index+1}`).join('\n')).error,'单次最多导入 1000 道题目，请拆分文件后重试'); // 超限时给出清楚反馈。
+});
+
+test('898 道外部题库走预览与确认导入闭环，不自动生成复习记录',async()=>{
+	await with_server(async({base})=>{
+		const markdown=`# 外部 C++ 题库\n\n## C++ 基础\n\n${Array.from({length:898},(_,index)=>`- [ ] 外部 C++ 面试题 ${index+1}？`).join('\n')}`; // 使用与用户题库相同规模的独立测试内容。
+		const preview=await post_json(base,'/api/interviews/import-preview',{filename:'cpp.md',markdown}); // 先走用户实际预览接口。
+		assert.equal(preview.status,200);
+		assert.equal((await preview.json()).cards.length,898);
+		const selectedCards=parseStudyMarkdown(markdown).cards.map((card)=>({sourceQuestion:card.question,...card,companies:[]})); // 预览后一次确认所有题目。
+		const saved=await post_json(base,{type:'studyCardImport',filename:'cpp.md',markdown,selectedCards});
+		assert.equal(saved.status,200);
+		const result=await saved.json();
+		assert.equal(result.importResult.added,898);
+		assert.equal(result.interviews.cards.length,898);
+		assert.equal(result.interviews.cards.filter((card)=>card.reviewCount>0).length,0); // 只导入题库不会安排今日复习。
+	});
+});
+
+test('题卡多分类、公司关系在 Markdown 导出再导入后保留',()=>{
+	const card=parseStudyCard({question:'线程安全是什么？',answer:'多线程并发访问时结果符合预期。',categories:['C++','并发'],companies:['示例甲','示例乙']}).card; // 同一道题可以属于多个方向与公司。
+	const markdown=exportStudyMarkdown([{...card,tags:[],followUps:[],source:''}]); // 使用产品自己的题库导出格式。
+	const imported=parseStudyMarkdown(markdown).cards[0]; // 通过正常导入解析器读回。
+	assert.deepEqual(imported.categories,['C++','并发']); // 多分类保留。
+	assert.deepEqual(imported.companies,['示例甲','示例乙']); // 公司关联保留。
+});
+
+test('批量给题卡加分类和公司时复习历史不重置',async()=>{
+	await with_server(async({base})=>{
+		await post_json(base,{type:'studyCard',cardId:'sc_metadata',data:{question:'多分类题目？',answer:'原有回答重点。',categories:['C++'],companies:['示例甲']}}); // 建立已有题卡。
+		await post_json(base,{type:'studyReview',cardId:'sc_metadata',reviewId:'rv_metadata',rating:'good'}); // 先记录一轮复习。
+		const updated=await post_json(base,{type:'studyCardsMetadata',cardIds:['sc_metadata'],categories:['Linux','C++'],companies:['示例乙']}); // 批量操作采用合并而非覆盖。
+		assert.equal(updated.status,200);
+		const card=(await updated.json()).interviews.cards[0];
+		assert.deepEqual(card.categories,['C++','Linux']);
+		assert.deepEqual(card.companies,['示例甲','示例乙']);
+		assert.equal(card.reviewCount,1); // 分类整理不改复习历史。
+	});
+});
+
+test('分类改名与移除会同步当前和归档题卡，并保留复习记录',async()=>{
+	await with_server(async({base,directory})=>{
+		await post_json(base,{type:'studyCard',cardId:'sc_category_manage',data:{question:'分类维护题目？',answer:'答案重点。',categories:['旧分类','C++']}}); // 题卡包含待改分类和另一分类。
+		await post_json(base,{type:'studyReview',cardId:'sc_category_manage',reviewId:'rv_category_manage',rating:'hard'}); // 先建立复习历史。
+		await post_json(base,{type:'studyCardArchive',cardId:'sc_category_manage'}); // 归档题卡也应同步分类名。
+		const renamed=await post_json(base,{type:'studyCategoryUpdate',action:'rename',category:'旧分类',target:'工程基础'}); // 统一重命名。
+		assert.equal(renamed.status,200);
+		const renamed_result=await renamed.json();
+		assert.equal(renamed_result.categoryUpdateResult.changed,1);
+		let card=(await (await fetch(`${base}/api/interviews`)).json()).archivedCards[0];
+		const metadata_event=readFileSync(join(directory,'events.jsonl'),'utf8').trim().split('\n').map((line)=>JSON.parse(line)).findLast((event)=>event.type==='studyCardMetadataEdit');
+		assert.deepEqual(metadata_event.data.categories,['工程基础','C++']);
+		assert.equal(metadata_event.data.category,'工程基础');
+		assert.deepEqual(card.categories,['工程基础','C++']);
+		const removed=await post_json(base,{type:'studyCategoryUpdate',action:'remove',category:'工程基础'}); // 移除分类关系但保留题卡。
+		assert.equal(removed.status,200);
+		card=(await removed.json()).interviews.archivedCards[0];
+		assert.deepEqual(card.categories,['C++']);
+		assert.equal(card.reviewCount,1);
+	});
+});
+
+test('重复导入只补分类和公司，不覆盖已有答案或复习记录',async()=>{
+	await with_server(async({base})=>{
+		await post_json(base,{type:'studyCard',cardId:'sc_import_merge',data:{question:'什么是 RAII？',answer:'已有的规范答案。',categories:['C++']}}); // 先保存已有题。
+		await post_json(base,{type:'studyReview',cardId:'sc_import_merge',reviewId:'rv_import_merge',rating:'hard'}); // 记录已有复习。
+		const markdown='## 其他方向\n\n## 什么是 RAII？'; // 导入文件将同题归到另一分类。
+		const saved=await post_json(base,{type:'studyCardImport',filename:'补充题库.md',markdown,selectedCards:[{sourceQuestion:'什么是 RAII？',question:'什么是 RAII？',answer:'不同来源的参考回答。',category:'其他方向',categories:['其他方向'],companies:['示例公司'],tags:[],followUps:[]}]});
+		assert.equal(saved.status,200);
+		const result=await saved.json();
+		const card=result.interviews.cards[0];
+		assert.equal(result.importResult.linked,1);
+		assert.equal(card.answer,'已有的规范答案。'); // 导入内容不静默替换答案。
+		assert.deepEqual(card.categories,['C++','其他方向']);
+		assert.deepEqual(card.companies,['示例公司']);
+		assert.equal(card.reviewCount,1); // 原复习历史保留。
+	});
 });
 
 test('Markdown 题库支持追问和暂缺答案，重复题目会明确拒绝', () => {
@@ -284,13 +381,14 @@ test('题目去重保留 C、C++ 和 C# 的语言符号差异', () => {
 	assert.notEqual(normalizeStudyQuestion('C++ 是什么？'), normalizeStudyQuestion('C# 是什么？'));
 });
 
-test('Vue 与旧工作台中的简历、面试导航顺序一致', () => {
+test('Vue 主导航按每日工作流排序，旧版兼容入口仍保留原功能', () => {
 	const vue_source = readFileSync(new URL('../frontend/src/App.vue', import.meta.url), 'utf8');
 	const legacy_source = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
 	const vue_nav = vue_source.match(/<nav class="nav" aria-label="求职功能">([\s\S]*?)<\/nav>/)?.[1] ?? '';
 	const legacy_nav = legacy_source.match(/<nav class="nav" id="tabs">([\s\S]*?)<\/nav>/)?.[1] ?? '';
 	const labels = (source) => [...source.matchAll(/<span>([^<]+)<\/span>/g)].map((match) => match[1]);
-	assert.deepEqual(labels(vue_nav), labels(legacy_nav));
+	assert.deepEqual(labels(vue_nav), ['今天','岗位与投递','日历','简历工作室','面试与学习','数据分析','今日简报','设置']);
+	assert.deepEqual(labels(legacy_nav), ['今天','岗位与投递','日历','简历工作室','面试与学习','数据分析','今日简报','设置']);
 });
 
 test('复习间隔按评价可预测且有上限', () => {
@@ -383,6 +481,41 @@ test('面经问题转题库一次写入关联，两边刷新仍可回看', async
 	});
 });
 
+test('未评表现也能从面经加入题库，空答案保留待整理状态且来源原子关联', async () => {
+	await with_server(async ({ base, log_file }) => {
+		await add_application(base);
+		const saved=await post_json(base,{type:'interviewSession',sessionId:'is_pending_bank',data:{appId:'app_interview',stage:'first_round',status:'completed',questions:[{id:'q_pending_bank',question:'设计 RPC 服务端的更新机制？',category:'系统设计',answer:''}]}});
+		assert.equal(saved.status,200);
+		const before=readFileSync(log_file,'utf8').trim().split(/\r?\n/).length;
+		const added=await post_json(base,{type:'interviewQuestionToCard',sessionId:'is_pending_bank',questionId:'q_pending_bank',cardId:'sc_pending_bank',data:{category:'系统设计',categories:['系统设计'],companies:['示例公司'],source:'面试记录 · 示例公司'}});
+		assert.equal(added.status,200);
+		const result=await added.json();
+		assert.equal(result.interviews.cards[0].question,'设计 RPC 服务端的更新机制？');
+		assert.equal(result.interviews.cards[0].answer,'');
+		assert.equal(result.interviews.cards[0].companies[0],'示例公司');
+		assert.equal(result.interviews.sessions[0].questions[0].studyCardId,'sc_pending_bank');
+		assert.equal(readFileSync(log_file,'utf8').trim().split(/\r?\n/).length-before,2);
+	});
+});
+
+test('同公司同题只保留一张题卡，另一场面经可原子关联到已有题卡', async () => {
+	await with_server(async ({ base, log_file }) => {
+		await add_application(base);
+		await post_json(base,{type:'studyCard',cardId:'sc_shared_company',data:{question:'如何设计线程池关闭流程？',answer:'先停止接收，再等待工作线程退出。',companies:['示例公司']}});
+		await post_json(base,{type:'interviewSession',sessionId:'is_shared_source',data:{appId:'app_interview',stage:'second_round',status:'completed',questions:[{id:'q_shared_source',question:'如何设计线程池关闭流程？'}]}});
+		const before=readFileSync(log_file,'utf8').trim().split(/\r?\n/).length;
+		const linked=await post_json(base,{type:'interviewQuestionLinkExistingCard',sessionId:'is_shared_source',questionId:'q_shared_source',cardId:'sc_shared_company'});
+		assert.equal(linked.status,200);
+		const result=await linked.json();
+		assert.equal(result.interviews.cards.length,1);
+		assert.equal(result.interviews.sessions[0].questions[0].studyCardId,'sc_shared_company');
+		assert.equal(result.interviews.cards[0].answer,'先停止接收，再等待工作线程退出。');
+		assert.equal(readFileSync(log_file,'utf8').trim().split(/\r?\n/).length-before,1);
+		const mismatched=await post_json(base,{type:'interviewQuestionLinkExistingCard',sessionId:'is_shared_source',questionId:'q_shared_source',cardId:'missing-card'});
+		assert.equal(mismatched.status,400);
+	});
+});
+
 test('重复问题被拒绝，归档面试同时清除未完成的日历事项', async () => {
 	await with_server(async ({ base }) => {
 		await add_application(base);
@@ -464,6 +597,7 @@ test('题库导入预览标出来源行、已有题和文件重复，并只保�
 		assert.equal(preview.cards.length, 2);
 		assert.equal(preview.cards[0].importStatus, '已有题目');
 		assert.equal(preview.cards[0].sourceLine, 2);
+		assert.equal(preview.cards[0].sourceId, '2'); // AI 建议按服务端解析得到的源行稳定关联。
 		assert.equal(preview.cards[1].importStatus, '文件内重复');
 		assert.equal(preview.cards[1].category, '计算机网络');
 		assert.equal(preview.cards[1].sourceLine, 5);
@@ -473,6 +607,109 @@ test('题库导入预览标出来源行、已有题和文件重复，并只保�
 		const state = await saved.json();
 		assert.deepEqual(state.importResult, { added: 1, skipped: 2 });
 		assert.ok(state.interviews.cards.some((card) => card.question === '新网络题（已核对）' && card.answer === '核对后的答案'));
+	});
+});
+
+test('AI 题库整理接口只接受所选题目，未配置模型时不写入任何题库事件', async () => {
+	await with_server(async ({ base, directory }) => {
+		const markdown = '## C++ 对象生命周期有什么特点？';
+		const invalid = await post_json(base, '/api/interviews/import-assist', { markdown, sourceIds: ['999'] });
+		assert.equal(invalid.status, 400);
+		assert.match((await invalid.json()).error, /来源已变化/);
+		const unavailable = await post_json(base, '/api/interviews/import-assist', { markdown, sourceIds: ['1'] });
+		assert.equal(unavailable.status, 400);
+		assert.match((await unavailable.json()).error, /配置模型/);
+		assert.equal((await fetch(`${base}/api/interviews`)).status, 200);
+		assert.equal(existsSync(join(directory, 'events.jsonl')), false);
+	});
+});
+
+test('题库整理与岗位准备接口通过兼容模型完成真实 HTTP 闭环', async () => {
+	await with_server(async ({ base, directory }) => {
+		const provider=createServer((request,response)=>{
+			let raw='';
+			request.on('data',(chunk)=>{raw+=chunk});
+			request.on('end',()=>{
+				const messages=JSON.parse(raw).messages;
+				const is_import=messages[0].content.includes('题库整理助手');
+				const content=is_import?JSON.stringify({suggestions:[{sourceId:'1',categories:['C++','对象模型'],duplicateOf:null,reason:'分类清楚',confidence:0.94}]}):JSON.stringify({focus:[{topic:'Redis 一致性',why:'岗位描述明确要求',sourceIds:['job-description']}],questions:[{question:'如何保证缓存与数据库一致性？',sourceIds:['job-description']}],plan:[{title:'梳理 Redis 一致性方案',minutes:25,sourceIds:['job-description']}]});
+				response.writeHead(200,{'content-type':'application/json'});
+				response.end(JSON.stringify({choices:[{message:{content}}]}));
+			});
+		});
+		await new Promise((resolve)=>provider.listen(0,'127.0.0.1',resolve));
+		const address=provider.address();
+		writeFileSync(join(directory,'ai.json'),JSON.stringify({baseUrl:`http://127.0.0.1:${address.port}/v1`,model:'local-test',apiKey:'test-key'}));
+		try{
+			const markdown='## C++ 对象生命周期有什么特点？';
+			const organized=await post_json(base,'/api/interviews/import-assist',{markdown,sourceIds:['1']});
+			assert.equal(organized.status,200);
+			assert.deepEqual((await organized.json()).suggestions[0].categories,['C++','对象模型']);
+			await post_json(base,{type:'capture',appId:'app_job_prep',data:{company:'测试公司',title:'C++ 工程师',jd:'熟悉 Redis 一致性和 C++ 对象生命周期'}});
+			const prepared=await post_json(base,'/api/interviews/job-prep',{appId:'app_job_prep'});
+			assert.equal(prepared.status,200);
+			const result=await prepared.json();
+			assert.equal(result.focus[0].topic,'Redis 一致性');
+			assert.equal(result.sources[0].id,'job-description');
+			assert.equal(result.plan[0].minutes,25);
+		}finally{await new Promise((resolve)=>provider.close(resolve));}
+	});
+});
+
+test('模型返回不可解析内容时两项 AI 辅助都返回 502，且不写入题库或岗位材料', async () => {
+	await with_server(async ({ base, directory }) => {
+		const provider = createServer((request, response) => {
+			request.resume();
+			request.on('end', () => {
+				response.writeHead(200, { 'content-type': 'application/json' });
+				response.end(JSON.stringify({ choices: [{ message: { content: '这不是有效的 JSON 回复' } }] }));
+			});
+		});
+		await new Promise((resolve) => provider.listen(0, '127.0.0.1', resolve));
+		const address = provider.address();
+		writeFileSync(join(directory, 'ai.json'), JSON.stringify({ baseUrl: `http://127.0.0.1:${address.port}/v1`, model: 'local-test', apiKey: 'test-key' }));
+		try {
+			const markdown = '## C++ 对象生命周期有什么特点？';
+			const organized = await post_json(base, '/api/interviews/import-assist', { markdown, sourceIds: ['1'] });
+			assert.equal(organized.status, 502);
+			assert.match((await organized.json()).error, /有效 JSON/);
+			assert.equal((await (await fetch(`${base}/api/interviews`)).json()).cards.length, 0); // 失败不产生题卡。
+			await post_json(base, { type: 'capture', appId: 'app_bad_model', data: { company: '测试公司', title: 'C++ 工程师', jd: '熟悉 C++ 对象生命周期' } });
+			const prepared = await post_json(base, '/api/interviews/job-prep', { appId: 'app_bad_model' });
+			assert.equal(prepared.status, 502);
+			assert.match((await prepared.json()).error, /有效 JSON/);
+			assert.equal((await (await fetch(`${base}/api/state`)).json()).todos.length, 0); // 未确认的建议不写入待办。
+		} finally { await new Promise((resolve) => provider.close(resolve)); }
+	});
+});
+
+test('岗位准备没有可用材料时返回清晰结果，不写入求职事件', async () => {
+	await with_server(async ({ base, directory }) => {
+		await add_application(base);
+		const before = readFileSync(join(directory, 'events.jsonl'), 'utf8');
+		const response = await post_json(base, '/api/interviews/job-prep', { appId: 'app_interview' });
+		assert.equal(response.status, 400);
+		assert.match((await response.json()).error, /没有 JD、面经或投递简历/);
+		assert.equal(readFileSync(join(directory, 'events.jsonl'), 'utf8'), before);
+	});
+});
+
+test('用户确认的岗位准备计划一次写入并可幂等重试', async () => {
+	await with_server(async ({ base }) => {
+		await add_application(base);
+		const requestId='c56c7f9d-2380-4c7b-9df1-8bfa27ef1001';
+		const plans=[{title:'复习 Redis 一致性',minutes:25,sources:['岗位描述']},{title:'练习项目深挖',minutes:30,sources:['二面面经']}];
+		const first=await post_json(base,'/api/interviews/job-prep/save',{appId:'app_interview',requestId,plans});
+		assert.equal(first.status,200);
+		assert.equal((await first.json()).saved,2);
+		const replay=await post_json(base,'/api/interviews/job-prep/save',{appId:'app_interview',requestId,plans});
+		assert.equal(replay.status,200);
+		assert.equal((await replay.json()).replayed,true);
+		const state=await (await fetch(`${base}/api/state`)).json();
+		assert.equal(state.todos.filter((todo)=>todo.appId==='app_interview').length,2);
+		const invalid=await post_json(base,'/api/interviews/job-prep/save',{appId:'app_interview',requestId:'c56c7f9d-2380-4c7b-9df1-8bfa27ef1002',plans:[plans[0],plans[0]]});
+		assert.equal(invalid.status,400);
+		assert.equal((await (await fetch(`${base}/api/state`)).json()).todos.length,2);
 	});
 });
 

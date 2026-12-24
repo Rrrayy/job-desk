@@ -37,6 +37,6 @@ test('前端动效在本地打包且 Service Worker 更新外壳缓存版本', (
 	const styles = read('web/styles.css');
 	const service_worker = read('web/sw.js');
 	assert.match(styles, /@keyframes jd-fadeIn/);
-	assert.match(service_worker, /v3\.4\.3-motion-1/);
+	assert.match(service_worker, /v3\.4\.3-shell-unify-1/);
 	assert.doesNotMatch(styles, /https:\/\/(?:cdnjs|unpkg)\.com/);
 });

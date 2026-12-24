@@ -78,10 +78,11 @@ function todayLocalDate() {
   return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-');
 }
 
-async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null, ai = null, resume = null, review = null, templates = null, jdImport = null, fit = null, hash = '', path = '/', mine = null, mineOne = null, interviewSummary = null } = {}) {
+async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [], digest = null, health = null, ai = null, resume = null, review = null, templates = null, jdImport = null, fit = null, hash = '', path = '/', mine = null, mineOne = null, interviewSummary = null, search = '', embedded = false } = {}) {
   const dom = useDom();
   dom.location.pathname=view==='board'&&path==='/'?'/board':path; // 看板试迁后的旧版回退必须模拟直接打开自身路径。
   if (hash) dom.location.hash = hash;
+  if (search) dom.location.search = search; // 模拟带查询参数的入口，例如嵌入外壳后的岗位简历流程。
   const calls = [];
   globalThis.fetch = async (url, init) => {
     calls.push({ url: String(url), init });
@@ -105,6 +106,8 @@ async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [
       ? (interviewSummary ?? { reviewDue: 0 })
       : path.includes('/api/state')
       ? { ...STATE, ...state }
+      : path.includes('/api/leads/detail')
+        ? { ...((leads ?? LEADS).leads.find((item) => path.includes(encodeURIComponent(item.key))) ?? {}) } // 岗位详情只返回被打开的那一条。
       : path.includes('/api/leads')
         ? (leads ?? LEADS)
         : path.includes('/api/ai')
@@ -152,6 +155,7 @@ async function loadApp({ view = 'today', state = {}, leads = null, failPaths = [
                             : {};
     return { ok: true, status: 200, json: async () => body };
   };
+  if (embedded) dom.window.parent = { postMessage: (message) => calls.push({ url: 'postMessage', init: { body: JSON.stringify(message) } }) }; // 模拟嵌入统一外壳的父窗口。
 
   await import(`../web/app.js?t=${Math.random()}`);
   await new Promise((resolve) => setTimeout(resolve, 40)); // 等 boot() 完成首屏
@@ -359,7 +363,8 @@ test('首页行动中心：当天事项有直接入口，近期安排按时间�
 		interviewSummary:{reviewDue:2},
 	});
 	try{
-		assert.match(root.textContent,/今天有 5 件事要处理/); // 待办、截止和到期复习汇总。
+		assert.match(root.textContent,/今天要处理5/); // 待办、截止和到期复习汇总。
+		assert.ok(root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='处理逾期待办').length); // 首屏操作直接处理最优先事项。
 		assert.match(root.textContent,/补充项目经历/); // 逾期待办进入统一清单。
 		assert.match(root.textContent,/今天 · 14:00/); // 保留用户设置的开始时间。
 		assert.match(root.textContent,/今天截止/); // 截止日提示可直接打开岗位档案。
@@ -378,9 +383,20 @@ test('首页无到期事项时准确说明关注岗位，近期安排超出六�
 		state:{apps:[],today:{due:[],follow:[],silence:[{id:'waiting',company:'待关注公司',title:'服务端',status:'applied',quiet:8,daysLeft:0}]},todoDigest:{today:[],overdue:[],upcoming}},
 	});
 	try{
-		assert.match(root.textContent,/今天没有到期事项，可以查看 1 家需要关注的公司/); // 无到期任务时不误导用户。
+		assert.match(root.textContent,/当前有 1 家公司等待跟进/); // 空白行动区明确指出当前最值得处理的事。
 		assert.match(root.textContent,/还有 1 项安排/); // 截断前明确提示剩余数量。
 		assert.ok(root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='打开日历').length); // 日历提供完整查看入口。
+	}finally{dom.cleanup();}
+});
+
+test('今天页在已有正式简历时提示未绑定的实际投递材料并直达岗位档案',async()=>{
+	const app={id:'app_missing_resume',company:'示例公司',title:'后端工程师',status:'applied',appliedAt:noonTodayISO(),lastEventAt:noonTodayISO(),resumeSnapshots:[]}; // 模拟已投岗位没有冻结材料。
+	const {root,dom,calls}=await loadApp({state:{apps:[app],today:{due:[],follow:[],silence:[]},todoDigest:{today:[],overdue:[],upcoming:[]}},mine:{used:1,limit:20,resumes:[{id:'resume_ready',title:'正式简历',chars:480,sampleDraft:false}]}}); // 已有可绑定的正式简历。
+	try{
+		assert.ok(calls.some((call)=>call.url==='/api/resume/mine')); // 首屏已读取本机简历库。
+		assert.match(root.textContent,/核对投递简历/); // 主行动直接给出解决方式。
+		assert.match(root.textContent,/尚未保存实际投递简历快照/); // 解释提醒原因。
+		assert.ok(root.findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='绑定投递简历').length); // 档案里可选择真实投递版本。
 	}finally{dom.cleanup();}
 });
 
@@ -876,6 +892,29 @@ test('无画像也能浏览十二个岗位模板并按技术别名套用',async(
 	dom.cleanup(); // 恢复全局 DOM。
 });
 
+test('岗位入口显示完整简历准备步骤并保留岗位身份',async()=>{
+	const lead={key:'demo:resume-flow',company:'示例公司',title:'C++ 工程师',city:'上海',cities:['上海'],direction:'backend',kind:'campus',salary:'25-35K',url:'https://example.com/job',channel:'官网',isNew:true,jd:'负责 C++ 服务开发，熟悉 Linux 与多线程。'};
+	const {root,dom,calls}=await loadApp({view:'jobs',leads:{generatedAt:'2026-12-23T00:00:00Z',total:1,leads:[lead]},mine:{limit:20,used:1,resumes:[{id:'base-resume',title:'基础简历',chars:120,updatedAt:'2026-12-22T00:00:00Z'}]},ai:{configured:true,model:'test-model',profileReady:true}});
+	const mocked_fetch=globalThis.fetch; // 为创建接口返回一份独立岗位副本。
+	globalThis.fetch=async(url,init={})=>{const response=await mocked_fetch(url,init);if(String(url)==='/api/resume/mine'&&init.method==='POST')return {ok:true,status:200,json:async()=>({resume:{id:'target-resume',title:'岗位定向版',document:normalizeDocument(),layout:'clean'},used:2,limit:20})};return response;}; // 保存响应符合真实接口结构。
+	root.byClass('job-row')[0].click();
+	await new Promise((resolve)=>setTimeout(resolve,35));
+	const [prepare]=dom.document.getElementById('lead-body').findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='为此岗位准备简历');
+	assert.ok(prepare);
+	prepare.click();
+	await new Promise((resolve)=>setTimeout(resolve,40));
+	assert.equal(root.byClass('resume-job-flow').length,1);
+	assert.match(root.textContent,/示例公司 · C\+\+ 工程师/);
+	for(const label of ['确定岗位','选择基础简历','检查匹配差距','编辑岗位版本','核对并绑定'])assert.match(root.textContent,new RegExp(label));
+	const [edit_step]=root.findAll((node)=>node.classList?.contains('resume-flow-step')&&node.textContent.includes('编辑岗位版本'));
+	edit_step.querySelector('button').click();
+	await new Promise((resolve)=>setTimeout(resolve,55));
+	assert.ok(root.byClass('resume-studio').length);
+	assert.equal(calls.some((call)=>call.url.includes('/api/resume/mine/one?id=base-resume')),true); // 只从已保存的基础稿创建岗位副本。
+	assert.equal(JSON.parse(calls.find((call)=>call.url==='/api/resume/mine'&&call.init?.method==='POST').init.body).leadKey,lead.key);
+	dom.cleanup();
+});
+
 test('简历页：导入 JD 后能做「简历 vs JD」诊断，显示适合/补强/风险/改法', async () => {
   const { root, dom, calls } = await loadApp({
     view: 'resume',
@@ -984,8 +1023,8 @@ test('直接打开 /jobs 后刷新仍进入岗位池', async () => {
     }] },
   });
 
-  // 页面标题应该是「岗位池」，而不是「今天」
-  assert.equal(dom.document.getElementById('page-title').textContent, '岗位池');
+  // 岗位池和投递看板使用统一页面标题。
+  assert.equal(dom.document.getElementById('page-title').textContent, '岗位与投递');
   assert.match(root.textContent, /全部单位|岗位池|搜公司/, `实际：${root.textContent.slice(0, 80)}`);
   dom.cleanup();
 });
@@ -1012,13 +1051,13 @@ test('浏览器后退（popstate）会把视图切回去', async () => {
   dom.fireWindow('popstate');
   await new Promise((resolve) => setTimeout(resolve, 30));
 
-  assert.equal(dom.document.getElementById('page-title').textContent, '日报');
+	assert.equal(dom.document.getElementById('page-title').textContent, '今日简报');
   dom.cleanup();
 });
 
 test('旧版 #/jobs 书签仍打开岗位池并规范化为 /jobs',async()=>{
 	const {dom}=await loadApp({view:'today',hash:'#/jobs'}); // 模拟用户已有书签。
-	assert.equal(dom.document.getElementById('page-title').textContent,'岗位池'); // 旧地址仍能恢复页面。
+	assert.equal(dom.document.getElementById('page-title').textContent,'岗位与投递'); // 旧地址仍能恢复页面。
 	assert.equal(dom.location.pathname,'/jobs'); // 地址栏自动切换到清晰路径。
 	assert.equal(dom.location.hash,''); // 不再留下 hash 尾巴。
 	dom.cleanup();
@@ -1318,4 +1357,49 @@ test('首次使用：只保存过简历也不再展示启用引导',async()=>{
 	assert.doesNotMatch(root.textContent,/第一次用/); // 新手引导由真实的首次状态决定。
 	dom.cleanup(); // 结束独立模拟页面。
 });
+test('简历工作室：已有岗位定向稿时第四步标记完成，第五步核对并绑定回到岗位档案',async()=>{
+	const lead={key:'demo:resume-flow-done',company:'示例公司',title:'C++ 工程师',city:'上海',cities:['上海'],direction:'backend',kind:'campus',salary:'25-35K',url:'https://example.com/job',channel:'官网',isNew:true,jd:'负责 C++ 服务开发，熟悉 Linux 与多线程。'};
+	const {root,dom,calls}=await loadApp({view:'jobs',leads:{generatedAt:'2026-12-23T00:00:00Z',total:1,leads:[lead]},mine:{limit:20,used:2,resumes:[{id:'base-resume',title:'基础简历',chars:120,updatedAt:'2026-12-22T00:00:00Z'},{id:'target-existing',title:'示例公司 · C++ 工程师 定向简历',chars:180,updatedAt:'2026-12-23T00:00:00Z',jobTarget:{key:lead.key,company:lead.company,title:lead.title}}]},ai:{configured:true,model:'test-model',profileReady:true}});
+	try{
+		root.byClass('job-row')[0].click(); // 先选定目标岗位，简历工作室才会渲染。
+		await new Promise((resolve)=>setTimeout(resolve,35));
+		dom.document.getElementById('lead-body').findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='为此岗位准备简历')[0].click();
+		await new Promise((resolve)=>setTimeout(resolve,40));
+		const steps=root.byClass('resume-flow-step');
+		assert.equal(steps.length,5); // 五步流程完整呈现。
+		assert.ok(steps[3].classList.contains('state-done')); // 已有定向稿时第四步不再是待办。
+		assert.match(steps[3].textContent,/已创建独立定向稿/);
+		assert.ok(steps[4].classList.contains('state-next')); // 最后一步提示去岗位档案绑定实际投递版本。
+		steps[4].querySelector('button').click(); // 点击「核对并绑定」。
+		await new Promise((resolve)=>setTimeout(resolve,40));
+		assert.equal(calls.some((call)=>call.url.includes('/api/leads/detail?key='+encodeURIComponent(lead.key))),true); // 回到岗位档案核对。
+		assert.equal(dom.document.getElementById('lead-dialog').open,true); // 岗位详情弹窗已打开。
+		assert.match(dom.document.getElementById('lead-body').textContent,/C\+\+ 工程师/);
+	}finally{dom.cleanup();}
+});
+
+test('嵌入统一外壳时岗位简历入口把岗位编号交给外层路由',async()=>{
+	const lead={key:'demo:resume-flow-embedded',company:'示例公司',title:'C++ 工程师',city:'上海',cities:['上海'],direction:'backend',kind:'campus',salary:'25-35K',url:'https://example.com/job',channel:'官网',isNew:true,jd:'负责 C++ 服务开发，熟悉 Linux 与多线程。'};
+	const {root,dom,calls}=await loadApp({view:'jobs',path:'/jobs',embedded:true,leads:{generatedAt:'2026-12-23T00:00:00Z',total:1,leads:[lead]},mine:{limit:20,used:1,resumes:[{id:'base-resume',title:'基础简历',chars:120,updatedAt:'2026-12-22T00:00:00Z'}]},ai:{configured:true,model:'test-model',profileReady:true}});
+	try{
+		root.byClass('job-row')[0].click();
+		await new Promise((resolve)=>setTimeout(resolve,35));
+		dom.document.getElementById('lead-body').findAll((node)=>node.tagName==='BUTTON'&&node.textContent==='为此岗位准备简历')[0].click();
+		await new Promise((resolve)=>setTimeout(resolve,20));
+		const messages=calls.filter((call)=>call.url==='postMessage').map((call)=>JSON.parse(call.init.body).path); // 嵌入页面不能自行切换外层路由，只能把目标地址交给外壳。
+		assert.equal(messages.at(-1),'/resume?job='+encodeURIComponent(lead.key)); // 岗位编号随路由一起传递。
+	}finally{dom.cleanup();}
+});
+
+test('嵌入页面重载到带岗位编号的简历地址时恢复五步流程',async()=>{
+	const lead={key:'demo:resume-flow-restore',company:'示例公司',title:'C++ 工程师',city:'上海',cities:['上海'],direction:'backend',kind:'campus',salary:'25-35K',url:'https://example.com/job',channel:'官网',isNew:true,jd:'负责 C++ 服务开发，熟悉 Linux 与多线程。'};
+	const {root,dom,calls}=await loadApp({view:'resume',path:'/resume',search:'?embedded=1&job='+encodeURIComponent(lead.key),leads:{generatedAt:'2026-12-23T00:00:00Z',total:1,leads:[lead]},mine:{limit:20,used:1,resumes:[{id:'base-resume',title:'基础简历',chars:120,updatedAt:'2026-12-22T00:00:00Z'}]},ai:{configured:true,model:'test-model',profileReady:true}});
+	try{
+		assert.equal(calls.some((call)=>call.url.includes('/api/leads/detail?key='+encodeURIComponent(lead.key))),true); // 恢复以服务端岗位详情为准。
+		assert.equal(root.byClass('resume-job-flow').length,1); // 重建页面后仍停留在该岗位的简历工作室。
+		assert.match(root.textContent,/示例公司 · C\+\+ 工程师/);
+		assert.equal(root.byClass('resume-flow-step').length,5);
+	}finally{dom.cleanup();}
+});
+
 /* ------------------------- 模板库（简历页） ------------------------- */

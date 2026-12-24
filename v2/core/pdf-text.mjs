@@ -156,26 +156,63 @@ export function extractPdfText(buffer) {
     const text = bytes.toString('latin1');
     if (!/\bT[Jj]\b/.test(text)) continue;
 
-    // 逐个操作符走一遍：切字体、抓文字
-    const tokenRe = /\/([A-Za-z0-9]+)\s+[\d.]+\s+Tf|<([0-9A-Fa-f]+)>\s*Tj|\[((?:[^\]])*?)\]\s*TJ|\(((?:\\.|[^)])*)\)\s*Tj/g;
+    // 按 PDF 绘制顺序读取字体、坐标和文字，尽量恢复真实换行。
+    const number = '[-+]?(?:\\d+\\.?\\d*|\\.\\d+)';
+    const tokenRe = new RegExp([
+      `\\/([A-Za-z0-9]+)\\s+${number}\\s+Tf`,
+      `(${number})\\s+(${number})\\s+Td`,
+      `(${number})\\s+(${number})\\s+TD`,
+      `(${number})\\s+(${number})\\s+(${number})\\s+(${number})\\s+(${number})\\s+(${number})\\s+Tm`,
+      `(${number})\\s+TL`,
+      `(T\\*)`,
+      `<([0-9A-Fa-f]+)>\\s*Tj`,
+      `\\[((?:[^\\]])*?)\\]\\s*TJ`,
+      `\\(((?:\\\\.|[^)])*)\\)\\s*Tj`,
+    ].join('|'), 'g');
     let match;
+    let text_y = null;
+    let text_leading = 0;
+    let previous_text_y = null;
     while ((match = tokenRe.exec(text)) !== null) {
       if (match[1]) {
         const codec = codecByName.get(match[1]);
         if (codec) currentCodec = codec;
         continue;
       }
-      if (match[2]) {
-        pieces.push(currentCodec ? currentCodec.decode(match[2]) : '');
+      if (match[2] && match[3]) {
+        text_y = (text_y ?? 0) + Number(match[3]);
         continue;
       }
-      if (match[3]) {
-        for (const inner of match[3].matchAll(/<([0-9A-Fa-f]+)>/g)) {
-          pieces.push(currentCodec ? currentCodec.decode(inner[1]) : '');
-        }
+      if (match[4] && match[5]) {
+        text_y = (text_y ?? 0) + Number(match[5]);
+        text_leading = -Number(match[5]);
         continue;
       }
-      if (match[4]) pieces.push(match[4].replace(/\\([()\\])/g, '$1'));
+      if (match[6] && match[11]) {
+        text_y = Number(match[11]);
+        continue;
+      }
+      if (match[12]) {
+        text_leading = Number(match[12]);
+        continue;
+      }
+      if (match[13]) {
+        if (text_y !== null) text_y -= text_leading;
+        continue;
+      }
+
+      let value = '';
+      if (match[14]) {
+        value = currentCodec ? currentCodec.decode(match[14]) : '';
+      } else if (match[15]) {
+        value = [...match[15].matchAll(/<([0-9A-Fa-f]+)>/g)].map((inner) => currentCodec ? currentCodec.decode(inner[1]) : '').join('');
+      } else if (match[16]) {
+        value = match[16].replace(/\\([()\\])/g, '$1');
+      }
+      if (!value) continue;
+      if (text_y !== null && previous_text_y !== null && Math.abs(text_y - previous_text_y) > 0.5) pieces.push('\n');
+      pieces.push(value);
+      if (text_y !== null) previous_text_y = text_y;
     }
   }
 
@@ -184,7 +221,7 @@ export function extractPdfText(buffer) {
   const text = pieces
     .join('')
     .replace(/[ \t]+/g, ' ')
-    .replace(/\s*\n\s*/g, ' ')
+    .replace(/[ \t]*\n[ \t]*/g, '\n')
     .normalize('NFKC')
     .trim();
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { loadApplicationState, loadInterviewState, saveApplicationEvent } from '../api';
+import { generateJobPrep, loadApplicationState, loadInterviewState, saveApplicationEvent, saveJobPrepTasks, type JobPrepSuggestion } from '../api';
 import {review_contacts,type ContactCandidate} from '../contact' // 本地识别并核对岗位文本与截图。
 import {job_brief} from '../job-brief' // 汇总本岗位日程与复盘。
 import {job_timeline,timeline_groups} from '../job-timeline' // 合并面试和投递记录。
@@ -28,6 +28,13 @@ const correction_target = ref('');
 const selected_application = ref<ApplicationRecord | null>(null);
 const interview_state = ref<InterviewState | null>(null);
 const related_interviews = computed(() => selected_application.value ? (interview_state.value?.sessions ?? []).filter((session) => session.appId === selected_application.value?.id) : []);
+const related_study_cards = computed(() => {
+	const application=selected_application.value;
+	if(!application||!interview_state.value)return [];
+	const linked_ids=new Set(related_interviews.value.flatMap((session)=>session.questions.map((question)=>question.studyCardId).filter(Boolean)));
+	return interview_state.value.cards.filter((card)=>card.companies.includes(application.company)||linked_ids.has(card.id)).slice(0,8);
+});
+const recent_answers = computed(() => related_interviews.value.flatMap((session)=>session.questions.filter((question)=>question.answer.trim()||question.rating).map((question)=>({session,question}))).sort((left,right)=>right.session.updatedAt.localeCompare(left.session.updatedAt)).slice(0,3));
 const brief_time=ref(new Date()) // 页面长期打开时保持日程准确。
 let brief_timer:number|undefined // 仅详情打开时刷新。
 watch(selected_application,application=>{ // 切换记录时重置时钟。
@@ -37,12 +44,31 @@ watch(selected_application,application=>{ // 切换记录时重置时钟。
 }) // 关闭时停止。
 onUnmounted(()=>window.clearInterval(brief_timer)) // 离开页面释放定时器。
 const brief=computed(()=>job_brief(related_interviews.value,selected_application.value?.id??'',brief_time.value)) // 详情与已关联列表一致。
+const next_action=computed(()=>{
+	const application=selected_application.value;
+	if(!application)return null;
+	if(brief.value.next)return {label:'准备下一场面试',detail:`${stage_text(brief.value.next)} · ${brief.value.next.scheduledDate||'日期待定'}`,kind:'interview'};
+	if(brief.value.pending.length)return {label:'补完面试复盘',detail:`有 ${brief.value.pending.length} 场安排已过时间`,kind:'interview'};
+	if(application.due)return {label:'处理岗位截止日期',detail:`截止 ${application.due}`,kind:'schedule'};
+	if(['applied','contacted','screening'].includes(application.status))return {label:'补充下一步安排',detail:'给这家公司留下一条清晰的跟进记录',kind:'note'};
+	return {label:'查看招聘时间线',detail:'回顾这条岗位的全部进展',kind:'timeline'};
+});
 const detail_dialog = ref<HTMLDialogElement | null>(null);
 const due_date = ref('');
 const note_text = ref('');
 const detail_busy = ref(false);
+const prep_dialog=ref<HTMLDialogElement|null>(null) // AI 岗位准备仅在投递详情内启动。
+const prep_result=ref<JobPrepSuggestion|null>(null) // 建议先预览，用户勾选后才写入待办。
+const prep_busy=ref(false) // 防止重复调用模型。
+const prep_error=ref('') // 展示配置、网络和模型错误。
+const prep_selected=ref<number[]>([]) // 计划项目默认不保存，必须由用户主动勾选。
+const prep_saving=ref(false) // 防止重复创建待办。
+const prep_save_request_id=ref('') // 网络结果不确定时复用同一个幂等编号。
+const prep_controller=new AbortController() // 离开页面时取消当前请求。
+watch(prep_selected,()=>{if(!prep_saving.value)prep_save_request_id.value=''}) // 修改勾选内容后重新建立保存批次。
 const exporting_snapshot = ref('');
 const stage_filter = ref('');
+const board_mode=ref<'active'|'attention'|'history'>('active');
 const batch_dialog=ref<HTMLDialogElement|null>(null) // 独立核对窗口。
 const batch_raw=ref('') // 仅在页面中保留粘贴文本。
 const batch_message=ref('') // 保存进度或失败说明。
@@ -105,15 +131,37 @@ const show_deleted = ref(false);
 const preview_limit = 6;
 const selected_stages = ref<Record<string, string>>({});
 
-const ordered_stages = computed(() => {
+const available_stages = computed(() => {
 	if (!state.value) return [];
 	return state.value.states.filter((status) => status === 'inbox' || state.value?.apps.some((application) => application.status === status));
 });
 
+const history_stages=new Set(['offer','rejected','withdrawn','archived']);
+const active_stages=new Set(['inbox','shortlisted','contacted','applied','screening','ai_interview','interview_1','interview_2','interview_3','hr_interview']);
+const attention_ids=computed(()=>{
+	const today_state=(state.value as (ApplicationState&{today?:{due?:ApplicationRecord[];follow?:ApplicationRecord[];silence?:ApplicationRecord[]}})|null)?.today;
+	const ids=new Set([...(today_state?.due??[]),...(today_state?.follow??[]),...(today_state?.silence??[])].map((application)=>application.id));
+	for(const session of interview_state.value?.sessions??[])if(session.status==='planned'&&session.scheduledDate&&session.scheduledDate<=local_day())ids.add(session.appId);
+	return ids;
+});
+const board_mode_counts=computed(()=>({active:(state.value?.apps??[]).filter((application)=>active_stages.has(application.status)).length,attention:(state.value?.apps??[]).filter((application)=>attention_ids.value.has(application.id)).length,history:(state.value?.apps??[]).filter((application)=>history_stages.has(application.status)).length}));
+
+function local_day():string{
+	const now=new Date();
+	return [now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+}
+
+const ordered_stages = computed(() => available_stages.value.filter((status)=>{
+	if(board_mode.value==='history')return history_stages.has(status);
+	if(board_mode.value==='attention')return (state.value?.apps??[]).some((application)=>application.status===status&&attention_ids.value.has(application.id));
+	return active_stages.has(status);
+}));
+
 const stage_applications = computed(() => {
 	const grouped = new Map<string, ApplicationRecord[]>();
 	for (const status of ordered_stages.value) {
-		grouped.set(status, (state.value?.apps ?? []).filter((application) => application.status === status));
+		const rows=(state.value?.apps ?? []).filter((application) => application.status === status);
+		grouped.set(status,board_mode.value==='attention'?rows.filter((application)=>attention_ids.value.has(application.id)):rows);
 	}
 	const applied = grouped.get('applied');
 	if (applied) {
@@ -154,6 +202,25 @@ function filtered_applications(status: string): ApplicationRecord[] {
 function stage_text(session: InterviewSession): string {
 	const stages: Record<string, string> = { written_test: '笔试 / 测评', ai_interview: 'AI 面', first_round: '一面', second_round: '二面', third_round: '三面', hr_round: 'HR 面', other: '其他' };
 	return stages[session.stage] ?? session.stage;
+}
+
+function next_interview(application:ApplicationRecord):InterviewSession|null{
+	return [...(interview_state.value?.sessions??[])].filter((session)=>session.appId===application.id&&session.status==='planned'&&session.scheduledDate>=local_day()).sort((left,right)=>`${left.scheduledDate} ${left.time}`.localeCompare(`${right.scheduledDate} ${right.time}`))[0]??null;
+}
+
+function open_next_interview(application:ApplicationRecord):void{
+	const session=next_interview(application);
+	if(session)open_interview_prep(application,session);
+}
+
+function next_interview_label(application:ApplicationRecord):string{
+	const session=next_interview(application);
+	return session?`${stage_text(session)} · ${session.scheduledDate}`:'';
+}
+
+function open_study_bank():void{
+	const base=import.meta.env.DEV?'/_vue/interviews':'/interviews';
+	window.location.assign(`${base}?tab=bank`);
 }
 const available_edges = (application: ApplicationRecord): string[] => application.status === 'archived' && application.restoreStatus
 	? [application.restoreStatus]
@@ -198,6 +265,10 @@ function restore_label(status: string): string {
 	return status === 'offer' ? '恢复到 Offer' : `恢复到${label(status)}`;
 }
 
+function focus_detail_field(id:string):void{ // 将建议动作直接带到对应的档案输入项。
+	document.getElementById(id)?.focus();
+}
+
 function format_date(value?: string): string {
 	if (!value) return '';
 	const date = new Date(value);
@@ -236,6 +307,22 @@ function open_interview_prep(application: ApplicationRecord, session?: Interview
 	const params = new URLSearchParams(session ? { session: session.id } : { appId: application.id });
 	window.location.assign(`${base}?${params.toString()}`);
 }
+
+async function open_ai_job_prep(application:ApplicationRecord):Promise<void>{ // 生成带来源的岗位准备预览。
+	prep_dialog.value?.showModal() // 先展示请求目的和加载状态。
+	prep_result.value=null // 切换岗位时清理旧建议。
+	prep_selected.value=[] // 不沿用上次勾选状态。
+	prep_error.value='' // 清除上次错误。
+	prep_busy.value=true // 锁定重复点击。
+	try{prep_result.value=await generateJobPrep(application.id,prep_controller.signal)}catch(error){if(!prep_controller.signal.aborted)prep_error.value=error instanceof Error?error.message:'暂时无法生成准备建议'}finally{prep_busy.value=false} // 失败时保留详情与重试入口。
+} // 完成预览加载。
+
+async function save_prep_tasks():Promise<void>{ // 仅将明确勾选的计划写入今天待办。
+	if(!prep_result.value||!prep_selected.value.length||prep_saving.value)return // 空选择不产生事件。
+	prep_error.value='' // 重试前清除上次保存错误。
+	prep_saving.value=true // 防止连续点击创建重复事件。
+	try{const selected=prep_selected.value.map((index)=>prep_result.value?.plan[index]).filter((item):item is NonNullable<typeof item>=>Boolean(item));prep_save_request_id.value ||= crypto.randomUUID();const result=await saveJobPrepTasks(selected_application.value?.id??'',prep_save_request_id.value,selected.map((item)=>({title:item.title,minutes:item.minutes,sources:item.sourceIds.map((id)=>prep_result.value?.sources.find((source)=>source.id===id)?.label??id)})),prep_controller.signal);prep_save_request_id.value='';prep_dialog.value?.close();feedback.value=`已加入今天待办 ${result.saved} 项`}catch(error){prep_error.value=error instanceof Error?error.message:'保存准备任务失败'}finally{prep_saving.value=false} // 服务端批量原子写入，失败重试沿用请求编号。
+} // 完成用户确认保存。
 
 async function save_event(event: Parameters<typeof saveApplicationEvent>[0], success_message: string): Promise<boolean> {
 	feedback.value = '';
@@ -549,6 +636,7 @@ onMounted(() => {
 onUnmounted(() => {
 	window.removeEventListener('scroll', update_active_stage);
 	request_controller.abort();
+	prep_controller.abort(); // 页面离开时取消岗位准备模型请求。
 	for(const url of screenshot_urls.value.values())URL.revokeObjectURL(url); // 页面离开时释放图片预览。
 });
 </script>
@@ -563,13 +651,18 @@ onUnmounted(() => {
 	<template v-else-if="state">
 		<div class="board-filter board-navigation">
 			<button class="btn primary" type="button" @click="open_contact_form">智能录入岗位</button>
-			<label for="board-stage-filter">招聘阶段</label>
+			<div class="board-mode-switch" role="group" aria-label="按招聘行动筛选">
+				<button type="button" :aria-pressed="board_mode==='active'" :class="{'is-active':board_mode==='active'}" @click="board_mode='active';stage_filter='';expanded_stages.clear()">进行中 <span>{{ board_mode_counts.active }}</span></button>
+				<button type="button" :aria-pressed="board_mode==='attention'" :class="{'is-active':board_mode==='attention'}" @click="board_mode='attention';stage_filter='';expanded_stages.clear()">需要行动 <span>{{ board_mode_counts.attention }}</span></button>
+				<button type="button" :aria-pressed="board_mode==='history'" :class="{'is-active':board_mode==='history'}" @click="board_mode='history';stage_filter='';expanded_stages.clear()">结果与历史 <span>{{ board_mode_counts.history }}</span></button>
+			</div>
+			<label for="board-stage-filter">阶段</label>
 			<select id="board-stage-filter" v-model="stage_filter" class="select-inline" :disabled="Boolean(moving_id)">
-				<option value="">全部阶段（{{ state.apps.length }}）</option>
-				<option v-for="status in ordered_stages" :key="status" :value="status">{{ label(status) }}（{{ stage_applications.get(status)?.length ?? 0 }}）</option>
+				<option value="">当前筛选全部</option>
+				<option v-for="status in available_stages" :key="status" :value="status">{{ label(status) }}</option>
 			</select>
 			<button id="board-recently-deleted" class="btn ghost" type="button" :aria-expanded="show_deleted" aria-controls="board-deleted-list" @click="show_deleted = !show_deleted">最近删除（{{ recently_deleted.length }}）</button>
-			<nav v-if="!stage_filter" class="board-jump" aria-label="定位招聘阶段">
+			<nav v-if="!stage_filter&&board_mode==='active'" class="board-jump" aria-label="定位招聘阶段">
 				<button v-for="status in ordered_stages" :key="status" type="button" class="board-jump-item" :aria-current="active_stage === status ? 'location' : undefined" @click="locate_stage(status)">
 					{{ label(status) }} <span>{{ stage_applications.get(status)?.length ?? 0 }}</span>
 				</button>
@@ -653,9 +746,9 @@ onUnmounted(() => {
 						<div class="meta">
 							<span v-if="application.city" class="pill">{{ application.city }}</span>
 							<span v-if="application.salary" class="pill ok">{{ application.salary }}</span>
-							<span v-if="application.appliedAt" class="pill">投 {{ format_date(application.appliedAt) }}</span>
-							<span v-if="application.rounds" class="pill warn">已进入 {{ application.rounds }} 个面试阶段</span>
+							<span v-if="application.appliedAt" class="card-updated">{{ application.status==='applied'?'投递':'更新' }} {{ format_date(application.status==='applied'?application.appliedAt:application.lastEventAt) }}</span>
 						</div>
+						<button v-if="next_interview(application)" class="card-next-step" type="button" @click.stop="open_next_interview(application)"><span>下一场</span><b>{{ next_interview_label(application) }}</b></button>
 						<div class="card-stage-actions" @click.stop>
 							<button v-for="target in [primary_action(application)].filter((stage): stage is string => Boolean(stage))" :key="target" class="btn" type="button" :disabled="Boolean(moving_id)" @click="move_application(application, target)">{{ application.status === 'archived' ? restore_label(target) : `推进到${label(target)}` }}</button>
 							<button class="btn ghost" type="button" aria-haspopup="dialog" :aria-label="`${application.company}的更多操作`" :disabled="Boolean(moving_id)" @click="open_actions(application)">更多操作</button>
@@ -666,6 +759,8 @@ onUnmounted(() => {
 				</div>
 			</section>
 		</div>
+		<section v-if="board_mode==='attention'&&!board_mode_counts.attention" class="board-clear-state" role="status"><span class="board-clear-icon" aria-hidden="true">✓</span><div><h2>当前没有待处理的岗位</h2><p>有新的截止日期、久未跟进岗位或逾期面试安排时，会自动出现在这里。</p></div><button class="btn" type="button" @click="board_mode='active';stage_filter='';expanded_stages.clear()">查看进行中的岗位</button></section>
+		<section v-else-if="board_mode==='history'&&!board_mode_counts.history" class="board-clear-state" role="status"><span class="board-clear-icon" aria-hidden="true">↺</span><div><h2>暂时没有历史记录</h2><p>Offer、已挂、放弃和归档的岗位会集中保存在这里。</p></div><button class="btn" type="button" @click="board_mode='active';stage_filter='';expanded_stages.clear()">返回进行中</button></section>
 		<dialog ref="actions_dialog" class="stage-detail-dialog" aria-labelledby="stage-actions-title" @cancel="moving_id && $event.preventDefault()" @close="actions_application = null">
 			<template v-if="actions_application">
 				<div class="detail-head">
@@ -698,7 +793,8 @@ onUnmounted(() => {
 				<div class="detail-head"><div><p class="eyebrow">{{ label(selected_application.status) }}</p><h2>{{ selected_application.company }}</h2><p>{{ selected_application.title }}</p></div><button class="icon-btn" type="button" aria-label="关闭详情" @click="close_details">×</button></div>
 				<div class="detail-grid"><div><span>城市</span><b>{{ selected_application.city || '未填写' }}</b></div><div><span>薪资</span><b>{{ selected_application.salary || '未填写' }}</b></div><div><span>投递时间</span><b>{{ selected_application.appliedAt ? new Date(selected_application.appliedAt).toLocaleString('zh-CN') : '尚未投递' }}</b></div></div>
 				<section class="job-brief" aria-label="岗位档案">
-					<h3>岗位档案</h3>
+					<div class="job-brief-heading"><div><h3>岗位档案</h3><p>这条岗位接下来最值得做的一步</p></div><span class="job-stage-chip">{{ label(selected_application.status) }}</span></div>
+					<div v-if="next_action" class="job-next-action"><span class="job-next-mark" aria-hidden="true">↗</span><div><b>{{ next_action.label }}</b><small>{{ next_action.detail }}</small></div><button v-if="next_action.kind==='interview'&&brief.next" type="button" class="text-button" @click="open_interview_prep(selected_application,brief.next)">开始</button><button v-else-if="next_action.kind==='interview'&&brief.pending.length" type="button" class="text-button" @click="open_interview_prep(selected_application,brief.pending[0])">处理</button><button v-else-if="next_action.kind==='schedule'" type="button" class="text-button" @click="focus_detail_field('stage-due')">调整</button><button v-else-if="next_action.kind==='note'" type="button" class="text-button" @click="focus_detail_field('stage-note')">记录</button><button v-else type="button" class="text-button" @click="timeline_filter='all'">查看</button></div>
 					<p v-if="!interview_state" role="status">面试资料暂时无法加载，请刷新页面重试。</p>
 					<template v-else>
 						<div v-if="brief.next" class="detail-head">
@@ -708,6 +804,7 @@ onUnmounted(() => {
 						<p v-else-if="selected_application.due">跟进或截止日期　{{ selected_application.due }}</p>
 						<p v-else>暂无已排期的面试</p>
 						<button v-if="brief.pending.length" type="button" class="btn ghost" @click="open_interview_prep(selected_application,brief.pending[0])">核对已过时间的安排（{{ brief.pending.length }}）</button>
+						<details class="job-ai-action"><summary>{{ prep_busy?'正在生成…':'AI 准备建议' }}</summary><p>结合本岗位材料生成可核对的准备计划，确认后才会加入待办。</p><button type="button" class="btn" :disabled="prep_busy" @click="open_ai_job_prep(selected_application)">{{ prep_busy?'正在生成准备建议…':'生成准备建议' }}</button></details>
 						<p>已完成 {{ brief.completed.length }} 场面试 · 已存 {{ selected_application.resumeSnapshots?.length ?? 0 }} 份投递简历</p>
 						<details v-if="brief.unanswered.length">
 							<summary>待补答案（{{ brief.unanswered.length }}）</summary>
@@ -723,6 +820,8 @@ onUnmounted(() => {
 				</details>
 				<a v-if="safe_url(selected_application.url)" class="btn" :href="safe_url(selected_application.url)" target="_blank" rel="noopener noreferrer">打开岗位原链接</a>
 				<section class="stage-history interview-detail-link"><div class="detail-head"><div><h3>面试准备</h3><p>{{ interview_state === null ? '面试资料暂时读不到，可稍后重试' : related_interviews.length ? `共 ${related_interviews.length} 条面试记录` : '记录这家公司每一轮面试与复盘' }}</p></div><button class="btn primary" type="button" :disabled="interview_state === null" @click="open_interview_prep(selected_application)">安排面试 / 准备八股</button></div><ul v-if="related_interviews.length"><li v-for="session in related_interviews" :key="session.id"><span>{{ stage_text(session) }} · {{ session.scheduledDate || '日期待定' }} · {{ session.questions.length }} 个问题</span><button class="btn" type="button" @click="open_interview_prep(selected_application, session)">打开面经</button></li></ul></section>
+						<section v-if="recent_answers.length" class="stage-history job-recent-performance"><h3>最近回答表现</h3><ul><li v-for="entry in recent_answers" :key="entry.session.id+'-'+entry.question.id"><span>{{ entry.question.question }}<small>{{ stage_text(entry.session) }} · {{ entry.question.rating==='missed'?'没答出':entry.question.rating==='partial'?'答得不稳':entry.question.rating==='good'?'答得顺':'已记录回答' }}</small></span><button class="btn" type="button" @click="open_interview_prep(selected_application,entry.session)">查看复盘</button></li></ul></section>
+						<section v-if="related_study_cards.length" class="stage-history job-related-study"><div class="detail-head"><div><h3>关联题库</h3><p>来自这家公司的面试记录或题库公司标签</p></div><button class="btn" type="button" @click="open_study_bank">打开题库</button></div><ul><li v-for="card in related_study_cards" :key="card.id"><span>{{ card.question }}<small>{{ card.categories.join(' / ')||card.category }} · {{ card.dueDate<=local_day()?'今日待复习':`下次复习 ${card.dueDate}` }}</small></span></li></ul></section>
 				<section v-if="selected_application.undoStage || selected_application.correctionStages?.length" class="detail-block stage-correction"><h3>更正招聘阶段</h3><div class="toolbar"><button v-if="selected_application.undoStage" class="btn" type="button" :disabled="detail_busy" @click="correct_stage(selected_application, selected_application.undoStage, true)">撤销到{{ label(selected_application.undoStage) }}</button><select v-if="selected_application.correctionStages?.length" v-model="selected_stages[selected_application.id + '-detail-correction']" class="select-inline" aria-label="选择更正阶段"><option value="">选择阶段</option><option v-for="target in selected_application.correctionStages" :key="target" :value="target">{{ label(target) }}</option></select><button v-if="selected_stages[selected_application.id + '-detail-correction']" class="btn" type="button" :disabled="detail_busy" @click="correct_stage(selected_application, selected_stages[selected_application.id + '-detail-correction'])">保存更正</button></div></section>
 				<section v-if="selected_application.resumeSnapshots?.length" class="stage-history"><h3>投递简历快照</h3><ul><li v-for="snapshot in selected_application.resumeSnapshots" :key="snapshot.id"><span>{{ snapshot.title }} · {{ new Date(snapshot.at).toLocaleDateString('zh-CN') }}</span><button class="btn" type="button" :disabled="exporting_snapshot === snapshot.id" @click="download_snapshot(snapshot.id, snapshot.title)">{{ exporting_snapshot === snapshot.id ? '正在生成 PDF' : '下载 PDF' }}</button></li></ul></section>
 				<form class="detail-form" @submit.prevent="save_schedule"><label for="stage-due">下一次面试或截止日期</label><div><input id="stage-due" v-model="due_date" type="date" required><button class="btn primary" type="submit" :disabled="detail_busy">保存日期</button></div></form>
@@ -752,11 +851,54 @@ onUnmounted(() => {
 				<p v-if="feedback" class="health" role="status">{{ feedback }}</p>
 			</template>
 		</dialog>
+		<dialog ref="prep_dialog" class="stage-detail-dialog job-prep-dialog" aria-labelledby="job-prep-title" @cancel="prep_busy&&$event.preventDefault()">
+			<div class="detail-head"><div><p class="eyebrow">岗位面试准备</p><h2 id="job-prep-title">{{ prep_result?.job.company??selected_application?.company }} · {{ prep_result?.job.title??selected_application?.title }}</h2></div><button class="icon-btn" type="button" aria-label="关闭岗位准备建议" :disabled="prep_busy||prep_saving" @click="prep_dialog?.close()">×</button></div>
+			<p class="health">点击生成后，本岗位 JD、最近投递简历快照（如有）、近期面经和相关题目会发送到你在设置中配置的模型接口。AI 只生成预览，不会自动更改投递、面经或题库。</p>
+			<p v-if="prep_busy" role="status">正在结合本机保存的岗位和面试材料生成建议…</p>
+			<p v-if="prep_error" class="interview-error" role="alert">{{ prep_error }}</p>
+			<template v-if="prep_result">
+				<p>阶段：{{ prep_result.job.stage }} · 模型：{{ prep_result.model }}</p>
+				<section class="job-prep-section"><h3>准备重点</h3><ul><li v-for="(item,index) in prep_result.focus" :key="`${item.topic}-${index}`"><b>{{ item.topic }}</b><p>{{ item.why }}</p><small>依据：{{ item.sourceIds.map((id)=>prep_result?.sources.find((source)=>source.id===id)?.label??id).join('、') }}</small></li></ul></section>
+				<section class="job-prep-section"><h3>建议练习的问题</h3><ul><li v-for="(item,index) in prep_result.questions" :key="`${item.question}-${index}`">{{ item.question }}<small>依据：{{ item.sourceIds.map((id)=>prep_result?.sources.find((source)=>source.id===id)?.label??id)?.join('、') }}</small></li></ul></section>
+				<section class="job-prep-section"><h3>准备计划</h3><label v-for="(item,index) in prep_result.plan" :key="`${item.title}-${index}`" class="job-prep-plan"><input v-model="prep_selected" type="checkbox" :disabled="prep_saving" :value="index"><span><b>{{ item.title }}</b><small>{{ item.minutes }} 分钟 · 依据：{{ item.sourceIds.map((id)=>prep_result?.sources.find((source)=>source.id===id)?.label??id).join('、') }}</small></span></label></section>
+				<button class="btn primary" type="button" :disabled="prep_saving||!prep_selected.length" @click="save_prep_tasks">{{ prep_saving?'正在保存…':`将所选 ${prep_selected.length} 项加入今天待办` }}</button>
+			</template>
+			<button v-if="prep_error&&!prep_busy" class="btn" type="button" :disabled="!selected_application" @click="selected_application&&open_ai_job_prep(selected_application)">重试生成</button>
+		</dialog>
 	</template>
 </template>
 
 <style scoped>
 .job-brief { padding:14px 0; border-block:1px solid var(--rule); margin-block:14px; } /* 让档案与编辑操作分开。 */
+.job-brief-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;}
+.job-brief-heading h3{margin:0;}
+.job-brief-heading p{margin:4px 0 0;color:var(--ink-3);font-size:var(--t-sm);}
+.job-stage-chip{flex:none;padding:4px 9px;border:1px solid var(--rule);border-radius:999px;color:var(--ink-2);font-size:var(--t-sm);}
+.board-mode-switch{display:flex;align-items:center;gap:3px;padding:3px;border:1px solid var(--rule);border-radius:9px;background:var(--paper-sunk);}
+.board-mode-switch button{min-height:32px;padding:0 10px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--ink-2);font:inherit;font-size:var(--t-sm);cursor:pointer;}
+.board-mode-switch button.is-active{border-color:var(--rule);background:var(--paper);color:var(--ink);font-weight:700;box-shadow:0 1px 2px rgba(20,24,21,.08);}
+.board-mode-switch button span{margin-left:4px;color:var(--ink-3);font-variant-numeric:tabular-nums;}
+.board-clear-state{display:flex;align-items:center;gap:14px;margin:14px 0;padding:18px;border:1px solid var(--rule);border-radius:10px;background:var(--paper-sunk);}
+.board-clear-icon{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:var(--seal-soft);color:var(--seal);font-weight:800;}
+.board-clear-state>div{flex:1;min-width:0;}
+.board-clear-state h2{font-size:var(--t-md);}
+.board-clear-state p{margin-top:4px;color:var(--ink-3);font-size:var(--t-sm);}
+.card-updated{align-self:center;color:var(--ink-3);font-size:10px;}
+.card-next-step{display:flex;align-items:center;gap:8px;width:100%;margin-top:8px;padding:7px 9px;border:0;border-left:2px solid var(--signal);background:var(--paper-sunk);color:var(--ink-2);text-align:left;cursor:pointer;}
+.card-next-step span{flex:none;color:var(--ink-3);font-size:10px;}
+.card-next-step b{overflow:hidden;font-size:var(--t-sm);font-weight:650;text-overflow:ellipsis;white-space:nowrap;}
+.job-recent-performance li,.job-related-study li{align-items:center;}
+.job-recent-performance li>span,.job-related-study li>span{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere;}
+.job-recent-performance small,.job-related-study small{color:var(--ink-3);font-size:var(--t-sm);}
+.job-next-action{display:flex;align-items:center;gap:10px;margin:12px 0;padding:11px 12px;border:1px solid color-mix(in srgb,var(--signal) 24%,var(--rule));border-radius:8px;background:color-mix(in srgb,var(--signal) 5%,var(--paper));}
+.job-next-mark{display:grid;place-items:center;width:28px;height:28px;border-radius:7px;background:var(--signal);color:white;font-weight:800;}
+.job-next-action>div{display:grid;gap:3px;min-width:0;flex:1;}
+.job-next-action b{font-size:var(--t-sm);}
+.job-next-action small{color:var(--ink-3);}
+.job-ai-action{position:relative;display:inline-block;margin-left:6px;}
+.job-ai-action summary{padding:6px 9px;color:var(--ink-2);font-size:var(--t-sm);cursor:pointer;}
+.job-ai-action[open]{min-width:260px;padding:9px;border:1px solid var(--rule);border-radius:8px;background:var(--paper);}
+.job-ai-action[open] p{font-size:var(--t-sm);}
 .screenshot-preview-list { display:flex; flex-wrap:wrap; align-items:flex-start; gap:10px; margin-block:10px; } /* 截图核对前集中预览。 */
 .screenshot-preview { display:grid; grid-template-columns:64px minmax(80px,1fr) auto; align-items:center; gap:8px; max-width:360px; padding:8px; border:1px solid var(--rule); border-radius:10px; } /* 让每张图都能单独移除。 */
 .screenshot-preview img,.screenshot-result-preview { width:64px; height:64px; object-fit:cover; border-radius:6px; background:var(--surface-2); } /* 统一缩略图尺寸。 */
@@ -772,7 +914,13 @@ onUnmounted(() => {
 .timeline-tabs button[aria-pressed="true"] { color:var(--ink); background:var(--seal-soft); border-color:var(--rule); font-weight:600; } /* 选中状态同时使用字重和边框。 */
 .timeline-tabs button:hover { border-color:var(--rule); } /* 鼠标定位反馈。 */
 .timeline-tabs span { font-variant-numeric:tabular-nums; font-size:12px; } /* 数量对齐。 */
-@media(max-width:520px){ .job-progress li { grid-template-columns:1fr; gap:4px; } } /* 手机分行显示。 */
+@media(max-width:520px){ .board-mode-switch{width:100%;justify-content:space-between;} .board-mode-switch button{flex:1;padding-inline:6px;} .job-progress li { grid-template-columns:1fr; gap:4px; } } /* 手机分行显示。 */
 .job-brief details button { display:block; max-width:100%; margin-top:6px; } /* 长题干在弹窗内换行。 */
+.job-prep-dialog { max-height:min(86vh,900px); overflow:auto; } /* 建议较多时保留弹窗内滚动。 */
+.job-prep-section { padding-block:10px; border-top:1px solid var(--rule); } /* 按任务分组，来源仍贴近建议。 */
+.job-prep-section ul { display:grid; gap:12px; padding-left:20px; } /* 避免信息挤成一段。 */
+.job-prep-section p { margin:5px 0; } /* 解释与依据保持紧凑。 */
+.job-prep-section small,.job-prep-plan small { display:block; color:var(--ink-2); margin-top:4px; } /* 明示 AI 建议证据。 */
+.job-prep-plan { display:flex; gap:10px; align-items:flex-start; padding:10px; border:1px solid var(--rule); border-radius:10px; } /* 计划需逐项选择后才保存。 */
 .job-brief .detail-head { flex-wrap:wrap; gap:8px; } /* 手机允许操作换行。 */
 </style>

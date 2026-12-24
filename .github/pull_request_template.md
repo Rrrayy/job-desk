@@ -14,7 +14,7 @@
 
 ## 关键检查（本地跑过再提）
 
-- [ ] `cd v2 && npm test` 全绿（595 项）
+- [ ] `cd v2 && npm test` 全绿（当前 702 项）
 - [ ] 新增的 `.mjs` 都能 `node --check` 通过
 - [ ] 改了 `frontend/` 下的文件：`npm run typecheck` 与 `npm run build` 都通过
 - [ ] 发布前 `npm run verify` 通过（秘密扫描 + 类型检查 + 测试 + MCP 审计 12/12）

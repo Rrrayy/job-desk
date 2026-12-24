@@ -10,9 +10,10 @@
  * 缓存版本号：改了 shell 文件就 bump 一次，旧缓存会被清掉。
  */
 
-const VERSION = 'v3.4.3-motion-1'; // 刷新今天页行动中心并清理旧版前端缓存。
+const VERSION = 'v3.4.3-shell-unify-1'; // 两套入口导航统一后清理旧页面外壳缓存。
 const SHELL_CACHE = `jobdesk-shell-${VERSION}`;
-const SHELL_FILES = ['/', '/index.html', '/funnel', '/board', '/interviews', '/app.js', '/styles.css', '/icon.svg', '/manifest.webmanifest'];
+const PAGE_ROUTES = ['today', 'board', 'calendar', 'jobs', 'funnel', 'interviews', 'resume', 'daily', 'settings'];
+const SHELL_FILES = ['/', '/index.html', ...PAGE_ROUTES.flatMap((route) => [`/${route}`, `/${route}?embedded=1`]), '/app.js', '/styles.css', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

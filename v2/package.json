@@ -1,6 +1,6 @@
 {
   "name": "jobdesk",
-  "version": "3.4.3",
+  "version": "3.4.4",
   "private": true,
   "description": "本地求职工作台：岗位、简历与投递管理。",
   "type": "module",

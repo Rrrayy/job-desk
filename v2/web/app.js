@@ -24,13 +24,13 @@ const footEl = document.getElementById('rail-foot');
 
 const TITLES = {
   today: ['今天', '只显示该动手的事'],
-  board: ['看板', '每条投递走到哪一步了'],
+  board: ['岗位与投递', '岗位池与投递记录统一处理'],
   calendar: ['日历', '自己记的事和面试排期，都在这一页'],
-  jobs: ['岗位池', '各厂官网抓来的在招岗位'],
-  funnel: ['漏斗', '转化率与口径是否自洽'],
-  interviews: ['面试准备', '面经、八股与复习安排'],
-  daily: ['日报', '这一轮抓到了什么、今天该做什么'],
-  resume: ['简历', '编辑简历、预览排版和导出投递版本'],
+  jobs: ['岗位与投递', '岗位池与投递记录统一处理'],
+  funnel: ['数据分析', '转化率与口径是否自洽'],
+  interviews: ['面试与学习', '面经、题库与复习安排'],
+  daily: ['今日简报', '这一轮抓到了什么、今天该做什么'],
+  resume: ['简历工作室', '编辑简历、预览排版和导出投递版本'],
   settings: ['设置', '接上你自己的模型；数据放在哪'],
 };
 
@@ -72,18 +72,20 @@ function cityValue() {
 
 /** 一次把四份数据都刷新。避免「点了按钮之后有的地方更新了、有的还是旧的」。 */
 async function refreshAll() {
-  const [nextState, nextLeads, nextDaily, nextHealth, nextInterviewSummary] = await Promise.all([
+  const [nextState, nextLeads, nextDaily, nextHealth, nextInterviewSummary, nextMine] = await Promise.all([
     api('/api/state'),
     api('/api/leads').catch(() => null),
     api('/api/digest').catch(() => null),
     api('/api/health').catch(() => null),
     api('/api/interviews/summary').catch(() => null),
+    api('/api/resume/mine').catch(() => null),
   ]);
   state = nextState;
   leadsState = nextLeads;
   dailyState = nextDaily;
   healthState = nextHealth;
   interviewSummary = nextInterviewSummary;
+  if(nextMine) mineState=nextMine; // 首页可判断已有简历是否尚未绑定到投递。
   render();
 }
 
@@ -306,7 +308,9 @@ function renderToday() {
   const mine = state.todoDigest ?? { today: [], overdue: [], upcoming: [] };
   const own_actions = [...mine.overdue, ...mine.today];
   const review_total = Number(interviewSummary?.reviewDue) || 0;
-  const action_total = own_actions.length + due.length + review_total;
+  const resume_action_apps=missing_resume_snapshot_apps(); // 只在已有可绑定简历时提醒，不制造无法处理的提示。
+  const resume_action_total=Math.min(3,resume_action_apps.length); // 首页给出三条重点核对，更多资料由岗位档案管理。
+  const action_total = own_actions.length + due.length + review_total + resume_action_total;
   const concern_total = follow.length + silence.length;
   const wrap = el('div', { class: 'today-view' });
 
@@ -317,44 +321,21 @@ function renderToday() {
     day: 'numeric',
     weekday: 'long',
   }).format(new Date());
-  const active_apps = (state.apps ?? []).filter((app) => !['rejected', 'withdrawn', 'archived'].includes(app.status)).length;
-  const journey = [
-    { label: '收件箱', statuses: ['inbox'] },
-    { label: '已投递', statuses: ['applied'] },
-    { label: '测评与面试', statuses: ['screening', 'ai_interview', 'interview_1', 'interview_2', 'interview_3', 'hr_interview'] },
-    { label: 'Offer', statuses: ['offer'] },
-  ];
-  const journey_nodes = journey.map((stage, index) => {
-    const count = (state.apps ?? []).filter((app) => stage.statuses.includes(app.status)).length;
-    const reached = count > 0;
-    return el('div', { class: `journey-node${reached ? ' reached' : ''}` }, [
-      el('span', { class: 'journey-dot', 'aria-hidden': 'true' }),
-      el('span', { class: 'journey-label', text: stage.label }),
-      el('b', { class: 'journey-count', text: String(count) }),
-      index < journey.length - 1 ? el('span', { class: 'journey-connector', 'aria-hidden': 'true' }) : null,
-    ]);
-  });
+  const immediate_interview=mine.today.find((todo)=>todo.interviewSessionId); // 今天的面试安排优先进入准备。
+  const immediate_todo=mine.overdue[0]??mine.today.find((todo)=>!todo.interviewSessionId); // 未完成与个人待办优先展示。
+  const primary_action=immediate_interview?{label:'准备今天的面试',run:()=>todayOpenItem(immediate_interview)}:immediate_todo?{label:mine.overdue.length?'处理逾期待办':'打开今天待办',run:()=>todayOpenItem(immediate_todo)}:due[0]?{label:'查看笔试或截止安排',run:()=>openAppDetail(due[0].id)}:review_total?{label:'开始今日复习',run:()=>window.location.assign('/interviews?tab=review')}:resume_action_apps[0]?{label:'核对投递简历',run:()=>openAppDetail(resume_action_apps[0].id)}:{label:'查看岗位看板',run:()=>switchView('board')};
 
   wrap.append(el('section', { class: 'today-hero', 'aria-labelledby': 'today-hero-title' }, [
     el('div', { class: 'today-hero-main' }, [
       el('p', { class: 'today-date', text: date_label }),
-      el('h2', { id: 'today-hero-title', text: action_total ? `今天有 ${action_total} 件事要处理` : '今天没有必须处理的事' }),
-      el('p', { class: 'today-hero-copy', text: action_total ? (concern_total ? `先处理到期事项，再看看 ${concern_total} 家需要关注的公司。` : '待办、面试安排和投递进展都集中在这里。') : (concern_total ? `今天没有到期事项，可以查看 ${concern_total} 家需要关注的公司。` : '待办、面试安排和投递进展都集中在这里。') }),
+      el('h2', { id: 'today-hero-title', text: immediate_interview?`先准备 ${immediate_interview.title}`:immediate_todo?immediate_todo.title:due[0]?`${due[0].company} · ${due[0].title} 有截止安排`:review_total?`今天有 ${review_total} 道题需要复习`:action_total?`还有 ${action_total} 件事值得处理`:concern_total?'今天没有硬截止，适合跟进一家公司':'今天没有必须处理的事' }),
+      el('p', { class: 'today-hero-copy', text: action_total ? (concern_total ? `${concern_total} 家公司需要关注。先完成最靠近时间点的事项，再决定下一步。` : '今天的安排、复习和材料核对都在下面，可以按优先级逐项处理。') : (concern_total ? `当前有 ${concern_total} 家公司等待跟进。` : '今天没有到期事项，可以休息或提前准备下一场。') }),
       el('div', { class: 'today-hero-actions' }, [
-        el('button', { class: 'btn primary', text: '安排待办', onclick: () => openTodoDialog(todayISO()) }),
-        el('button', { class: 'btn hero-secondary', text: '查看投递看板', onclick: () => switchView('board') }),
+        el('button', { class: 'btn primary', text: primary_action.label, onclick: primary_action.run }),
+        el('button', { class: 'btn hero-secondary', text: '记一件事', onclick: () => openTodoDialog(todayISO()) }),
       ]),
     ]),
-    el('div', { class: 'today-hero-side' }, [
-      el('div', { class: 'today-summary' }, [
-        el('div', { class: 'today-summary-item' }, [el('b', { text: String(active_apps) }), el('span', { text: '进行中的投递' })]),
-        el('div', { class: 'today-summary-item' }, [el('b', { text: String(action_total) }), el('span', { text: '今天要处理' })]),
-      ]),
-      el('div', { class: 'journey', 'aria-label': '求职阶段分布' }, [
-        el('p', { class: 'journey-title', text: '求职进度' }),
-        el('div', { class: 'journey-track' }, journey_nodes),
-      ]),
-    ]),
+    el('div', { class: 'today-hero-side today-focus-mark', 'aria-hidden':'true' }, [el('span',{class:'today-focus-rule'}),el('span',{class:'today-focus-note',text:action_total?'从眼前最重要的一步开始':'留一点空间给自己'})]),
   ]));
 
   const upcoming_interviews = mine.upcoming.filter((todo) => todo.interviewSessionId);
@@ -365,6 +346,7 @@ function renderToday() {
     for (const todo of mine.today) rows.append(todoRow(todo, todo.time ? `今天 · ${todo.time}` : '今天', 'warn'));
     for (const app of due) rows.append(todayDeadlineRow(app));
     if (review_total) rows.append(todayReviewRow(review_total));
+    for (const app of resume_action_apps.slice(0,resume_action_total)) rows.append(todayResumeMaterialRow(app));
     wrap.append(el('section', { class: 'section today-actions', 'aria-labelledby': 'today-actions-title' }, [
       el('h2', { class: 'section-head', id: 'today-actions-title' }, [el('i', { class: 'dot warn' }), '今天要处理', el('span', { class: 'n', text: String(action_total) })]),
       rows,
@@ -409,6 +391,20 @@ function renderToday() {
   if(recent) wrap.append(recent);
   wrap.append(renderTodayJobSuggestions());
   return wrap;
+}
+
+function missing_resume_snapshot_apps(){ // 以本机已有简历为前提识别尚未冻结投递版本的岗位。
+	if(!mineState?.resumes?.some((resume)=>resume.chars>0&&!resume.sampleDraft)) return []; // 没有正式简历时不提示无法完成的绑定动作。
+	const eligible=new Set(['applied','screening','ai_interview','interview_1','interview_2','interview_3','hr_interview']); // 只关注已投出且仍在流程中的岗位。
+	return (state.apps??[]).filter((app)=>eligible.has(app.status)&&!(app.resumeSnapshots?.length)).sort((left,right)=>(right.appliedAt??'').localeCompare(left.appliedAt??'')).slice(0,8); // 最近投递优先，避免首页被历史积压占满。
+}
+
+function todayResumeMaterialRow(app){ // 直接打开岗位档案绑定实际投递简历。
+	return el('div',{class:'row today-action-row'},[
+		el('div',{class:'who'},[el('b',{text:`${app.company} · ${app.title}`}),el('span',{text:'已投递，尚未保存实际投递简历快照'})]),
+		el('span',{class:'pill warn',text:'材料待核对'}),
+		el('button',{class:'mini',text:'绑定投递简历',onclick:()=>openAppDetail(app.id)}),
+	]);
 }
 
 function todayDeadlineRow(app) {
@@ -1468,7 +1464,27 @@ function prepareLeadResume(lead){
 	template_query=''; // 清除上次模板搜索。
 	resume_tab='fit'; // 打开本岗位的简历准备区。
 	leadDialog.close(); // 离开岗位详情。
-	switchView('resume'); // 显示可手动准备的工作区。
+	switchView('resume',{job:lead.key}); // 统一外壳下由地址栏带回岗位编号，刷新或重建页面仍停在本岗位流程。
+}
+
+/** 从地址栏的 job 参数恢复岗位简历流程，供嵌入统一外壳后重新加载的页面接续上下文。 */
+async function restoreJobResumeFromLocation(){
+	let key='';
+	try{ key=String(new URLSearchParams(globalThis.location?.search??'').get('job')??'').trim(); }catch{ key=''; }
+	if(!key) return;
+	try{
+		const detail=await api('/api/leads/detail?key='+encodeURIComponent(key)); // 以服务端岗位详情为准，列表项缺少正文时也不丢失上下文。
+		const lead={...(leadsState?.leads??[]).find((item)=>item.key===key),...detail,key};
+		fit_job=lead; // 匹配与创建定向稿都沿用这条岗位。
+		const jd=String(lead.jd??'').trim();
+		jdInput=jd||lead.company+' / '+lead.title;
+		jdResult=jd?{extracted:false,jd,company:lead.company,title:lead.title,city:lead.city,hardRequirements:[],keywords:[]}:null;
+		fitResult=null;
+		fit_checked.clear();
+		template_group='';
+		template_query='';
+		resume_tab='fit';
+	}catch(error){toast(error.message,true);} // 岗位已下线时保留简历页其余内容，不阻塞使用。
 }
 
 /** 打开岗位池里某条岗位的详情。 */
@@ -3220,6 +3236,27 @@ function renderResume() {
 	const job=fit_job; // 固定本次渲染的岗位上下文。
 	const resumes=(mineState?.resumes??[]).filter((item)=>!job||!item.jobTarget||item.jobTarget.key===job.key); // 避免用另一岗位的定向稿当成当前版本。
 	const picked=resumes.find((item)=>item.id===active_resume_id)??resumes[0]??null; // 已删除的选择自动回到第一份。
+	const target_draft=(mineState?.resumes??[]).find((item)=>job&&item.jobTarget?.key===job.key)??null; // 复用已经针对该岗位创建的草稿。
+	const workflow_steps=job?[
+		{number:'01',title:'确定岗位',detail:job.city||'已从岗位档案带入',state:'done',action:()=>openLeadDetail(job.key)},
+		{number:'02',title:'选择基础简历',detail:picked?.title??'选择已有稿或导入 PDF',state:picked?'done':'current',action:()=>{resume_tab='mine';render();}},
+		{number:'03',title:'检查匹配差距',detail:fitResult&&fitResult.id===picked?.id?'已生成依据明确的差距':'需有 JD 与模型配置',state:fitResult&&fitResult.id===picked?.id?'done':'current',action:()=>document.getElementById('resume-fit-section')?.scrollIntoView({behavior:'smooth',block:'start'})},
+		{number:'04',title:'编辑岗位版本',detail:target_draft?'已创建独立定向稿':picked?'从基础简历创建副本':'先选择基础简历',state:target_draft?'done':'current',action:async()=>{
+			if(!picked) {resume_tab='mine';render();return;}
+			if(target_draft){try{const resume=await api('/api/resume/mine/one?id='+encodeURIComponent(target_draft.id));startResumeEditor(resume);}catch(error){toast(error.message,true);}return;}
+			const actions=fitResult&&fitResult.id===picked.id?[...fit_checked].map((index)=>fitResult.fit.actions[index]):[];
+			await createOrImportResume(()=>createTargetResume(picked,job,fitResult?.id===picked.id?fitResult:null,actions));
+		}},
+		{number:'05',title:'核对并绑定',detail:'在岗位档案保存实际投递版本',state:'next',action:()=>openLeadDetail(job.key)},
+	]:[]; // 只根据已经持久化或明确选中的对象标注进度。
+	const flow=job?el('section',{class:'resume-job-flow','aria-label':'岗位简历准备流程'},[
+		el('div',{class:'resume-job-flow-head'},[el('div',{},[el('p',{class:'resume-flow-kicker',text:'从岗位到投递版本'}),el('h2',{text:job.company+' · '+job.title}),el('p',{text:'每一步都沿用这条岗位资料和已保存的简历，不会改写原稿。'})]),el('span',{class:'resume-flow-count',text:fitResult&&fitResult.id===picked?.id?'已完成匹配':'准备中'})]),
+		el('ol',{class:'resume-flow-steps'},workflow_steps.map((step)=>el('li',{class:'resume-flow-step state-'+step.state},[
+			el('button',{class:'resume-flow-action',type:'button',onclick:step.action,'aria-label':step.title+'：'+step.detail},[
+				el('span',{class:'resume-flow-number',text:step.number}),el('span',{class:'resume-flow-copy'},[el('b',{text:step.title}),el('small',{text:step.detail})]),el('span',{class:'resume-flow-arrow','aria-hidden':'true',text:step.state==='done'?'✓':'↗'}),
+			]),
+		]))),
+	]):null; // 进度直接来自当前岗位、诊断和定向草稿，不另造流程状态。
   const busy = resumeBusy;
 
   // ── 二、导入 JD ─────────────────────────────────────────
@@ -3312,6 +3349,7 @@ function renderResume() {
         ])
       : null,
   ]);
+  jdSection.id='resume-jd-section'; // 流程入口可直接定位岗位描述。
 
   // ── 三、对比诊断 ─────────────────────────────────────────
   const fitSection = el('section', { class: 'section' }, [
@@ -3369,8 +3407,9 @@ function renderResume() {
 		}}),
 	]):null, // 结果只显示在自己的档案下。
   ]);
+  fitSection.id='resume-fit-section'; // 流程入口可直接定位差距诊断。
 
-	return el('div',{},[navigation,job?el('div',{class:'toolbar'},[
+	return el('div',{},[navigation,flow,job?el('div',{class:'toolbar resume-job-context'},[
 		el('strong',{text:'为 '+[job.company,job.title,job.city].filter(Boolean).join(' / ')+' 准备简历'}), // 页面切换后仍可核对目标岗位。
 		el('button',{class:'btn',text:'返回岗位详情',onclick:()=>openLeadDetail(job.key)}), // 回岗位查看已有稿件及投递状态。
 	]):null,jdSection,fitSection,aiStatus?.configured?null:aiSetupHint()]); // AI 配置留给需要诊断的人。
@@ -3433,7 +3472,8 @@ function renderChrome() {
   subEl.textContent = sub;
 
   for (const item of tabsEl.querySelectorAll('.nav-item')) {
-    item.classList.toggle('is-active', item.dataset.view === current);
+    const active_view=item.dataset.view==='board'?'jobs':item.dataset.view; // 旧侧栏将岗位池与看板归为同一导航项。
+	item.classList.toggle('is-active', active_view === current);
   }
 
   // 「今天」的角标要把自己记的待办也算上 —— 只算系统推算的三类会漏掉用户主动记的事
@@ -3661,8 +3701,13 @@ function syncLocation(view,{replace=false}={}){
 	}
 }
 
-function switchView(view) {
+function switchView(view, {job}={}) {
   if (!VIEW_KEYS.includes(view)) return;
+  if (globalThis.window?.parent && globalThis.window.parent !== globalThis.window) {
+	const context=view==='resume'&&job?`?job=${encodeURIComponent(job)}`:''; // 岗位简历流程把岗位编号交给外层地址栏，页面重建后可恢复。
+	globalThis.window.parent.postMessage({ type: 'jobdesk:navigate', path: `/${view}${context}` }, '*'); // 嵌入统一外壳时由外层地址栏和历史栈接管模块切换。
+	return;
+  }
   if (['funnel', 'board', 'interviews'].includes(view) && globalThis.location?.pathname !== `/${view}` && typeof globalThis.location?.assign === 'function') {
 	globalThis.location.assign(`/${view}`); // Vue 迁移页面通过完整导航切换入口。
 	return;
@@ -3671,6 +3716,11 @@ function switchView(view) {
 	syncLocation(view);
   render();
 }
+
+globalThis.window?.addEventListener?.('message', (event) => {
+	if (event.source !== globalThis.window.parent || event.data?.type !== 'jobdesk:open-add') return;
+	document.getElementById('open-add')?.click(); // 统一壳的快捷登记按钮复用旧页面既有登记流程。
+});
 
 tabsEl.addEventListener('click', (event) => {
   const item = event.target.closest('[data-view]');
@@ -3908,11 +3958,12 @@ async function boot() {
     interviewSummary = await api('/api/interviews/summary').catch(() => null);
     for (const item of state.directions ?? []) directionLabels.set(item.key, item.label);
     leadsState = await api('/api/leads').catch(() => null);
+	if(current==='resume'&&String(globalThis.location?.search??'').includes('job=')) await restoreJobResumeFromLocation(); // 从岗位入口进入的简历流程在重载后接续。
     // AI 状态：拿不到就当没配置（页面会显示引导，而不是报错）
     await loadAiStatus();
     // 画像里的毕业年份决定「默认隐藏哪些届别的岗」；阶段由服务端算好
 	await refreshProfileSummary(); // 届别与招聘阶段按本机档案计算。
-	if(shouldOnboard()) await loadMine().catch(()=>{}); // 已有简历也算已使用，哪怕尚未记下岗位。
+	await loadMine().catch(()=>{}); // 首页需要判断已有正式稿与实际投递快照是否匹配。
   } catch (error) {
     appEl.replaceChildren(el('div', { class: 'empty', text: `读不到数据：${error.message}` }));
     return;

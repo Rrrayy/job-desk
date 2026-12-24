@@ -2,9 +2,9 @@
 
 **求职管线：把投递当事件流管。** 本地优先保存数据，CLI 与 API 共用核心业务规则。
 
-最近发行版为 **v3.4.3**（Git 标签 `v3.4.3`），提供 Windows x64 便携版与 Ubuntu 24.04 amd64 安装包。下载与变更说明见 [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest)，该版发布说明见 [docs/RELEASE-v3.4.3.md](docs/RELEASE-v3.4.3.md)。主分支改动尚未发布。
+最近发行版为 **v3.4.4**（Git 标签 `v3.4.4`），提供 Windows x64 便携版与 Ubuntu 24.04 amd64 安装包。下载与变更说明见 [GitHub Releases](https://github.com/Rrrayy/job-desk/releases/latest)，该版发布说明见 [docs/RELEASE-v3.4.4.md](docs/RELEASE-v3.4.4.md)。
 
-**当前工作区**包含面试题折叠编辑、多算法方向选择、紧凑题库卡片，以及简历 PDF 导入核对、内容/版式/检查工作区。面试结束后按题目表现建立或关联题卡并安排复习，重复保存不会重复建卡。PDF 导入核对会保留本地原件、显示可编辑字段，并允许确认前修正。当前完整验证结果与发布状态见 [测试报告](docs/TEST-REPORT.md)。改动仍未发布为新版本。
+**v3.4.4 版本内容**：统一 Vue 导航外壳、面经快速补录、简历工作室流程、题库学习界面、看板历史分组和 AI 辅助建议。今天、岗位池、日历、简历、日报和设置进入同一 Vue 路由与导航，页面内容仍由旧版前端渲染并在外壳内嵌入；漏斗、投递看板、面试与题库为 Vue 视图。另含面试题折叠编辑、多算法方向选择、紧凑题库卡片、简历 PDF 导入核对（保留原件预览并就地修正识别字段）与内容/版式/检查工作区。面经评分后会建立或关联题卡并安排复习，重复保存不会重复建卡；AI 岗位准备与题库整理只接受引用服务端给定来源 ID 的建议。完整验证结果与发布说明见 [测试报告](docs/TEST-REPORT.md) 与 [docs/RELEASE-v3.4.4.md](docs/RELEASE-v3.4.4.md)。
 
 ```bash
 npm ci                         # Vue 前端开发与构建需要安装项目依赖
@@ -19,7 +19,7 @@ npm start                      # 打开 http://127.0.0.1:5178
 
 ## 下载与升级
 
-- **下载**：从 [GitHub Releases（Latest）](https://github.com/Rrrayy/job-desk/releases/latest) 获取 v3.4.3 资产。Windows x64 便携版 `jobdesk-3.4.3-win-x64.zip` 解压即用，用解压目录里的 `求职工作台.cmd` 或原有桌面快捷方式打开；Ubuntu 24.04 amd64 安装 `jobdesk_3.4.3_amd64.deb`。
+- **下载**：从 [GitHub Releases（Latest）](https://github.com/Rrrayy/job-desk/releases/latest) 获取 v3.4.4 资产。Windows x64 便携版 `jobdesk-3.4.4-win-x64.zip` 解压即用，用解压目录里的 `求职工作台.cmd` 或原有桌面快捷方式打开；Ubuntu 24.04 amd64 安装 `jobdesk_3.4.4_amd64.deb`。
 - **升级前先退出旧后台**：若启动器发现端口上仍运行旧版 Job Desk 后台，会提示「当前端口上的 Job Desk 后台版本过旧。请退出旧后台，再重新打开求职工作台。」并按失败退出，不会静默打开旧页面。按提示退出后重新打开即可。
 - **数据目录不要删**：升级不需要迁移数据，默认目录 `v2/data`，也可用 `JOBDESK_DATA` 指定；投递、简历和待办记录都留在原目录里。
 
@@ -320,8 +320,8 @@ frontend/         Vue 3 + TS + Vite 迁移，构建产物 build/frontend
 test/             node:test，零运行时依赖
 ```
 
-前端是双轨：投递看板（`/board`）与漏斗（`/funnel`）已迁入 Vue，由 `server.mjs` 一并服务 `/_vue/` 资源；
-其余页面（今天、日历、岗位池、简历、日报、设置）仍由 `web/` 渲染。Vite 只用于开发与构建，
+前端是双轨：投递看板（`/board`）、漏斗（`/funnel`）与面试（`/interviews`）已迁入 Vue，由 `server.mjs` 一并服务 `/_vue/` 资源；
+今天、日历、岗位池、简历、日报和设置已纳入同一 Vue 路由与导航外壳，但页面本身仍由 `web/` 渲染，在 `LegacyPageView` 内以 iframe 嵌入（`?embedded=1`，旧页隐藏自身侧栏与标题栏）。Vite 只用于开发与构建，
 最终用户不跑 Vite，也不用 CDN。
 
 简历相关模块：
@@ -359,7 +359,7 @@ npm test       # node --test "test/*.test.mjs"
 npm run verify # 秘密扫描 + Vue 类型检查 + 全部自动测试 + MCP 12/12
 ```
 
-**650 项**，分布在 55 个 `test/*.test.mjs` 文件中，覆盖：状态机完整性、非法迁移、
+**702 项**，分布在 67 个 `test/*.test.mjs` 文件中，覆盖：状态机完整性、非法迁移、
 appliedAt 的产生条件与不可覆盖性、事件乱序、缺字段容错、悬空事件、沉默天数、漏斗口径；
 简历侧另有 12 个方向的结构唯一性（章节顺序 / 结构签名 / terms 重合度）、
 48 个「方向 × 版式」组合的缩略图渲染与确定性、三个模板库端点的状态码与**零写盘**、

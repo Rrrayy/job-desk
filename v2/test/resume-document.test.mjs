@@ -55,3 +55,22 @@ test('导入简历：PDF 连在一起的中文栏目、姓名、手机号、邮�
 	assert.match(document.sections[0].note,/南京邮电大学/);
 	assert.match(document.sections[1].note,/ZooKeeper/);
 });
+
+test('导入简历：粘连的联系方式标签会拆分，手机号和邮箱进入独立字段',()=>{
+	const document=documentFromMarkdown('陈同学应聘岗位：C++开发实习生联系电话：13800138000电子邮箱：sample@example.com期望城市：南京教育背景南京邮电大学计算机科学本科'); // 模拟 PDF 将多个字段压进同一文本行。
+	assert.equal(document.personal.name,'陈同学'); // 姓名仍从行首提取。
+	assert.equal(document.personal.target,'C++开发实习生'); // 岗位标签独立识别。
+	assert.equal(document.personal.phone,'13800138000'); // 电话标签独立识别。
+	assert.equal(document.personal.email,'sample@example.com'); // 邮箱标签独立识别。
+	assert.equal(document.personal.city,'南京'); // 城市标签独立识别。
+});
+
+test('导入简历：有时间和项目符号时恢复 PDF 经历条目且不丢原文',()=>{
+	const document=documentFromMarkdown(['# 示例候选人','## 项目经历','分布式任务平台','2024.03 - 2025.01','• 设计任务调度与重试机制','• 将失败任务恢复时间缩短至 2 分钟'].join('\n')); // 模拟视觉 PDF 还原后的项目标题、时间和要点。
+	assert.equal(document.sections[0].items.length,1); // 同一段经历应合并为一个项目。
+	assert.equal(document.sections[0].items[0].title,'分布式任务平台'); // 项目名称保留为标题。
+	assert.equal(document.sections[0].items[0].meta,'2024.03 - 2025.01'); // 起止年月进入时间字段。
+	assert.match(document.sections[0].items[0].details,/设计任务调度与重试机制/); // 第一条成果不丢失。
+	assert.match(document.sections[0].items[0].details,/失败任务恢复时间缩短至 2 分钟/); // 后续成果不丢失。
+	assert.equal(document.sections[0].note,''); // 已结构化内容不在说明区重复出现。
+});
